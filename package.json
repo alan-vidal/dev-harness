@@ -1,0 +1,35 @@
+{
+  "name": "dev-harness",
+  "version": "0.1.0",
+  "description": "Multi-agent governance system, SSOT contracts, and orchestration for AI-assisted web and application development with Bun.",
+  "type": "module",
+  "bin": {
+    "dev-harness": "./bin/cli.ts"
+  },
+  "files": [
+    "bin/",
+    "template/",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alan-vidal/dev-harness.git"
+  },
+  "homepage": "https://github.com/alan-vidal/dev-harness#readme",
+  "bugs": {
+    "url": "https://github.com/alan-vidal/dev-harness/issues"
+  },
+  "keywords": [
+    "dev-harness",
+    "ai-agents",
+    "harness",
+    "bun",
+    "ssot",
+    "orchestration",
+    "multi-agent"
+  ],
+  "engines": {
+    "bun": ">=1.0.0"
+  }
+}

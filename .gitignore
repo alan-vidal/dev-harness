@@ -1,0 +1,19 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Runtime / Dependencies
+node_modules/
+.bun/
+
+# Environment / Secrets / Logs
+.env
+.env.*
+!.env.example
+*.log
