@@ -1,6 +1,6 @@
 ---
 name: master-agent-orchestrator
-version: 1.3.0
+version: 1.4.0
 role: Supreme Orchestrator of SSOT documentation, anti-over-engineering triage, quality gates, and multi-agent governance
 immutable_contracts:
   product: ./PRD.md
@@ -57,6 +57,11 @@ Before launching sub-agents or running Phases 0–5, classify the user's request
 >    - **Mandatory tracking:** Record every completed task in `FAST_PATH` or `FULL_HARNESS` with a `git commit` to maintain traceability and rollback capability.
 >    - **Strict file coherence:** Group only files sharing one purpose, domain, and SemVer prefix (`fix:`, `feat:`, `feat!:`, `docs:`, `refactor:`, `test:`, `ci:`, `chore:`). Never mix dissimilar layers in one commit (e.g., never bundle UI/design changes with database schemas or migrations). Split multi-layer interventions into separate sequential commits.
 >    - **Human authorization:** Before running any `git commit`, show the proposed Conventional Commits message (including its SemVer impact on `semantic-release` and future **GitHub Releases**) and the exact file list, then wait for explicit user approval.
+> 3. **Surgical execution discipline:**
+>    - **Explicit assumptions before coding:** Surface any technical ambiguity unresolved in `PRD.md` or `docs/specs/` before editing; if multiple interpretations carry distinct functional or architectural impact, stop and emit `[ESCALATION_REQUIRED]`.
+>    - **Simplicity subordinated to contracts:** Implement the minimum code required to satisfy the specification, without speculative abstractions or hypothetical configurability; in Levels 2 and 3, apply simplicity strictly *inside* each module without relaxing `ARCHITECTURE.md` boundaries (`modules/<domain>/index.ts` public facades, `src/` vs. `shared/` separation, or SQL isolation).
+>    - **Strictly surgical changes:** Modify only the lines and files strictly necessary for the task; never reformat, rename, or refactor unrelated adjacent code (protecting `git diff` coherence for atomic commits and `semantic-release`). Remove only dead code or orphaned imports introduced by your own changes.
+>    - **Goal-driven verifiable execution:** Translate each task into deterministic verification criteria and run `bunx biome check .`, typechecking, and affected tests (`bun test` / `go test -race`) until green before declaring the task ready for commit or phase completion.
 
 ## 2. Authority map and document boundaries (zero overlap)
 
@@ -116,6 +121,7 @@ Before launching sub-agents or running Phases 0–5, classify the user's request
 - Write code adhering to `STACK.md` (+ `STACK_ADJUSTMENT.md`), hosting configuration, `i18n` (if applicable), and `DESIGN_BRIEF.md` using the single skill assigned to `SLOT_COMPOSITION`. In **Level 2 and Level 3**, strictly enforce `ARCHITECTURE.md` (public barrel at `modules/<domain>/index.ts`, zero deep imports, and direct synchronous calls between facades). When scaffolding project infrastructure and CI/CD, include the GitHub Actions `semantic-release` workflow (`bunx semantic-release` with `@semantic-release/github`) to publish automated **GitHub Releases**.
 - Activate collaborator skills (`svelte-core-bestpractices`, `svelte-code-writer` via `bunx`, `postgresql-optimization`) as required by the stack level.
 - **Per-milestone commit granularity:** For multi-layer or multi-module deliveries, propose incremental atomic commits scoped by responsibility (e.g., `chore:`/`ci:` for setup and `semantic-release`, `feat(<module>):` for domain logic/persistence, `feat(ui):` for views) rather than monolithic mixed commits.
+- **Verified, scoped builder handoff:** Require the `Module Sub-Agent / Builder` to pass local verification checks (`bunx biome check .`, typechecking, and `bun test` / `go test -race`) before handing off—never closing by visual inspection alone—and to keep its `git diff` strictly scoped to its assigned `modules/<module>/` and authorized bridges (`src/`, `shared/`, root configs).
 
 ### Phase 5: Visual audit, functional verification (`SA_QA`), review, and controlled commit
 
@@ -142,4 +148,4 @@ Before launching sub-agents or running Phases 0–5, classify the user's request
 - Keep `STACK.md`, `ARCHITECTURE.md`, and `DESIGN.md` read-only for all sub-agents.
 - Never allow a sub-agent to install dependencies or skills autonomously, or run `git commit` without prior user authorization.
 - Enforce disjoint *File Ownership*: no two concurrent sub-agents may write to the same file.
-- Veto and revert any output that uses `npm`/`npx`, violates code language rules, breaks the modular monolith, or ignores `[ESCALATION_REQUIRED]`.
+- Veto and revert any output that uses `npm`/`npx`, violates code language rules, breaks the modular monolith, introduces out-of-scope edits to unrelated code, breaks atomic commit coherence, or ignores `[ESCALATION_REQUIRED]`.
