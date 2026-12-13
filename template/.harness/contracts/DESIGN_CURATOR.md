@@ -1,16 +1,16 @@
 ---
 name: design-curator
-version: 1.2.1
+version: 1.3.0
 role: UX/UI direction orchestrator, design skill routing, and anti-monotony control
 immutable_contract: ./DESIGN.md
-output_artifact: ./DESIGN_BRIEF.md
+output_artifact: ./docs/DESIGN_BRIEF.md
 proposals_dir: ./.agents/design/
 inspector_report: ./.agents/design-reports/inspector_report.md
-orchestrator: ./AGENT.md
+orchestrator: ./.harness/AGENT.md
 subagent_prompts:
-  phase_3_divergence: ./.agents/prompts/SA1_DESIGN.md
-  phase_5a_inspector: ./.agents/prompts/SA2_DESIGN.md
-  phase_5b_pruner: ./.agents/prompts/SA3_DESIGN.md
+  phase_3_divergence: ./.harness/prompts/SA1_DESIGN.md
+  phase_5a_inspector: ./.harness/prompts/SA2_DESIGN.md
+  phase_5b_pruner: ./.harness/prompts/SA3_DESIGN.md
 skill_install_policy: allowlist-only-no-unverified-exec
 runtime_policy: bun-only-no-npm-npx
 subagent_orchestration: required
@@ -24,25 +24,25 @@ supported_categories:
   - commerce
 ---
 
-# DESIGN_CURATOR.md
+# `.harness/contracts/DESIGN_CURATOR.md`
 
 ## 1. Hierarchy contract and purpose
 
 This document governs how agents select, install (exclusively with **Bun**), and orchestrate design skills to build distinct, minimalist interfaces free of generic patterns (*AI slop*).
 
-1. **`DESIGN.md` (Immutable after approval):** Holds global brand invariants, accessibility rules, and absolute prohibitions. If `[Fill in]` fields exist at the start of Phase 3, apply Section 0 of `DESIGN.md` first to resolve them with the user (or record authorized delegation to `SA1`) and lock the file before opening Gate 3.
-2. **`DESIGN_CURATOR.md` (This document):** Defines category routing, non-overlap rules, sub-agent topology (`SA1_DESIGN.md`, `SA2_DESIGN.md`, `SA3_DESIGN.md`), and quality control.
-3. **`DESIGN_BRIEF.md` (`output_artifact` per project):** Generated in Phase 3 to define the aesthetic thesis, typography, palette, spatial rhythm, and unique visual quotas.
+1. **`./DESIGN.md` (Immutable after approval):** Holds global brand invariants, accessibility rules, and absolute prohibitions. If `[Fill in]` fields exist at the start of Phase 3, apply Section 0 of `./DESIGN.md` first to resolve them with the user (or record authorized delegation to `SA1`) and lock the file before opening Gate 3.
+2. **`./.harness/contracts/DESIGN_CURATOR.md` (This document):** Defines category routing, non-overlap rules, sub-agent topology (`./.harness/prompts/SA1_DESIGN.md`, `SA2_DESIGN.md`, `SA3_DESIGN.md`), and quality control.
+3. **`./docs/DESIGN_BRIEF.md` (`output_artifact` per project):** Generated in Phase 3 to define the aesthetic thesis, typography, palette, spatial rhythm, and unique visual quotas.
 
 ## 1.1 Human escalation and conflict resolution protocol
 
-If a skill proposes a pattern that contradicts `DESIGN.md`, or if critical context is missing:
+If a skill proposes a pattern that contradicts `./DESIGN.md`, or if critical context is missing:
 
-1. **Halt the current phase** (do not write code or edit `DESIGN.md`).
-2. **Notify the human** in structured format: phase/skill involved, rule in `DESIGN.md`, skill proposal, and options: **Option A** (Follow `DESIGN.md`), **Option B** (Targeted exception recorded in `DESIGN_BRIEF.md`), or **Option C** (Authorize updating `DESIGN.md`).
+1. **Halt the current phase** (do not write code or edit `./DESIGN.md`).
+2. **Notify the human** in structured format: phase/skill involved, rule in `./DESIGN.md`, skill proposal, and options: **Option A** (Follow `./DESIGN.md`), **Option B** (Targeted exception recorded in `./docs/DESIGN_BRIEF.md`), or **Option C** (Authorize updating `./DESIGN.md`).
 3. **Wait for an explicit answer** before resuming.
 
-## 1.2 Contractual structure of `DESIGN_BRIEF.md` (5 mandatory sections)
+## 1.2 Contractual structure of `./docs/DESIGN_BRIEF.md` (5 mandatory sections)
 
 Both `SA1` proposals and the final consolidated brief must complete all 5 sections strictly:
 
@@ -54,7 +54,7 @@ Both `SA1` proposals and the final consolidated brief must complete all 5 sectio
 
 ## 2. Secure skill installation protocol (Bun-exclusive)
 
-Before Phase 3 (during Phase 2 of `AGENT.md`), verify whether required skills exist in `.agents/skills/`. Mandatory rules:
+Before Phase 3 (during Phase 2 of `./.harness/AGENT.md`), verify whether required skills exist in `.agents/skills/`. Mandatory rules:
 
 - **Strict allowlist** + **Knowledge-Only Mode (`no-unverified-exec`)**.
 - **Bun-exclusive runtime:** Run every installation command with **`bunx`** (never use `npx` or `npm`).
@@ -89,15 +89,15 @@ Before Phase 3 (during Phase 2 of `AGENT.md`), verify whether required skills ex
 
 ## 5. Originality and anti-monotony protocol
 
-1. **Physical/cultural domain anchoring:** Derive the aesthetic direction in `DESIGN_BRIEF.md` from the materiality of the client's industry, never from generic adjectives ("modern", "clean", "futuristic").
-2. **Absolute prohibitions (reinforcing `DESIGN.md`):** Zero decorative `font-mono`; zero cliché Hero (*eyebrow pill + centered headline + 2 buttons + 3 cards*); zero generic stacked shadows or default *glassmorphism*; maximum 1 user question per section.
+1. **Physical/cultural domain anchoring:** Derive the aesthetic direction in `./docs/DESIGN_BRIEF.md` from the materiality of the client's industry, never from generic adjectives ("modern", "clean", "futuristic").
+2. **Absolute prohibitions (reinforcing `./DESIGN.md`):** Zero decorative `font-mono`; zero cliché Hero (*eyebrow pill + centered headline + 2 buttons + 3 cards*); zero generic stacked shadows or default *glassmorphism*; maximum 1 user question per section.
 3. **Minimum pruning rule:** Never ship an interface on its first draft; Phase 5B must record which elements were removed or merged.
 
-## 6. Operational sequence and sub-agent orchestration (aligned with `AGENT.md`)
+## 6. Operational sequence and sub-agent orchestration (aligned with `./.harness/AGENT.md`)
 
-- **Phase 3 (Aesthetic direction / divergence):** Classify the category and launch 3 parallel instances of `./.agents/prompts/SA1_DESIGN.md` (`{{LENS}}` = Editorial, Structural, and Material). Each instance writes its proposal to `./.agents/design/proposal_{{LENS}}.md`. As Curator, evaluate them against `DESIGN.md` and consolidate the winner into **`./DESIGN_BRIEF.md`**.
-- **Phase 4 (Base construction):** Implement structure, tokens, and real components following `DESIGN.md`, `DESIGN_BRIEF.md`, and the assigned visual slot (`SLOT_COMPOSITION`).
+- **Phase 3 (Aesthetic direction / divergence):** Classify the category and launch 3 parallel instances of `./.harness/prompts/SA1_DESIGN.md` (`{{LENS}}` = Editorial, Structural, and Material). Each instance writes its proposal to `./.agents/design/proposal_{{LENS}}.md`. As Curator, evaluate them against `./DESIGN.md` and consolidate the winner into **`./docs/DESIGN_BRIEF.md`**.
+- **Phase 4 (Base construction):** Implement structure, tokens, and real components following `./DESIGN.md`, `./docs/DESIGN_BRIEF.md`, and the assigned visual slot (`SLOT_COMPOSITION`).
 - **Phase 5 (Audit, pruning, and polish in clean context):**
-  - **Phase 5A (Technical inspection — `./.agents/prompts/SA2_DESIGN.md`):** Render in Playwright via `bunx playwright` (`375px`, `768px`, `1440px`). Save screenshots to `./.agents/screenshots/` and write the quantitative report to `./.agents/design-reports/inspector_report.md`.
-  - **Phase 5B (Minimalist pruning — `./.agents/prompts/SA3_DESIGN.md`):** Read `./.agents/design-reports/inspector_report.md` as mandatory input and run `distill` (20%–35% pruning of visual noise or superfluous copy without losing functionality), plus `quieter` if `SA2_DESIGN.md` sets `dampen_trigger: true`.
+  - **Phase 5A (Technical inspection — `./.harness/prompts/SA2_DESIGN.md`):** Render in Playwright via `bunx playwright` (`375px`, `768px`, `1440px`). Save screenshots to `./.agents/screenshots/` and write the quantitative report to `./.agents/design-reports/inspector_report.md`.
+  - **Phase 5B (Minimalist pruning — `./.harness/prompts/SA3_DESIGN.md`):** Read `./.agents/design-reports/inspector_report.md` as mandatory input and run `distill` (20%–35% pruning of visual noise or superfluous copy without losing functionality), plus `quieter` if `SA2_DESIGN.md` sets `dampen_trigger: true`.
   - **Phase 5C (UI polish):** Apply `emil-design-eng` to surviving components and verify empty, loading, error, keyboard, and `prefers-reduced-motion` states.

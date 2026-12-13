@@ -1,19 +1,19 @@
 ---
 name: design-invariants-ssot
-version: 1.1.0
+version: 1.2.0
 role: Immutable contract for aesthetic invariants, brand identity, accessibility, and visual prohibitions
 immutable_contract: true
-last_updated: "2026-12-04"
+last_updated: "2026-12-13"
 status: "[Master Template / Draft | Approved — Immutable]"
 project_name: "[Project Name]"
 authority: "Immutable once approved — Read-only for all sub-agents and skills"
-orchestrator: ./AGENT.md
-curator: ./DESIGN_CURATOR.md
+orchestrator: ./.harness/AGENT.md
+curator: ./.harness/contracts/DESIGN_CURATOR.md
 output_artifact: none (read-only after approval)
 related_contracts:
-  product: ./PRD.md
-  engineering: ./STACK.md
-  design_brief: ./DESIGN_BRIEF.md
+  product: ./docs/PRD.md
+  engineering: ./.harness/contracts/STACK.md
+  design_brief: ./docs/DESIGN_BRIEF.md
 gate_policy: block-phase-3-until-answered
 subagent_orchestration: required
 human_in_the_loop: required
@@ -23,13 +23,13 @@ escalation_tag: "[ESCALATION_REQUIRED]"
 
 # Immutable design invariants contract (`DESIGN.md`)
 
-This document is the Single Source of Truth (SSOT) for the project's **visual identity, accessibility, and aesthetic prohibitions**. Once approved by the user (`status: "Approved — Immutable"`), no sub-agent (`SA1`, `SA2`, `SA3`, `Builder`) or skill may edit it. Record any targeted, explicitly approved exception in `./DESIGN_BRIEF.md`.
+This document is the Single Source of Truth (SSOT) for the project's **visual identity, accessibility, and aesthetic prohibitions**. Once approved by the user (`status: "Approved — Immutable"`), no sub-agent (`SA1`, `SA2`, `SA3`, `Builder`) or skill may edit it. Record any targeted, explicitly approved exception in `./docs/DESIGN_BRIEF.md`.
 
 ---
 
 ## 0. Initialization and gap resolution protocol (Pre-development / Pre-Phase 3)
 
-> **Design blocking rule:** Before launching `SA1_DESIGN.md` instances in **Phase 3**, the Orchestrator (`AGENT.md`) and Curator (`DESIGN_CURATOR.md`) must audit this document. If `status` is `"Master Template / Draft"` or any `[Fill in]` fields remain, do **not** start aesthetic divergence or write UI code.
+> **Design blocking rule:** Before launching `./.harness/prompts/SA1_DESIGN.md` instances in **Phase 3**, the Orchestrator (`./.harness/AGENT.md`) and Curator (`./.harness/contracts/DESIGN_CURATOR.md`) must audit this document. If `status` is `"Master Template / Draft"` or any `[Fill in]` fields remain, do **not** start aesthetic divergence or write UI code.
 
 ### Mandatory procedure on gaps
 
@@ -63,7 +63,7 @@ This document is the Single Source of Truth (SSOT) for the project's **visual id
 ### Mandatory questions (resolve before Phase 3)
 
 1. Are there mandatory corporate typefaces, or should the system select optimized open/local fonts?
-2. Does the project require bilingual support (`i18n` in `PRD.md`) needing text-expansion tolerance?
+2. Does the project require bilingual support (`i18n` in `./docs/PRD.md`) needing text-expansion tolerance?
 
 ### Project definition
 
@@ -117,7 +117,7 @@ This document is the Single Source of Truth (SSOT) for the project's **visual id
 
 ## 5. Absolute prohibitions and anti-slop quotas (global ceiling)
 
-`SA1_DESIGN.md`, `SA2_DESIGN.md`, and `SA3_DESIGN.md` audit these global invariants. When `DESIGN_CURATOR.md` sets a stricter quota for a specific category (`persuade`, `experience`, `operate`, `read`, `commerce`), the stricter constraint in `DESIGN_BRIEF.md` prevails:
+`SA1_DESIGN.md`, `SA2_DESIGN.md`, and `SA3_DESIGN.md` audit these global invariants. When `./.harness/contracts/DESIGN_CURATOR.md` sets a stricter quota for a specific category (`persuade`, `experience`, `operate`, `read`, `commerce`), the stricter constraint in `./docs/DESIGN_BRIEF.md` prevails:
 
 1. **Zero cliché AI heroes:** Never use the stereotypical layout (*eyebrow pill + centered headline + 2 buttons + 3-card grid*).
 2. **Zero decorative mono fonts:** Never apply `font-mono` to headings, buttons, section labels, or *eyebrows*.
@@ -131,14 +131,14 @@ This document is the Single Source of Truth (SSOT) for the project's **visual id
 
 ## 6. Conflict escalation protocol
 
-If an `SA1_DESIGN.md` proposal, a skill recommendation (`ui-ux-pro-max`, `distill`, `quieter`, `ui-taste`), or a functional requirement in `PRD.md` conflicts with this contract, **halt the current phase** and emit this exact block flush-left:
+If an `SA1_DESIGN.md` proposal, a skill recommendation (`ui-ux-pro-max`, `distill`, `quieter`, `ui-taste`), or a functional requirement in `./docs/PRD.md` conflicts with this contract, **halt the current phase** and emit this exact block flush-left:
 
 [ESCALATION_REQUIRED]
 
 - Type: DESIGN_MD_CONFLICT | BRAND_IDENTITY_GAP
 - Affected Rule / Section: <Conflicting or incomplete section of DESIGN.md>
 - Detail: <concise description of the tension or missing data>
-- Options for the human: A) Strictly follow DESIGN.md | B) Authorize a targeted exception documented in DESIGN_BRIEF.md | C) Update DESIGN.md and re-lock
+- Options for the human: A) Strictly follow DESIGN.md | B) Authorize a targeted exception documented in docs/DESIGN_BRIEF.md | C) Update DESIGN.md and re-lock
   [/ESCALATION_REQUIRED]
 
 ---
@@ -147,5 +147,5 @@ If an `SA1_DESIGN.md` proposal, a skill recommendation (`ui-ux-pro-max`, `distil
 
 - [ ] All `[Fill in]` fields in Sections 1–4 answered by the user (or explicitly delegated to Phase 3 with user authorization).
 - [ ] Color scheme (Light / Dark / Dual) and contrast level (`WCAG AA` / `AAA`) confirmed.
-- [ ] Surface category(ies) aligned with `DESIGN_CURATOR.md` and `PRD.md` (including `i18n` support if applicable).
-- [ ] Header `status` updated to `"Approved — Immutable"` before running `SA1_DESIGN.md`.
+- [ ] Surface category(ies) aligned with `./.harness/contracts/DESIGN_CURATOR.md` and `./docs/PRD.md` (including `i18n` support if applicable).
+- [ ] Header `status` updated to `"Approved — Immutable"` before running `./.harness/prompts/SA1_DESIGN.md`.

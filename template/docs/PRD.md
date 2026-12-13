@@ -1,23 +1,23 @@
 ---
 name: product-requirements-master
-version: 1.5.0
+version: 1.6.0
 role: Single source of truth (SSOT) for functional definition, business rules, global scope, and modular product expansion
-last_updated: "2026-12-03"
+last_updated: "2026-12-13"
 status: "Master Template / Draft"
 project_name: "[Project Name]"
-stack_level: "[Level 1 | Level 2 | Level 3 — Define per STACK.md]"
+stack_level: "[Level 1 | Level 2 | Level 3 — Define per .harness/contracts/STACK.md]"
 hosting_service: "[To be confirmed with user in Phase 2]"
 i18n_languages: "[e.g., en (default), es | en only]"
-orchestrator: ./AGENT.md
-module_template: ./PRD_MODULO.md
+orchestrator: ./.harness/AGENT.md
+module_template: ./.harness/contracts/PRD_MODULO.md
 output_artifact: ./docs/specs/
 related_contracts:
-  engineering: ./STACK.md
-  stack_adjustment: ./STACK_ADJUSTMENT.md
-  architecture: ./ARCHITECTURE.md
+  engineering: ./.harness/contracts/STACK.md
+  stack_adjustment: ./docs/STACK_ADJUSTMENT.md
+  architecture: ./.harness/contracts/ARCHITECTURE.md
   design_invariants: ./DESIGN.md
-  design_curator: ./DESIGN_CURATOR.md
-  qa_verifier: ./.agents/prompts/SA_QA.md
+  design_curator: ./.harness/contracts/DESIGN_CURATOR.md
+  qa_verifier: ./.harness/prompts/SA_QA.md
 gate_policy: block-development-until-answered
 subagent_orchestration: required
 human_in_the_loop: required
@@ -32,18 +32,18 @@ tags:
   - modular-monolith
 ---
 
-# Master product requirements document (`PRD.md`)
+# Master product requirements document (`docs/PRD.md`)
 
 This document is the single source of truth (SSOT) for the software's **functional and business definition**.
 
-> **Blocking rule (Gate 1):** Do not begin writing code while mandatory questions remain unanswered in `PRD.md` or in `docs/specs/<module>.md`.
+> **Blocking rule (Gate 1):** Do not begin writing code while mandatory questions remain unanswered in `./docs/PRD.md` or in `./docs/specs/<module>.md`.
 
-> **Document boundary:** `PRD.md` defines the **what** and the **why**. Engineering lives in `STACK.md` (and `STACK_ADJUSTMENT.md` if applicable). Aesthetics live in `DESIGN.md` and `DESIGN_CURATOR.md`. Black-box E2E functional verification runs under `SA_QA.md`.
+> **Document boundary:** `./docs/PRD.md` defines the **what** and the **why**. Engineering lives in `./.harness/contracts/STACK.md` (and `./docs/STACK_ADJUSTMENT.md` if applicable). Aesthetics live in `./DESIGN.md` and `./.harness/contracts/DESIGN_CURATOR.md`. Black-box E2E functional verification runs under `./.harness/prompts/SA_QA.md`.
 
 ## 1. Hybrid model and mandatory template (`PRD_MODULO.md`)
 
-- **Consolidated mode (Level 1 / small MVP):** Keep the entire specification inside `PRD.md`.
-- **Hybrid mode (Level 2 / Level 3):** Keep the global vision in `PRD.md`, and extract complex modules to `docs/specs/<module>.md` by copying **`PRD_MODULO.md`** verbatim (preserving all 7 sections in order and its own gate lock).
+- **Consolidated mode (Level 1 / small MVP):** Keep the entire specification inside `./docs/PRD.md`.
+- **Hybrid mode (Level 2 / Level 3):** Keep the global vision in `./docs/PRD.md`, and extract complex modules to `./docs/specs/<module>.md` by copying **`./.harness/contracts/PRD_MODULO.md`** verbatim (preserving all 7 sections in order and its own gate lock).
 
 ## 2. Executive summary, problem, and scope
 
@@ -75,15 +75,15 @@ This document is the single source of truth (SSOT) for the software's **function
 
 | Domain module  | Primary responsibility      | Priority | Specification location                     |
 | :------------- | :-------------------------- | :------- | :----------------------------------------- |
-| `[e.g., auth]` | Registration, session, roles | MVP     | `docs/specs/auth.md` (via `PRD_MODULO.md`) |
+| `[e.g., auth]` | Registration, session, roles | MVP     | `./docs/specs/auth.md` (via `./.harness/contracts/PRD_MODULO.md`) |
 
 ## 5. Functional requirements (`[RF-001]`)
 
-For each MVP requirement, define: **Module**, **Actor**, **Main Flow**, **Business Rules**, **Edge Cases**, and **Acceptance Criteria (Given / When / Then)** as direct input for `SA_QA.md`.
+For each MVP requirement, define: **Module**, **Actor**, **Main Flow**, **Business Rules**, **Edge Cases**, and **Acceptance Criteria (Given / When / Then)** as direct input for `./.harness/prompts/SA_QA.md`.
 
 ## 6. Non-functional requirements, `i18n`, hosting, and stack classification
 
-- **Resulting stack level (`STACK.md`):** `[Level 1 | Level 2 | Level 3 + justification]`
+- **Resulting stack level (`./.harness/contracts/STACK.md`):** `[Level 1 | Level 2 | Level 3 + justification]`
 - **Languages and internationalization (`i18n`):** `[Specify default language and whether bilingual/multilingual support is required]`
 - **Planned hosting service:** `[Ask and confirm with the user in Phase 2 according to stack level]`
 - **Concurrency, security, and devices:** `[Fill in]`
@@ -97,6 +97,6 @@ For each MVP requirement, define: **Module**, **Actor**, **Main Flow**, **Busine
 
 - [ ] Structured problem (3 parts), metrics, and Out of Scope defined.
 - [ ] RBAC matrix, glossary, and Module Map completed.
-- [ ] All files in `docs/specs/` comply with `PRD_MODULO.md`.
-- [ ] MVP requirements include *Given / When / Then* criteria verifiable by `SA_QA.md`.
-- [ ] `STACK.md` level and internationalization (`i18n`) defined (hosting destination formally delegated to the Hosting Guardrail in Gate 2 / Phase 2).
+- [ ] All files in `./docs/specs/` comply with `./.harness/contracts/PRD_MODULO.md`.
+- [ ] MVP requirements include *Given / When / Then* criteria verifiable by `./.harness/prompts/SA_QA.md`.
+- [ ] `./.harness/contracts/STACK.md` level and internationalization (`i18n`) defined (hosting destination formally delegated to the Hosting Guardrail in Gate 2 / Phase 2).

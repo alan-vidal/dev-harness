@@ -1,19 +1,19 @@
 ---
 name: stack-architecture-ssot
-version: 1.10.0
+version: 1.11.0
 role: Immutable contract for software design, architecture, engineering, Bun-only runtime, hosting, i18n, technical skills, CI/CD, and semantic-release
 immutable_contract: true
-output_artifact: ./STACK_ADJUSTMENT.md
-last_updated: "2026-12-08"
+output_artifact: ./docs/STACK_ADJUSTMENT.md
+last_updated: "2026-12-13"
 author: "Software Architecture and Engineering"
 authority: "Immutable — Read-only for all agents and skills"
-orchestrator: ./AGENT.md
+orchestrator: ./.harness/AGENT.md
 related_contracts:
-  product: ./PRD.md
-  architecture: ./ARCHITECTURE.md
+  product: ./docs/PRD.md
+  architecture: ./.harness/contracts/ARCHITECTURE.md
   design_invariants: ./DESIGN.md
-  design_curator: ./DESIGN_CURATOR.md
-  qa_verifier: ./.agents/prompts/SA_QA.md
+  design_curator: ./.harness/contracts/DESIGN_CURATOR.md
+  qa_verifier: ./.harness/prompts/SA_QA.md
 skill_install_policy: allowlist-only-no-unverified-exec
 runtime_policy: bun-only-no-npm-npx
 git_commit_policy: mandatory-atomic-commit-and-wait-approval
@@ -46,28 +46,28 @@ tags:
   - semantic-release
 ---
 
-# Official technology stack and architecture specification (`STACK.md`)
+# Official technology stack and architecture specification (`.harness/contracts/STACK.md`)
 
 This document is the **immutable (Read-Only) contract** serving as the single source of truth (SSOT) for **software design, architecture, and engineering**. Keep `STACK.md` unmodified across all agents, sub-agents, and skills.
 
-> **Per-project adjustment protocol (`STACK_ADJUSTMENT.md`):** When a project requires an exception to `STACK.md` (for example, using **Rust** instead of Go for a compute-intensive Level 3 engine), do **not** edit `STACK.md`. Pause (`pause-and-ask-human`) and present the technical justification. After human approval, generate the ephemeral artifact **`./STACK_ADJUSTMENT.md`** documenting: (1) the exempted `STACK.md` rule, (2) the replacement technology or rule, (3) exact project scope, and (4) impact on CI/CD and skills.
+> **Per-project adjustment protocol (`./docs/STACK_ADJUSTMENT.md`):** When a project requires an exception to `STACK.md` (for example, using **Rust** instead of Go for a compute-intensive Level 3 engine), do **not** edit `STACK.md`. Pause (`pause-and-ask-human`) and present the technical justification. After human approval, generate the project artifact **`./docs/STACK_ADJUSTMENT.md`** documenting: (1) the exempted `STACK.md` rule, (2) the replacement technology or rule, (3) exact project scope, and (4) impact on CI/CD and skills.
 
-> **Scope:** `STACK.md` governs **software design** exclusively. Aesthetic and UI design live in `DESIGN.md` and `DESIGN_CURATOR.md`.
+> **Scope:** `STACK.md` governs **software design** exclusively. Aesthetic and UI design live in `./DESIGN.md` and `./.harness/contracts/DESIGN_CURATOR.md`.
 
 ## 1. Purpose and agent rules
 
-1. **Immutability:** `STACK.md` overrides any external convention or skill. Exceptions apply only when recorded in a human-approved `./STACK_ADJUSTMENT.md`.
+1. **Immutability:** `STACK.md` overrides any external convention or skill. Exceptions apply only when recorded in a human-approved `./docs/STACK_ADJUSTMENT.md`.
 2. **Exclusive runtime (Bun):** Use **Bun** (`bun`, `bun install`, `bun add`, `bunx`, `bun test`) for every project and skill installation. Never use `npm`, `npx`, `yarn`, or `pnpm`.
 3. **Hosting guardrail (mandatory):** Once the project and stack level are defined, ask the user which hosting service will be used before generating adapters, `Dockerfile`, or GitHub Actions pipelines:
    - *Level 1:* Cloudflare Pages, Vercel, Netlify, GitHub Pages, or self-hosted VPS.
    - *Level 2 and Level 3:* Self-managed VPS (Coolify / Dokku / Docker Compose), Railway, Fly.io, Render, or Cloud (AWS / GCP / Azure).
-4. **Level-appropriate internationalization (`i18n`):** When `PRD.md` requires bilingual or multilingual support, build `i18n` into the base architecture with zero hardcoded UI copy:
+4. **Level-appropriate internationalization (`i18n`):** When `./docs/PRD.md` requires bilingual or multilingual support, build `i18n` into the base architecture with zero hardcoded UI copy:
    - *Level 1 (Astro):* Astro's native `i18n` routing (`astro.config.mjs`) + typed per-language dictionaries.
    - *Level 2 and Level 3 (SvelteKit / Frontend TS):* Lightweight, typed library compatible with Svelte 5 Runes (e.g., **Paraglide JS** or an equivalent evaluated under the don't-reinvent-the-wheel rule) + language detection/persistence.
 5. **"Bun-First" policy and don't reinvent the wheel:** For any technical or cross-cutting capability (authentication, cookies, hashing, SQL, files, HTTP/WebSockets, testing, payments, queues, or email), apply this 3-step hierarchy:
    - **Priority 1: Native Bun API.** Check whether Bun provides a built-in native primitive before adding external packages (e.g., `Bun.sql` or `bun:sqlite` for data; `Bun.Cookie` and `Bun.CookieMap` for cookies; `Bun.password` and `Bun.CryptoHasher` for hashing/cryptography; `Bun.file()` / `Bun.write()` for files; `Bun.serve()` for HTTP/WebSockets; `bun:test` for testing). If the native primitive covers the use case, use it exclusively (*zero external dependencies*).
    - **Priority 2: Bun-compatible ecosystem.** If the native API has a justified limitation (or the framework requires a dedicated adapter such as Drizzle or Paraglide JS), do not build from scratch. Present at least **2 mature compared alternatives** compatible with `bun` / `bunx` to the human before installing.
-   - **Priority 3: External exception.** Justify and approve any dependency outside this hierarchy via `[ESCALATION_REQUIRED]` or `./STACK_ADJUSTMENT.md`.
+   - **Priority 3: External exception.** Justify and approve any dependency outside this hierarchy via `[ESCALATION_REQUIRED]` or `./docs/STACK_ADJUSTMENT.md`.
 6. **Latest stable version:** Install the latest compatible stable version of each dependency.
 7. **Mandatory version control, atomic commits, and `semantic-release`:**
    - **Commit per change:** Record every repository change in Git to support auditing and immediate rollback (`git revert`).
@@ -135,22 +135,22 @@ Before adding extra skills, evaluate and report 5 criteria to the human: **(1) R
 
 ## 6. Architecture, code, and `.gitignore` standards
 
-- **Modular monolith (Level 2 and Level 3):** Follow `ARCHITECTURE.md` strictly. Never write cross-module `JOIN` queries in application code; use public facades or dedicated read-only views authorized in `STACK_ADJUSTMENT.md`.
+- **Modular monolith (Level 2 and Level 3):** Follow `./.harness/contracts/ARCHITECTURE.md` strictly. Never write cross-module `JOIN` queries in application code; use public facades or dedicated read-only views authorized in `./docs/STACK_ADJUSTMENT.md`.
 - **Simple, parameterized functions:** Enforce single responsibility, zero mutable global state, and concurrency safety.
 - **TypeScript / Zod / Svelte 5:** Enable `"strict": true`, validate exclusively with **Zod**, and use **Svelte 5 Runes** (`$state`, `$derived`, `$effect`, `$props`) exclusively.
-- **Black-box E2E verification:** Delegate to sub-agent `./.agents/prompts/SA_QA.md` in Phase 5 (Playwright via `bunx playwright test`).
+- **Black-box E2E verification:** Delegate to sub-agent `./.harness/prompts/SA_QA.md` in Phase 5 (Playwright via `bunx playwright test`).
 - **Security:** Use 100% parameterized SQL queries; keep secrets strictly in environment variables (`.env` + `.env.example`).
-- **`.gitignore` in English:** Include the 7 standard blocks in English in order: (1) OS, (2) IDEs, (3) AI Agents including `.agents/`, (4) Runtimes/Languages, (5) Frameworks, (6) Testing, (7) Secrets/Logs.
+- **`.gitignore` in English:** Include the 7 standard blocks in English in order: (1) OS, (2) IDEs, (3) AI Agents including `.agents/` (ephemeral reports, screenshots, proposals, and local skills — **never** ignore `.harness/`, which must remain tracked in Git), (4) Runtimes/Languages, (5) Frameworks, (6) Testing, (7) Secrets/Logs.
 
 ## 7. Explicit restrictions (critical guardrails)
 
-1. **DO NOT edit `STACK.md`** (use `./STACK_ADJUSTMENT.md` with prior human approval).
+1. **DO NOT edit `STACK.md`** (use `./docs/STACK_ADJUSTMENT.md` with prior human approval).
 2. **DO NOT use `npm`, `npx`, `yarn`, or `pnpm`** under any circumstances; use only **Bun**.
 3. **DO NOT mark a task complete without proposing its commit, nor run `git commit` without first showing the Conventional Commits message, included files, and receiving explicit user approval.**
 4. **DO NOT configure deployment adapters, `Dockerfile`, or CI/CD before asking and confirming the hosting service.**
 5. **DO NOT hardcode UI copy when the project requires bilingual or multilingual support (`i18n`).**
 6. **DO NOT reinvent the wheel** without first comparing at least 2 mature alternatives.
-7. **DO NOT mix software design with aesthetic design** (`DESIGN.md` / `DESIGN_CURATOR.md`).
+7. **DO NOT mix software design with aesthetic design** (`./DESIGN.md` / `./.harness/contracts/DESIGN_CURATOR.md`).
 8. **DO NOT name variables, functions, or write code comments in any language other than English, and never use non-ASCII characters or emojis in comments.**
 9. **DO NOT build SQL via string concatenation or expose secrets in Git.**
 10. **DO NOT use validation libraries other than Zod in TS or legacy syntax in Svelte.**

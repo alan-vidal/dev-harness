@@ -1,20 +1,20 @@
 ---
 name: product-module-spec-template
-version: 1.2.0
+version: 1.3.0
 role: Mandatory template for modular functional specifications in docs/specs/<module>.md
-last_updated: "2026-12-02"
+last_updated: "2026-12-13"
 status: "[Draft | In Review | Approved for Development]"
 module_id: "[module-slug]"
 delivery_phase: "[Phase 1 (MVP) | Phase 2 | Backlog]"
-orchestrator: ./AGENT.md
-parent_contract: ./PRD.md
+orchestrator: ./.harness/AGENT.md
+parent_contract: ./docs/PRD.md
 output_artifact: ./docs/specs/[module-slug].md
 related_contracts:
-  engineering: ./STACK.md
-  stack_adjustment: ./STACK_ADJUSTMENT.md
-  architecture: ./ARCHITECTURE.md
+  engineering: ./.harness/contracts/STACK.md
+  stack_adjustment: ./docs/STACK_ADJUSTMENT.md
+  architecture: ./.harness/contracts/ARCHITECTURE.md
   design_invariants: ./DESIGN.md
-  design_curator: ./DESIGN_CURATOR.md
+  design_curator: ./.harness/contracts/DESIGN_CURATOR.md
 gate_policy: block-module-until-answered
 subagent_orchestration: required
 human_in_the_loop: required
@@ -40,7 +40,7 @@ Copy this template to `docs/specs/[module-slug].md` and keep all 7 sections in o
 
 ## 3. Actors and specific permissions
 
-| Role (`PRD.md`) | Allowed actions | Scope restriction | Requires audit |
+| Role (`./docs/PRD.md`) | Allowed actions | Scope restriction | Requires audit |
 | :-------------- | :-------------- | :---------------- | :------------- |
 | `[e.g., User]`  | `[Actions]`     | `[Own only]`      | `[Yes / No]`   |
 
@@ -55,8 +55,8 @@ For each requirement, define: **Actor**, **Inputs/Outputs**, **Main Flow**, **In
 
 ## 6. Non-functional requirements and module integrations
 
-- **Specific constraints (performance / security / fallback):** `[Fill in or "Inherits global rules from PRD.md"]`
+- **Specific constraints (performance / security / fallback):** `[Fill in or "Inherits global rules from docs/PRD.md"]`
 
 ## 7. Module approval checklist
 
-- [ ] Registered in `PRD.md`, clean boundaries, permissions/states defined, *Given/When/Then* criteria complete, and zero stack or aesthetic leakage.
+- [ ] Registered in `./docs/PRD.md`, clean boundaries, permissions/states defined, *Given/When/Then* criteria complete, and zero stack or aesthetic leakage.
