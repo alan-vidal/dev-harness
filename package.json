@@ -6,6 +6,9 @@
   "bin": {
     "dev-harness": "./bin/cli.ts"
   },
+  "scripts": {
+    "test": "bun test"
+  },
   "files": [
     "bin/",
     "template/",

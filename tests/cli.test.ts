@@ -1,0 +1,210 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const CLI_PATH = resolve(import.meta.dir, "../bin/cli.ts");
+const tempDirs: string[] = [];
+
+async function createTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), `dev-harness-${prefix}-`));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function runCli(
+  args: string[],
+  cwd: string,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const proc = Bun.spawn(["bun", CLI_PATH, ...args], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { exitCode, stdout, stderr };
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("dev-harness CLI", () => {
+  test("install creates governance, memory, and ast-grep files and passes check", async () => {
+    const dir = await createTempDir("install");
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n.env\n");
+
+    const installRes = await runCli(["install"], dir);
+    expect(installRes.exitCode).toBe(0);
+    expect(await Bun.file(join(dir, "AGENTS.md")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".harness/AGENT_STATE.md")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".harness/prompts/SA_BUILDER.md")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".harness/prompts/SA_AUDITOR.md")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".harness/memory/CURRENT_HANDOFF.md")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".harness/rules/sgconfig.yml")).exists()).toBe(true);
+
+    const checkRes = await runCli(["check"], dir);
+    expect(checkRes.exitCode).toBe(0);
+    expect(checkRes.stdout).toContain("Result: PASS");
+  });
+
+  test("update --local refreshes governance files while preserving project & memory files", async () => {
+    const dir = await createTempDir("update");
+    await runCli(["install"], dir);
+
+    const customState = "---\nname: custom-state\n---\n# Custom State\n";
+    await Bun.write(join(dir, ".harness/AGENT_STATE.md"), customState);
+    await Bun.write(join(dir, ".harness/memory/DECISIONS.md"), "# Kept Decision\n");
+    await Bun.write(join(dir, "AGENTS.md"), "# Corrupted\n");
+
+    const updateRes = await runCli(["update", "--local"], dir);
+    expect(updateRes.exitCode).toBe(0);
+    expect(await Bun.file(join(dir, ".harness/AGENT_STATE.md")).text()).toBe(customState);
+    expect(await Bun.file(join(dir, ".harness/memory/DECISIONS.md")).text()).toBe("# Kept Decision\n");
+    expect(await Bun.file(join(dir, "AGENTS.md")).text()).toContain("Three-Lane Layer-Aware Triage Gate");
+  });
+
+  test("check fails on line budget overflow and forbidden .gitignore rule", async () => {
+    const dir = await createTempDir("budget");
+    await runCli(["install"], dir);
+    await Bun.write(join(dir, ".gitignore"), ".harness/\n");
+    const bloatedAgents = "---\nname: test\n---\n" + "line\n".repeat(70);
+    await Bun.write(join(dir, "AGENTS.md"), bloatedAgents);
+
+    const checkRes = await runCli(["check"], dir);
+    expect(checkRes.exitCode).toBe(1);
+    expect(checkRes.stdout).toContain("exceeds budget of 60 lines");
+    expect(checkRes.stdout).toContain(".gitignore excludes `.harness/`");
+  });
+
+  test("check --arch passes on clean modular monolith and generates repo_map via map", async () => {
+    const dir = await createTempDir("arch-clean");
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+    await runCli(["install"], dir);
+
+    await mkdir(join(dir, "modules/billing/domain"), { recursive: true });
+    await mkdir(join(dir, "modules/billing/ui"), { recursive: true });
+    await mkdir(join(dir, "modules/orders"), { recursive: true });
+    await mkdir(join(dir, "src/routes"), { recursive: true });
+
+    await Bun.write(
+      join(dir, "modules/billing/domain/model.ts"),
+      "export interface Invoice { id: string; amount: number; }\n",
+    );
+    await Bun.write(
+      join(dir, "modules/billing/index.ts"),
+      "export function getInvoiceById(id: string) { return { id }; }\n",
+    );
+    await Bun.write(
+      join(dir, "modules/billing/ui/index.ts"),
+      "export const InvoiceBadge = 'InvoiceBadge';\n",
+    );
+    await Bun.write(
+      join(dir, "modules/orders/index.ts"),
+      'import { getInvoiceById } from "$modules/billing";\nexport function getOrder() { return getInvoiceById("1"); }\n',
+    );
+    await Bun.write(
+      join(dir, "src/routes/+page.server.ts"),
+      'import { getOrder } from "$modules/orders";\nexport const load = () => getOrder();\n',
+    );
+
+    const archRes = await runCli(["check", "--arch"], dir);
+    expect(archRes.exitCode).toBe(0);
+    expect(archRes.stdout).toContain("[PASS] Architecture boundaries (--arch)");
+
+    const mapRes = await runCli(["map"], dir);
+    expect(mapRes.exitCode).toBe(0);
+    const repoMap = await Bun.file(join(dir, ".agents/repo_map.md")).text();
+    expect(repoMap).toContain("`billing`");
+    expect(repoMap).toContain("getInvoiceById");
+    expect(repoMap).toContain("InvoiceBadge");
+    expect(repoMap).toContain("src/routes/+page.server.ts");
+  });
+
+  test("check --arch catches deep imports, ORM in src/, domain leaks, cycles, and empty catch", async () => {
+    const dir = await createTempDir("arch-dirty");
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+    await runCli(["install"], dir);
+
+    await mkdir(join(dir, "modules/billing/domain"), { recursive: true });
+    await mkdir(join(dir, "modules/billing/ui"), { recursive: true });
+    await mkdir(join(dir, "modules/orders"), { recursive: true });
+    await mkdir(join(dir, "src/routes"), { recursive: true });
+
+    await Bun.write(
+      join(dir, "src/routes/+server.ts"),
+      'import { eq } from "drizzle-orm";\nimport { repo } from "$modules/billing/infrastructure/repo";\nexport const GET = () => ({ eq, repo });\n',
+    );
+    await Bun.write(
+      join(dir, "modules/billing/domain/model.ts"),
+      'import { db } from "../infrastructure/db";\nexport const secret = process.env.SECRET;\nexport const x = db;\n',
+    );
+    await Bun.write(
+      join(dir, "modules/billing/ui/Widget.ts"),
+      'import { useCase } from "../application/pay";\nexport const w = useCase;\n',
+    );
+    await Bun.write(
+      join(dir, "modules/billing/index.ts"),
+      'import { getOrder } from "$modules/orders";\nexport function b() { try { return getOrder(); } catch (e) {} }\n',
+    );
+    await Bun.write(
+      join(dir, "modules/orders/index.ts"),
+      'import { b } from "$modules/billing";\nexport function getOrder() { return b(); }\n',
+    );
+
+    const archRes = await runCli(["check", "--arch"], dir);
+    expect(archRes.exitCode).toBe(1);
+    expect(archRes.stdout).toContain("forbidden ORM import in src/");
+    expect(archRes.stdout).toContain("forbidden deep import into module 'billing/infrastructure'");
+    expect(archRes.stdout).toContain("domain layer must not import infrastructure/ORM/src");
+    expect(archRes.stdout).toContain("domain layer must not access process.env directly");
+    expect(archRes.stdout).toContain("UI layer must not import application or infrastructure");
+    expect(archRes.stdout).toContain("empty catch block detected");
+    expect(archRes.stdout).toContain("Circular module dependency");
+  });
+
+  test("doctor validates .env parity and learn detects promotion candidates", async () => {
+    const dir = await createTempDir("doctor-learn");
+    await runCli(["install"], dir);
+
+    await Bun.write(join(dir, ".env.example"), "DATABASE_URL=\nJWT_SECRET=\n");
+    await Bun.write(join(dir, ".env"), "DATABASE_URL=postgres://localhost/db\n");
+
+    const doctorFail = await runCli(["doctor"], dir);
+    expect(doctorFail.exitCode).toBe(1);
+    expect(doctorFail.stdout).toContain("JWT_SECRET");
+
+    await Bun.write(join(dir, ".env"), "DATABASE_URL=postgres://localhost/db\nJWT_SECRET=abc\n");
+    const doctorPass = await runCli(["doctor"], dir);
+    expect(doctorPass.exitCode).toBe(0);
+    expect(doctorPass.stdout).toContain("Doctor Result: PASS");
+
+    await Bun.write(
+      join(dir, ".harness/memory/lessons.jsonl"),
+      JSON.stringify({
+        id: "L-001",
+        layer: "persistence",
+        trigger: "missing-batch",
+        anti_pattern: "N+1 facade calls in loop",
+        pattern: "Use getByIds batch query",
+        count: 3,
+        status: "active",
+        promotion_target: "scoped-rule",
+      }) + "\n",
+    );
+
+    const learnRes = await runCli(["learn"], dir);
+    expect(learnRes.exitCode).toBe(0);
+    expect(learnRes.stdout).toContain("Ready to promote (count >= 2): 1");
+    expect(learnRes.stdout).toContain("[L-001]");
+  });
+});
