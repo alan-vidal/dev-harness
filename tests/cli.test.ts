@@ -207,4 +207,79 @@ describe("dev-harness CLI", () => {
     expect(learnRes.stdout).toContain("Ready to promote (count >= 2): 1");
     expect(learnRes.stdout).toContain("[L-001]");
   });
+
+  test("check --arch and map support clean Go Level 3 modular monolith", async () => {
+    const dir = await createTempDir("go-l3-clean");
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+    await runCli(["install"], dir);
+
+    await mkdir(join(dir, "internal/modules/billing/domain"), { recursive: true });
+    await mkdir(join(dir, "internal/modules/orders"), { recursive: true });
+    await mkdir(join(dir, "internal/transport/http"), { recursive: true });
+
+    await Bun.write(
+      join(dir, "internal/modules/billing/domain/invoice.go"),
+      "package domain\n\ntype Invoice struct { ID string }\n",
+    );
+    await Bun.write(
+      join(dir, "internal/modules/billing/facade.go"),
+      "package billing\n\nfunc GetInvoiceByID(id string) string { return id }\n",
+    );
+    await Bun.write(
+      join(dir, "internal/modules/orders/facade.go"),
+      'package orders\n\nimport "app/internal/modules/billing"\n\nfunc CreateOrder() string { return billing.GetInvoiceByID("1") }\n',
+    );
+    await Bun.write(
+      join(dir, "internal/transport/http/orders_handler.go"),
+      'package http\n\nimport "app/internal/modules/orders"\n\nfunc HandleOrder() string { return orders.CreateOrder() }\n',
+    );
+
+    const archRes = await runCli(["check", "--arch"], dir);
+    expect(archRes.exitCode).toBe(0);
+    expect(archRes.stdout).toContain("[PASS] Architecture boundaries (--arch)");
+    expect(archRes.stdout).toMatch(/ast-grep YAML rules/);
+
+    const mapRes = await runCli(["map"], dir);
+    expect(mapRes.exitCode).toBe(0);
+    const repoMap = await Bun.file(join(dir, ".agents/repo_map.md")).text();
+    expect(repoMap).toContain("## Go Modules (Level 3");
+    expect(repoMap).toContain("GetInvoiceByID");
+    expect(repoMap).toContain("CreateOrder");
+    expect(repoMap).toContain("internal/transport/http/orders_handler.go");
+  });
+
+  test("check --arch catches Go Level 3 deep imports, DB in transport, domain leaks, and cycles", async () => {
+    const dir = await createTempDir("go-l3-dirty");
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+    await runCli(["install"], dir);
+
+    await mkdir(join(dir, "internal/modules/billing/domain"), { recursive: true });
+    await mkdir(join(dir, "internal/modules/orders"), { recursive: true });
+    await mkdir(join(dir, "internal/transport/http"), { recursive: true });
+
+    await Bun.write(
+      join(dir, "internal/transport/http/bad_handler.go"),
+      'package http\n\nimport (\n\t"database/sql"\n\t"app/internal/modules/billing/infrastructure"\n)\n',
+    );
+    await Bun.write(
+      join(dir, "internal/modules/billing/domain/bad_model.go"),
+      'package domain\n\nimport (\n\t"os"\n\t"app/internal/modules/billing/infrastructure"\n)\n\nvar s = os.Getenv("SECRET")\n',
+    );
+    await Bun.write(
+      join(dir, "internal/modules/billing/facade.go"),
+      'package billing\n\nimport "app/internal/modules/orders"\n',
+    );
+    await Bun.write(
+      join(dir, "internal/modules/orders/facade.go"),
+      'package orders\n\nimport "app/internal/modules/billing"\n',
+    );
+
+    const archRes = await runCli(["check", "--arch"], dir);
+    expect(archRes.exitCode).toBe(1);
+    expect(archRes.stdout).toContain("forbidden DB driver import in internal/transport/");
+    expect(archRes.stdout).toContain("forbidden Go deep import into module 'billing/infrastructure'");
+    expect(archRes.stdout).toContain("Go domain layer must not import infrastructure/DB/transport");
+    expect(archRes.stdout).toContain("Go domain layer must not call os.Getenv directly");
+    expect(archRes.stdout).toContain("Circular module dependency: go:billing -> go:orders -> go:billing");
+  });
 });
