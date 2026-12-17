@@ -193,8 +193,7 @@ async function checkTokenBudgets(
     }
   }
 
-  const rulesGlob = new Bun.Glob(".harness/memory/rules/*.md");
-  for await (const match of rulesGlob.scan({ cwd: targetRoot })) {
+  for await (const match of new Bun.Glob(".harness/memory/rules/*.md").scan({ cwd: targetRoot })) {
     const relPath = match.replace(/\\/g, "/");
     const text = await Bun.file(join(targetRoot, relPath)).text();
     const lines = text.replace(/\r\n/g, "\n").split("\n").length;
@@ -213,13 +212,31 @@ async function checkTokenBudgets(
   return { issues, coldStartTokens };
 }
 
-function extractImportSpecifiers(source: string): string[] {
+function extractTsImports(source: string): string[] {
   const specifiers: string[] = [];
   const regex = /(?:import|export)\s+(?:type\s+)?[\s\S]*?\s+from\s+["']([^"']+)["']/g;
   for (const match of source.matchAll(regex)) {
     specifiers.push(match[1]);
   }
   return specifiers;
+}
+
+function extractGoImports(source: string): string[] {
+  const imports: string[] = [];
+  const singleRegex = /^\s*import\s+(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"/gm;
+  for (const match of source.matchAll(singleRegex)) {
+    imports.push(match[1]);
+  }
+  const blockRegex = /import\s*\(([\s\S]*?)\)/g;
+  for (const block of source.matchAll(blockRegex)) {
+    for (const line of block[1].split("\n")) {
+      const m = line.match(/"([^"]+)"/);
+      if (m) {
+        imports.push(m[1]);
+      }
+    }
+  }
+  return imports;
 }
 
 function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
@@ -248,12 +265,12 @@ function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
   return cycles;
 }
 
-async function checkArchitectureBoundaries(
+async function scanTypeScriptBoundaries(
   targetRoot: string,
-): Promise<{ issues: string[]; scannedFiles: number }> {
-  const issues: string[] = [];
-  const moduleGraph = new Map<string, Set<string>>();
-  let scannedFiles = 0;
+  issues: string[],
+  graph: Map<string, Set<string>>,
+): Promise<number> {
+  let scanned = 0;
 
   for (const pattern of ["src/**/*.{ts,js,svelte}", "modules/**/*.{ts,js,svelte}"]) {
     for await (const match of new Bun.Glob(pattern).scan({ cwd: targetRoot })) {
@@ -261,14 +278,14 @@ async function checkArchitectureBoundaries(
       if (relPath.endsWith(".test.ts") || relPath.endsWith(".spec.ts")) {
         continue;
       }
-      scannedFiles += 1;
+      scanned += 1;
       const content = await Bun.file(join(targetRoot, relPath)).text();
-      const imports = extractImportSpecifiers(content);
+      const imports = extractTsImports(content);
       const ownerMatch = relPath.match(/^modules\/([^/]+)\//);
       const ownerModule = ownerMatch ? ownerMatch[1] : null;
 
-      if (ownerModule && !moduleGraph.has(ownerModule)) {
-        moduleGraph.set(ownerModule, new Set());
+      if (ownerModule && !graph.has(ownerModule)) {
+        graph.set(ownerModule, new Set());
       }
 
       for (const spec of imports) {
@@ -278,7 +295,7 @@ async function checkArchitectureBoundaries(
         }
         const targetModMatch = spec.match(/(?:\$modules|\.\.\/\.\.)\/([^/'"]+)/);
         if (ownerModule && targetModMatch && targetModMatch[1] !== ownerModule) {
-          moduleGraph.get(ownerModule)?.add(targetModMatch[1]);
+          graph.get(ownerModule)?.add(targetModMatch[1]);
         }
         if (relPath.startsWith("src/") && /^drizzle-orm(?:\/|$)/.test(spec)) {
           issues.push(`${relPath}: forbidden ORM import in src/ delivery layer (${spec})`);
@@ -286,7 +303,7 @@ async function checkArchitectureBoundaries(
         if (
           ownerModule &&
           relPath.startsWith(`modules/${ownerModule}/domain/`) &&
-          (/(?:infrastructure|drizzle-orm|\$src|src\/)/.test(spec))
+          /(?:infrastructure|drizzle-orm|\$src|src\/)/.test(spec)
         ) {
           issues.push(`${relPath}: domain layer must not import infrastructure/ORM/src (${spec})`);
         }
@@ -312,8 +329,125 @@ async function checkArchitectureBoundaries(
     }
   }
 
+  return scanned;
+}
+
+async function scanGoBoundaries(
+  targetRoot: string,
+  issues: string[],
+  graph: Map<string, Set<string>>,
+): Promise<number> {
+  let scanned = 0;
+
+  for (const pattern of ["internal/modules/**/*.go", "internal/transport/**/*.go"]) {
+    for await (const match of new Bun.Glob(pattern).scan({ cwd: targetRoot })) {
+      const relPath = match.replace(/\\/g, "/");
+      if (relPath.endsWith("_test.go")) {
+        continue;
+      }
+      scanned += 1;
+      const content = await Bun.file(join(targetRoot, relPath)).text();
+      const imports = extractGoImports(content);
+      const ownerMatch = relPath.match(/^internal\/modules\/([^/]+)\//);
+      const ownerModule = ownerMatch ? ownerMatch[1] : null;
+      const graphKey = ownerModule ? `go:${ownerModule}` : null;
+
+      if (graphKey && !graph.has(graphKey)) {
+        graph.set(graphKey, new Set());
+      }
+
+      for (const spec of imports) {
+        const deepMatch = spec.match(/internal\/modules\/([^/]+)\/(domain|application|infrastructure)(?:\/|$)/);
+        if (deepMatch && deepMatch[1] !== ownerModule) {
+          issues.push(`${relPath}: forbidden Go deep import into module '${deepMatch[1]}/${deepMatch[2]}' (${spec})`);
+        }
+        const targetModMatch = spec.match(/internal\/modules\/([^/]+)(?:\/|$)/);
+        if (graphKey && targetModMatch && targetModMatch[1] !== ownerModule) {
+          graph.get(graphKey)?.add(`go:${targetModMatch[1]}`);
+        }
+        if (
+          relPath.startsWith("internal/transport/") &&
+          /(?:github\.com\/jackc\/pgx|^database\/sql$)/.test(spec)
+        ) {
+          issues.push(`${relPath}: forbidden DB driver import in internal/transport/ (${spec})`);
+        }
+        if (
+          ownerModule &&
+          relPath.startsWith(`internal/modules/${ownerModule}/domain/`) &&
+          /(?:\/infrastructure(?:\/|$)|internal\/transport|github\.com\/jackc\/pgx|^database\/sql$)/.test(spec)
+        ) {
+          issues.push(`${relPath}: Go domain layer must not import infrastructure/DB/transport (${spec})`);
+        }
+      }
+
+      if (
+        ownerModule &&
+        relPath.startsWith(`internal/modules/${ownerModule}/domain/`) &&
+        /\bos\.Getenv\s*\(/.test(content)
+      ) {
+        issues.push(`${relPath}: Go domain layer must not call os.Getenv directly`);
+      }
+    }
+  }
+
+  return scanned;
+}
+
+async function runAstGrepScan(
+  targetRoot: string,
+): Promise<{ status: "pass" | "fail" | "skipped"; issues: string[]; reason?: string }> {
+  const sgConfigPath = join(targetRoot, ".harness/rules/sgconfig.yml");
+  if (!(await Bun.file(sgConfigPath).exists())) {
+    return { status: "skipped", issues: [], reason: "no .harness/rules/sgconfig.yml" };
+  }
+
+  const sgBin = Bun.which("sg");
+  if (!sgBin) {
+    return {
+      status: "skipped",
+      issues: [],
+      reason: "ast-grep (sg) not in PATH; install or run via `bunx @ast-grep/cli`",
+    };
+  }
+
+  const proc = Bun.spawn([sgBin, "scan", "--config", sgConfigPath, targetRoot], {
+    cwd: targetRoot,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+
+  if (exitCode === 0) {
+    return { status: "pass", issues: [] };
+  }
+
+  const output = `${stdout}\n${stderr}`.trim();
+  const lines = output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(0, 20);
+  return {
+    status: "fail",
+    issues: lines.length > 0 ? lines : [`ast-grep exited with code ${exitCode}`],
+  };
+}
+
+async function checkArchitectureBoundaries(
+  targetRoot: string,
+): Promise<{ issues: string[]; scannedFiles: number }> {
+  const issues: string[] = [];
+  const moduleGraph = new Map<string, Set<string>>();
+
+  const tsCount = await scanTypeScriptBoundaries(targetRoot, issues, moduleGraph);
+  const goCount = await scanGoBoundaries(targetRoot, issues, moduleGraph);
   issues.push(...detectModuleCycles(moduleGraph));
-  return { issues, scannedFiles };
+
+  return { issues, scannedFiles: tsCount + goCount };
 }
 
 function reportSection(label: string, passMsg: string, issues: string[], failures: string[]): void {
@@ -375,7 +509,11 @@ export async function runCheck(
     console.log("  [WARN] .gitignore not found (ensure `.agents/` is ignored and `.harness/` tracked)");
   }
 
-  if (options.arch || (await pathExists(join(targetRoot, "modules")))) {
+  const hasModules =
+    (await pathExists(join(targetRoot, "modules"))) ||
+    (await pathExists(join(targetRoot, "internal/modules")));
+
+  if (options.arch || hasModules) {
     const arch = await checkArchitectureBoundaries(targetRoot);
     reportSection(
       "Architecture boundaries (--arch)",
@@ -383,6 +521,15 @@ export async function runCheck(
       arch.issues,
       failures,
     );
+
+    const sgResult = await runAstGrepScan(targetRoot);
+    if (sgResult.status === "pass") {
+      console.log("  [PASS] ast-grep YAML rules (.harness/rules/sgconfig.yml)");
+    } else if (sgResult.status === "fail") {
+      reportSection("ast-grep YAML rules", "", sgResult.issues, failures);
+    } else {
+      console.log(`  [WARN] ast-grep YAML rules skipped (${sgResult.reason})`);
+    }
   }
 
   if (failures.length > 0) {
