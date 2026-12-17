@@ -1,0 +1,395 @@
+import { basename, join, relative, resolve } from "node:path";
+import { evaluateGitignoreDirectoryStatus, pathExists } from "./fs-ops.ts";
+import {
+  CHECKED_FRONTMATTER_KEYS,
+  COLD_START_MAX_TOKENS,
+  GOVERNANCE_FILES,
+  LINE_BUDGETS,
+  OPTIONAL_RUNTIME_ARTIFACTS,
+  PROJECT_FILES,
+  SCOPED_RULE_MAX_LINES,
+} from "./manifest.ts";
+
+interface FrontmatterReference {
+  key: string;
+  rawPath: string;
+}
+
+export interface CheckOptions {
+  arch: boolean;
+}
+
+function stripYamlValue(raw: string): string {
+  let cleaned = raw.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  } else {
+    const commentIdx = cleaned.indexOf(" #");
+    if (commentIdx !== -1) {
+      cleaned = cleaned.slice(0, commentIdx).trim();
+    }
+  }
+  return cleaned;
+}
+
+function extractFrontmatterReferences(
+  markdown: string,
+): { hasFrontmatter: boolean; references: FrontmatterReference[] } {
+  const normalized = markdown.replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) {
+    return { hasFrontmatter: false, references: [] };
+  }
+  const endMarkerIdx = normalized.indexOf("\n---", 4);
+  if (endMarkerIdx === -1) {
+    return { hasFrontmatter: false, references: [] };
+  }
+
+  const lines = normalized.slice(4, endMarkerIdx).split("\n");
+  const references: FrontmatterReference[] = [];
+  let activeTopKey: string | null = null;
+
+  for (const line of lines) {
+    if (!line.trim() || line.trim().startsWith("#")) {
+      continue;
+    }
+    const topMatch = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+    if (topMatch) {
+      const key = topMatch[1];
+      const inlineValue = stripYamlValue(topMatch[2]);
+      if (CHECKED_FRONTMATTER_KEYS.has(key)) {
+        if (inlineValue.length > 0) {
+          references.push({ key, rawPath: inlineValue });
+          activeTopKey = null;
+        } else {
+          activeTopKey = key;
+        }
+      } else {
+        activeTopKey = null;
+      }
+      continue;
+    }
+
+    if (activeTopKey && /^\s+/.test(line)) {
+      const listMatch = line.match(/^\s+-\s+(.+)$/);
+      if (listMatch) {
+        const val = stripYamlValue(listMatch[1]);
+        if (val.length > 0) {
+          references.push({ key: activeTopKey, rawPath: val });
+        }
+        continue;
+      }
+      const mapMatch = line.match(/^\s+([A-Za-z0-9_-]+)\s*:\s*(.+)$/);
+      if (mapMatch) {
+        const val = stripYamlValue(mapMatch[2]);
+        if (val.length > 0) {
+          references.push({ key: `${activeTopKey}.${mapMatch[1]}`, rawPath: val });
+        }
+      }
+    }
+  }
+
+  return { hasFrontmatter: true, references };
+}
+
+function shouldSkipReference(rawPath: string): boolean {
+  if (!rawPath || /^(?:none|true|false|null|~)\b/i.test(rawPath)) {
+    return true;
+  }
+  if (rawPath.includes("{{") || rawPath.includes("[")) {
+    return true;
+  }
+  const candidate = rawPath.split(/\s+\(/)[0].trim();
+  return OPTIONAL_RUNTIME_ARTIFACTS.has(basename(candidate));
+}
+
+async function checkRequiredFiles(targetRoot: string): Promise<string[]> {
+  const missing: string[] = [];
+  for (const relPath of [...GOVERNANCE_FILES, ...PROJECT_FILES]) {
+    if (!(await Bun.file(join(targetRoot, relPath)).exists())) {
+      missing.push(`Missing required file: ${relPath}`);
+    }
+  }
+  return missing;
+}
+
+async function checkFrontmatterIntegrity(
+  targetRoot: string,
+): Promise<{ issues: string[]; audited: number; verified: number }> {
+  const filesToAudit = new Set<string>([
+    "AGENTS.md",
+    "DESIGN.md",
+    "docs/PRD.md",
+    ".harness/AGENT.md",
+    ".harness/AGENT_STATE.md",
+    ".harness/memory/CURRENT_HANDOFF.md",
+  ]);
+
+  for (const pattern of [
+    ".harness/contracts/*.md",
+    ".harness/prompts/*.md",
+    ".harness/memory/rules/*.md",
+  ]) {
+    for await (const match of new Bun.Glob(pattern).scan({ cwd: targetRoot })) {
+      filesToAudit.add(match.replace(/\\/g, "/"));
+    }
+  }
+
+  const issues: string[] = [];
+  let audited = 0;
+  let verified = 0;
+
+  for (const relFile of [...filesToAudit].sort()) {
+    const file = Bun.file(join(targetRoot, relFile));
+    if (!(await file.exists())) {
+      continue;
+    }
+    audited += 1;
+    const { hasFrontmatter, references } = extractFrontmatterReferences(await file.text());
+    if (!hasFrontmatter) {
+      issues.push(`${relFile}: missing or malformed YAML frontmatter`);
+      continue;
+    }
+    for (const ref of references) {
+      if (shouldSkipReference(ref.rawPath)) {
+        continue;
+      }
+      const cleanPath = ref.rawPath.split(/\s+\(/)[0].trim();
+      const resolvedRef = resolve(targetRoot, cleanPath);
+      if (relative(targetRoot, resolvedRef).startsWith("..")) {
+        issues.push(`${relFile}: ${ref.key} -> ${ref.rawPath} escapes project root`);
+        continue;
+      }
+      verified += 1;
+      if (!(await pathExists(resolvedRef))) {
+        issues.push(`${relFile}: ${ref.key} -> ${ref.rawPath} (target does not exist)`);
+      }
+    }
+  }
+
+  return { issues, audited, verified };
+}
+
+async function checkTokenBudgets(
+  targetRoot: string,
+): Promise<{ issues: string[]; coldStartTokens: number }> {
+  const issues: string[] = [];
+  let coldStartChars = 0;
+
+  for (const [relPath, maxLines] of Object.entries(LINE_BUDGETS)) {
+    const file = Bun.file(join(targetRoot, relPath));
+    if (!(await file.exists())) {
+      continue;
+    }
+    const text = await file.text();
+    const lines = text.replace(/\r\n/g, "\n").split("\n").length;
+    if (lines > maxLines) {
+      issues.push(`${relPath}: ${lines} lines exceeds budget of ${maxLines} lines`);
+    }
+    if (relPath === "AGENTS.md" || relPath === ".harness/AGENT_STATE.md") {
+      coldStartChars += text.length;
+    }
+  }
+
+  const rulesGlob = new Bun.Glob(".harness/memory/rules/*.md");
+  for await (const match of rulesGlob.scan({ cwd: targetRoot })) {
+    const relPath = match.replace(/\\/g, "/");
+    const text = await Bun.file(join(targetRoot, relPath)).text();
+    const lines = text.replace(/\r\n/g, "\n").split("\n").length;
+    if (lines > SCOPED_RULE_MAX_LINES) {
+      issues.push(`${relPath}: ${lines} lines exceeds scoped rule budget (${SCOPED_RULE_MAX_LINES})`);
+    }
+  }
+
+  const coldStartTokens = Math.ceil(coldStartChars / 4);
+  if (coldStartTokens > COLD_START_MAX_TOKENS) {
+    issues.push(
+      `Cold-start estimate (${coldStartTokens} tokens) exceeds ceiling of ${COLD_START_MAX_TOKENS} tokens`,
+    );
+  }
+
+  return { issues, coldStartTokens };
+}
+
+function extractImportSpecifiers(source: string): string[] {
+  const specifiers: string[] = [];
+  const regex = /(?:import|export)\s+(?:type\s+)?[\s\S]*?\s+from\s+["']([^"']+)["']/g;
+  for (const match of source.matchAll(regex)) {
+    specifiers.push(match[1]);
+  }
+  return specifiers;
+}
+
+function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
+  const visited = new Set<string>();
+  const stack = new Set<string>();
+  const cycles: string[] = [];
+
+  function dfs(node: string, path: string[]): void {
+    visited.add(node);
+    stack.add(node);
+    for (const next of graph.get(node) ?? []) {
+      if (!visited.has(next)) {
+        dfs(next, [...path, next]);
+      } else if (stack.has(next)) {
+        cycles.push(`Circular module dependency: ${[...path, next].join(" -> ")}`);
+      }
+    }
+    stack.delete(node);
+  }
+
+  for (const mod of graph.keys()) {
+    if (!visited.has(mod)) {
+      dfs(mod, [mod]);
+    }
+  }
+  return cycles;
+}
+
+async function checkArchitectureBoundaries(
+  targetRoot: string,
+): Promise<{ issues: string[]; scannedFiles: number }> {
+  const issues: string[] = [];
+  const moduleGraph = new Map<string, Set<string>>();
+  let scannedFiles = 0;
+
+  for (const pattern of ["src/**/*.{ts,js,svelte}", "modules/**/*.{ts,js,svelte}"]) {
+    for await (const match of new Bun.Glob(pattern).scan({ cwd: targetRoot })) {
+      const relPath = match.replace(/\\/g, "/");
+      if (relPath.endsWith(".test.ts") || relPath.endsWith(".spec.ts")) {
+        continue;
+      }
+      scannedFiles += 1;
+      const content = await Bun.file(join(targetRoot, relPath)).text();
+      const imports = extractImportSpecifiers(content);
+      const ownerMatch = relPath.match(/^modules\/([^/]+)\//);
+      const ownerModule = ownerMatch ? ownerMatch[1] : null;
+
+      if (ownerModule && !moduleGraph.has(ownerModule)) {
+        moduleGraph.set(ownerModule, new Set());
+      }
+
+      for (const spec of imports) {
+        const deepMatch = spec.match(/(?:\$?modules|\.\.)\/([^/]+)\/(domain|application|infrastructure)(?:\/|$)/);
+        if (deepMatch && deepMatch[1] !== ownerModule) {
+          issues.push(`${relPath}: forbidden deep import into module '${deepMatch[1]}/${deepMatch[2]}' (${spec})`);
+        }
+        const targetModMatch = spec.match(/(?:\$modules|\.\.\/\.\.)\/([^/'"]+)/);
+        if (ownerModule && targetModMatch && targetModMatch[1] !== ownerModule) {
+          moduleGraph.get(ownerModule)?.add(targetModMatch[1]);
+        }
+        if (relPath.startsWith("src/") && /^drizzle-orm(?:\/|$)/.test(spec)) {
+          issues.push(`${relPath}: forbidden ORM import in src/ delivery layer (${spec})`);
+        }
+        if (
+          ownerModule &&
+          relPath.startsWith(`modules/${ownerModule}/domain/`) &&
+          (/(?:infrastructure|drizzle-orm|\$src|src\/)/.test(spec))
+        ) {
+          issues.push(`${relPath}: domain layer must not import infrastructure/ORM/src (${spec})`);
+        }
+        if (
+          ownerModule &&
+          relPath.startsWith(`modules/${ownerModule}/ui/`) &&
+          /(?:\/application\/|\/infrastructure\/)/.test(spec)
+        ) {
+          issues.push(`${relPath}: UI layer must not import application or infrastructure (${spec})`);
+        }
+      }
+
+      if (/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(content)) {
+        issues.push(`${relPath}: empty catch block detected (use structured logger or typed error)`);
+      }
+      if (
+        ownerModule &&
+        relPath.startsWith(`modules/${ownerModule}/domain/`) &&
+        /\bprocess\.env\b/.test(content)
+      ) {
+        issues.push(`${relPath}: domain layer must not access process.env directly`);
+      }
+    }
+  }
+
+  issues.push(...detectModuleCycles(moduleGraph));
+  return { issues, scannedFiles };
+}
+
+function reportSection(label: string, passMsg: string, issues: string[], failures: string[]): void {
+  if (issues.length === 0) {
+    console.log(`  [PASS] ${label} (${passMsg})`);
+    return;
+  }
+  console.log(`  [FAIL] ${label} (${issues.length} issue(s))`);
+  for (const issue of issues) {
+    console.log(`         - ${issue}`);
+    failures.push(issue);
+  }
+}
+
+export async function runCheck(
+  targetRoot: string,
+  version: string,
+  options: CheckOptions,
+): Promise<number> {
+  console.log(`Checking dev-harness v${version} integrity in ${targetRoot}\n`);
+  const failures: string[] = [];
+
+  const missingFiles = await checkRequiredFiles(targetRoot);
+  reportSection(
+    "Required files",
+    `${GOVERNANCE_FILES.length} governance + ${PROJECT_FILES.length} project/memory anchors`,
+    missingFiles,
+    failures,
+  );
+
+  const fm = await checkFrontmatterIntegrity(targetRoot);
+  reportSection(
+    "Frontmatter path integrity",
+    `${fm.verified} static references verified across ${fm.audited} files`,
+    fm.issues,
+    failures,
+  );
+
+  const budgets = await checkTokenBudgets(targetRoot);
+  reportSection(
+    "Token & line budgets",
+    `cold-start ~${budgets.coldStartTokens}/${COLD_START_MAX_TOKENS} tokens`,
+    budgets.issues,
+    failures,
+  );
+
+  const gitignoreFile = Bun.file(join(targetRoot, ".gitignore"));
+  if (await gitignoreFile.exists()) {
+    const text = await gitignoreFile.text();
+    const giIssues: string[] = [];
+    if (!evaluateGitignoreDirectoryStatus(text, ".agents")) {
+      giIssues.push(".gitignore must exclude `.agents/`");
+    }
+    if (evaluateGitignoreDirectoryStatus(text, ".harness")) {
+      giIssues.push(".gitignore excludes `.harness/`, which must stay tracked in Git");
+    }
+    reportSection(".gitignore policy", ".agents/ ignored, .harness/ tracked", giIssues, failures);
+  } else {
+    console.log("  [WARN] .gitignore not found (ensure `.agents/` is ignored and `.harness/` tracked)");
+  }
+
+  if (options.arch || (await pathExists(join(targetRoot, "modules")))) {
+    const arch = await checkArchitectureBoundaries(targetRoot);
+    reportSection(
+      "Architecture boundaries (--arch)",
+      `${arch.scannedFiles} source file(s) verified, DAG acyclic`,
+      arch.issues,
+      failures,
+    );
+  }
+
+  if (failures.length > 0) {
+    console.error(`\nResult: FAIL (${failures.length} issue(s) detected).`);
+    return 1;
+  }
+
+  console.log("\nResult: PASS (all harness checks green).");
+  return 0;
+}

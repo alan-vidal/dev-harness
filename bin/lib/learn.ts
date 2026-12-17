@@ -1,0 +1,91 @@
+import { join } from "node:path";
+import { SCOPED_RULE_MAX_LINES } from "./manifest.ts";
+
+interface LessonRecord {
+  id: string;
+  layer: string;
+  trigger: string;
+  anti_pattern: string;
+  pattern: string;
+  count: number;
+  status: string;
+  promotion_target: string;
+}
+
+function parseLessons(content: string): { lessons: LessonRecord[]; parseErrors: number } {
+  const lessons: LessonRecord[] = [];
+  let parseErrors = 0;
+
+  for (const rawLine of content.replace(/\r\n/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    if (!line) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(line) as LessonRecord;
+      if (parsed.status !== "template" && parsed.status !== "promoted") {
+        lessons.push(parsed);
+      }
+    } catch {
+      parseErrors += 1;
+    }
+  }
+
+  return { lessons, parseErrors };
+}
+
+export async function runLearn(targetRoot: string): Promise<number> {
+  const inboxPath = join(targetRoot, ".harness/memory/lessons.jsonl");
+  const inboxFile = Bun.file(inboxPath);
+
+  if (!(await inboxFile.exists())) {
+    console.error("Missing .harness/memory/lessons.jsonl (run `dev-harness install`).");
+    return 1;
+  }
+
+  const { lessons, parseErrors } = parseLessons(await inboxFile.text());
+  const readyToPromote = lessons.filter((item) => item.count >= 2);
+  const watching = lessons.filter((item) => item.count < 2);
+
+  console.log(`Self-Learning Inbox Analysis (${targetRoot})\n`);
+  console.log(`  Active lessons: ${lessons.length} | Ready to promote (count >= 2): ${readyToPromote.length}`);
+
+  if (parseErrors > 0) {
+    console.log(`  [WARN] ${parseErrors} malformed JSONL line(s) skipped in lessons.jsonl`);
+  }
+
+  if (readyToPromote.length > 0) {
+    console.log("\n  Promotion Candidates (require human approval):");
+    for (const item of readyToPromote) {
+      console.log(
+        `    - [${item.id}] (${item.layer}, count=${item.count}) -> target: ${item.promotion_target}`,
+      );
+      console.log(`      Anti-pattern: ${item.anti_pattern}`);
+      console.log(`      Pattern:      ${item.pattern}`);
+    }
+  } else {
+    console.log("  No lessons ready for promotion yet (threshold: count >= 2).");
+  }
+
+  if (watching.length > 0) {
+    console.log(`\n  Monitoring (${watching.length} single-occurrence lesson(s)).`);
+  }
+
+  const oversizedRules: string[] = [];
+  for await (const match of new Bun.Glob(".harness/memory/rules/*.md").scan({ cwd: targetRoot })) {
+    const rel = match.replace(/\\/g, "/");
+    const lines = (await Bun.file(join(targetRoot, rel)).text()).replace(/\r\n/g, "\n").split("\n").length;
+    if (lines > SCOPED_RULE_MAX_LINES) {
+      oversizedRules.push(`${rel} (${lines}/${SCOPED_RULE_MAX_LINES} lines)`);
+    }
+  }
+
+  if (oversizedRules.length > 0) {
+    console.log("\n  [WARN] Scoped rules needing pruning/automation:");
+    for (const item of oversizedRules) {
+      console.log(`    - ${item}`);
+    }
+  }
+
+  return 0;
+}
