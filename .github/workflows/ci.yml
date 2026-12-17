@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - refactor
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  verify:
+    name: Test & Template Integrity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Run CLI test suite
+        run: bun test
+
+      - name: Verify bundled template integrity
+        run: bun bin/cli.ts check template
