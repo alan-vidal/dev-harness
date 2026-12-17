@@ -1,7 +1,7 @@
 ---
 name: modular-monolith-architecture-ssot
-version: 1.2.0
-role: Immutable contract for modular monolith topology, domain boundaries, data isolation, and dependency rules
+version: 2.0.0
+role: Immutable contract for 11-layer topology, modular monolith boundaries, split barrels, IAM, errors, async events, AI isolation, and data isolation
 immutable_contract: true
 authority: "Immutable — Read-only for all agents and skills"
 orchestrator: ./.harness/AGENT.md
@@ -14,128 +14,106 @@ supported_levels:
   - level-3-high-concurrency-ai
 context_injection_scope:
   - phase_2_scaffolding (Level 2 and Level 3 only)
-  - phase_4_module_constructor (Level 2 and Level 3 only)
-  - phase_5_architecture_audit (Level 2 and Level 3 only)
-runtime_policy: bun-only-no-npm-npx
+  - phase_4_builder (Level 2 and Level 3 only)
+  - phase_5_auditor (Level 2 and Level 3 only)
 escalation_tag: "[ESCALATION_REQUIRED]"
 ---
 
-# Architecture specification: Modular monolith (`.harness/contracts/ARCHITECTURE.md`)
+# Modular Monolith & 11-Layer Architecture Contract (`.harness/contracts/ARCHITECTURE.md`)
 
-This contract applies **exclusively to Level 2 and Level 3 projects**. Omit this document entirely in **Level 1** (Astro / static sites / landings), where the consolidated mode of `./docs/PRD.md` and the minimal native structure of `./.harness/contracts/STACK.md` apply.
-
-> **Context-loading rule:** In Level 2 and Level 3, read this contract mandatorily in Phase 2 (scaffolding), Phase 4 (`Module Sub-Agent / Builder`), and Phase 5 (`Auditor / Reviewer Sub-Agent`). Never inject it into Level 1 projects or into `SA1_DESIGN`, `SA2_DESIGN`, `SA3_DESIGN`, or `SA_QA` to save tokens.
+Applies **exclusively to Level 2 and Level 3 projects**. Omit this file in **Level 1** (Astro minimal structure in `./.harness/contracts/STACK.md`) and never inject it into `SA1_DESIGN`, `SA2_DESIGN`, `SA3_DESIGN`, or `SA_QA`.
 
 ---
 
-## 1. Root topology and layer separation
+## 1. Canonical 11-Layer-to-Path Mapping (Level 2 & Level 3)
 
-Divide every Level 2 or Level 3 project into three zones with strictly disjoint responsibilities:
+Every file MUST belong to exactly one layer and path. If a file spans two rows, split it.
 
-```text
-project/
-├── modules/                     # Business core: isolated domains (1 folder = 1 Bounded Context)
-│   ├── <domain-a>/
-│   └── <domain-b>/
-├── src/                         # Delivery layer / Composition Root (SvelteKit in L2 / Frontend in L3)
-│   ├── routes/                  # HTTP routes, pages, layouts, and delegated actions
-│   └── lib/                     # Cross-cutting UI components without business logic
-└── shared/                      # Pure technical primitives (db pool, HTTP client, typed errors, logger, i18n)
-```
-
-*(In **Level 3**, the Go backend mirrors this exact separation under `internal/modules/<domain>/`, `cmd/api/` as Composition Root, and `internal/shared/` for technical infrastructure).*
-
-### Dependency direction rule
-
-$$\text{src/ (Routes/UI)} \longrightarrow \text{modules/<domain>/index.ts (Public Facade)} \longrightarrow \text{shared/ (Technical Primitives)}$$
-
-1. **`src/` (Delivery layer):** Acts strictly as a transport and presentation bridge. It receives HTTP requests, validates inputs with **Zod**, calls the public facade of one or more modules at `modules/<domain>/index.ts`, and renders the response. **Never write SQL queries, business rules, or transactions directly in `src/`.**
-2. **`modules/<domain>/` (Domains):** Contain all business logic, use cases, persistence, and domain-specific UI components. Never import files from `src/` inside any module.
-3. **`shared/` (Technical core):** Contains only business-agnostic technical primitives: PostgreSQL connection pool, base HTTP client, typed error classes, logging utilities, and agnostic `i18n` helpers. **Never place business entities, user models, or shared rules in `shared/`** *(except read-only SQL view migrations authorized in `./docs/STACK_ADJUSTMENT.md` under `shared/database/views/` per Section 4.3)*.
+| # | Layer | Level 2 Path (SvelteKit + Bun) | Level 3 Path (Go Backend + Frontend) | Allowed Responsibility | Explicitly Forbidden |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | **Presentation (UI)** | `src/routes/**/*.svelte`, `src/lib/components/**`, `modules/<d>/ui/**` | `frontend/src/**` | Rendering, local UI state, A11y, i18n formatting. | SQL, direct DB/SDK calls, domain invariants, env secrets. |
+| 2 | **Edge / Transport Middleware** | `src/hooks.server.ts`, `shared/http/middleware/` | `internal/transport/middleware/` | Rate-limit, CORS, security headers, `requestId`, session extraction. | Business rules, SQL queries, HTML rendering. |
+| 3 | **Application / Controllers** | `src/routes/**/+server.ts`, `+page.server.ts` (thin adapters); `src/server/workflows/` (cross-module); `modules/<d>/application/` | `internal/transport/http/`, `internal/workflows/`, `internal/modules/<d>/application/` | Zod input parsing, IAM check via `ActorContext`, use-case orchestration, error-to-HTTP mapping. | Raw SQL, UI markup, importing foreign `infrastructure/`. |
+| 4 | **Domain (Business Core)** | `modules/<d>/domain/` | `internal/modules/<d>/domain/` | Pure entities, Value Objects, state machines, invariants, domain errors. | Imports from `infrastructure/`, `src/`, Svelte, HTTP, Drizzle/`pgx`, or `process.env`. |
+| 5 | **Integration & Async Events** | `shared/events/` (typed bus/outbox); `modules/<d>/infrastructure/adapters/`; `src/routes/api/webhooks/` | `internal/shared/events/`, `internal/workers/`, `internal/modules/<d>/infrastructure/adapters/` | External APIs (payments, email), webhooks (signature check -> command/event), async jobs, idempotency. | Blocking HTTP with slow I/O; raw SQL inside webhook routes. |
+| 6 | **Persistence (Data Access)** | `modules/<d>/infrastructure/{schema,repository}.ts`; `shared/database/{client,views}/` | `internal/modules/<d>/infrastructure/sqlc/` | Parameterized SQL, Drizzle/`sqlc` repos, local transactions, approved read-only views. | Cross-module `JOIN`s, cross-module `FOREIGN KEY`s, workflow orchestration. |
+| 7 | **Security & IAM** | `shared/auth/context.ts` (types/guards only); `modules/auth/` (identity persistence) | `internal/shared/auth/`, `internal/modules/auth/` | `ActorContext` contract, RBAC evaluation, session/token verification. | Passing raw HTTP `Request`/`Cookies` into `application/` or `domain/`. |
+| 8 | **Observability & Errors** | `shared/errors/`, `shared/observability/` | `internal/shared/errors/`, `internal/shared/observability/` | Typed error taxonomy, structured JSON logger with `requestId`, `/healthz`. | Empty `catch {}`; leaking stack traces to clients. |
+| 9 | **Cache & Performance** | `shared/cache/` (optional `CachePort`); batch facade queries (`getByIds`) | `internal/shared/cache/` | Explicit TTL cache, HTTP `Cache-Control`, N+1-free batch reads. | Implicit mutable globals; cross-module cache key collisions. |
+| 10 | **Intelligence / AI** | `modules/ai/` (or `shared/ai/` port + versioned `prompts/`) | `internal/modules/ai/` | LLM adapter, prompt templates, Zod output validation, timeouts, fallback, token/cost logs. | Calling LLM SDKs from `domain/` or `src/routes/`; unvalidated LLM output mutating DB. |
+| 11 | **Infrastructure & DevOps** | `shared/config/env.ts` (Zod env boot check), `Dockerfile`, `docker-compose.yml`, `.github/workflows/` | Same + `cmd/api/main.go` | Startup env validation, containers, CI/CD, migrations, `semantic-release`. | Reading `process.env` outside `shared/config/env.ts`. |
 
 ---
 
-## 2. Internal anatomy of a module (`modules/<domain>/`)
-
-Every domain module registered in `./docs/PRD.md` (and specified in `./docs/specs/<domain>.md`) must follow this internal structure:
+## 2. Internal Module Anatomy & Strict Dependency Direction
 
 ```text
 modules/<domain>/
-├── index.ts                 # [PUBLIC] Only exported entry point to the outside
-├── contracts/               # [PUBLIC] Plain DTOs and Zod input/output schemas for the domain
-│   └── schemas.ts
-├── domain/                  # [PRIVATE] Pure entities, Value Objects, rules, and invariants
-│   └── model.ts
-├── application/             # [PRIVATE] Use cases (Commands and Queries)
-│   ├── create-<entity>.ts
-│   └── get-<entity>.ts
-├── infrastructure/          # [PRIVATE] Drizzle/SQL repositories and external adapters
-│   ├── schema.ts            # Table definitions exclusive to this module
-│   └── repository.ts
-├── ui/                      # [OPTIONAL] Domain-owned Svelte components (re-exported in index.ts)
-└── tests/                   # [PRIVATE] Module unit and integration tests (bun test)
+├── index.ts                 # [PUBLIC — SERVER ONLY] Commands, Queries, Batch Queries, DTOs/Zod
+├── contracts/schemas.ts     # [PUBLIC] Plain DTOs, Event payloads, and Zod schemas
+├── domain/model.ts          # [PRIVATE] Pure entities, Value Objects, invariants
+├── application/             # [PRIVATE] Module use cases (accepts ActorContext)
+├── infrastructure/          # [PRIVATE] schema.ts, repository.ts, external adapters
+├── ui/                      # [OPTIONAL — CLIENT SAFE] Domain Svelte components
+│   └── index.ts             # [PUBLIC — CLIENT ONLY] Re-exports UI components & client types
+└── tests/                   # [PRIVATE] Unit and integration tests (bun test)
 ```
 
-*(In **Level 3 with Go**, `index.ts` maps to the interfaces and functions exported at the root of package `internal/modules/<domain>/`, while `domain/`, `application/`, and `infrastructure/` keep their internal folders).*
+*(In Level 3 Go, `modules/<domain>/` maps to `internal/modules/<domain>/` with exported package functions at the module root.)*
+
+### Macro & Micro Dependency Rules (Verified by `dev-harness check --arch`)
+1. **Macro:** `Presentation -> Edge/Controllers -> Modules (Server Facade) -> Shared`
+2. **Micro (inside `modules/<domain>/`):**
+   - `domain/` imports ONLY `shared/errors` and pure stdlib.
+   - `application/` imports `domain/`, `contracts/`, `shared/auth/context`, `shared/events`, and repository/adapter interfaces (never concrete foreign schemas).
+   - `infrastructure/` implements repository/adapter interfaces using `domain/` and `shared/database`.
+   - `ui/` imports ONLY `contracts/` (types/Zod) and `src/lib/components/`. **Never** imports `application/`, `infrastructure/`, or `modules/<domain>/index.ts`.
+3. **Split Barrel Rule (Zero Deep Imports):**
+   - Server code imports ONLY from `modules/<domain>/index.ts`.
+   - Client UI imports ONLY from `modules/<domain>/ui/index.ts` or `modules/<domain>/contracts/schemas.ts`.
+   - Deep imports into `domain/`, `application/`, or `infrastructure/` from outside the owning module are **strictly forbidden** (only `drizzle.config.ts` may glob `modules/*/infrastructure/schema.ts` for migration generation).
+4. **Acyclic Graph (DAG):** Zero circular imports across `modules/`.
 
 ---
 
-## 3. Encapsulation and inter-module communication
+## 3. Inter-Module Communication, IAM & Error Contracts
 
-### 3.1. Strict barrel rule (zero deep imports)
+### 3.1. Deterministic Interaction Tie-Breaker
 
-- `modules/<domain>/index.ts` is the module's **only public boundary**.
-- **Allowed:** `import { getUserById, UserSummaryDTO } from "$modules/users";`
-- **Prohibited:** `import { usersTable } from "$modules/users/infrastructure/schema";` or importing any internal path (`domain/`, `application/`, `infrastructure/`).
-- Expose only **plain DTOs or Zod schemas** from `index.ts` and `contracts/`. Never expose internal ORM instances or mutable entities.
+| Need | Mandatory Mechanism | Forbidden |
+| :--- | :--- | :--- |
+| **Read data from 1 module** | Call `Query` or batch `getByIds(ids)` on `modules/<other>/index.ts`. | Deep import or cross-module SQL `JOIN`. |
+| **Aggregate across 2+ modules** | Compose DTOs in `src/server/workflows/<name>.ts` using batch queries (or approved read-only SQL View in `shared/database/views/`). | N+1 loops over facades; creating a module cycle. |
+| **Cross-module side effect (email, audit, billing reaction)** | Emit a typed **Domain Event** via `shared/events/` (use Outbox pattern in PostgreSQL when durability is required). | Synchronous Command chaining across local transactions. |
+| **Strict synchronous Command across 2+ modules** | Orchestrate in `src/server/workflows/<name>.ts` with explicit idempotency key or compensating action. | Sharing a single DB transaction across foreign module tables. |
 
-### 3.2. Allowed interaction patterns (aligned with `./.harness/contracts/PRD_MODULO.md` Section 2)
+### 3.2. Cross-Cutting IAM (`ActorContext`)
+- `src/hooks.server.ts` (or Go auth middleware) authenticates the request via `modules/auth/index.ts` and attaches an immutable `ActorContext` (`{ actorId, roles, tenantId, requestId }`) from `shared/auth/context.ts`.
+- Controllers pass `ActorContext` explicitly into `application/` use cases. Authorization (RBAC/ownership) is enforced inside `application/`, never only in UI.
 
-Modules communicate **exclusively through direct synchronous calls to the target module's public facade** (`modules/<domain>/index.ts`):
-
-| Relationship type               | Mandatory mechanism                                                                        | When to use                                                                                |
-| :------------------------------ | :----------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
-| **Synchronous Query (`Query`)** | Call a read function exported from `modules/<other>/index.ts` returning a typed plain DTO. | When a module needs to check existence or read data from another domain before acting.     |
-| **Synchronous Command (`Command`)** | Call an action function exported from `modules/<other>/index.ts` with a Zod-validated contract. | When an operation triggers a coordinated mutation or business rule in another module. |
-
-### 3.3. Prohibition of circular dependencies
-
-- Keep the inter-module dependency graph strictly acyclic (**DAG**).
-- If Module A imports from B and Module B needs to import from A, **stop implementation**. Lift orchestration of both modules to the delivery layer in `src/`, or extract shared technical primitives to `shared/`.
+### 3.3. Typed Error Taxonomy (`shared/errors/`)
+Every module throws or returns typed errors from 5 base classes: `ValidationError` (400), `AuthError` (401/403), `NotFoundError` (404), `DomainError` (409/422), and `InfrastructureError` (500/503). Controllers map them deterministically to HTTP status codes and i18n keys without leaking internal details.
 
 ---
 
-## 4. Data isolation in PostgreSQL and dedicated views
+## 4. PostgreSQL Data Isolation
 
-Code modularity breaks down if database tables couple domains underneath:
-
-1. **Exclusive table ownership:** Assign every table to a single module using the domain prefix (`<domain>_<entity>`, e.g., `billing_invoices`) or a dedicated PostgreSQL schema (`billing.invoices`).
-2. **Zero `JOIN`s in application code:** Never write SQL queries in application code (`Drizzle`, `sqlc`, `Bun.sql`, or `pgx`) that `JOIN` tables from different modules. For standard reads, invoke the relevant public facades from the composition root (`src/`) or a use case and compose the DTOs in memory.
-3. **Dedicated read-only views for performance:** If a read query (e.g., analytical dashboards, consolidated reports, or large paginated listings) hits latency or complexity bottlenecks when composing DTOs in memory, you may create a **dedicated SQL View** (or materialized view) in PostgreSQL. Mandatory rules:
-   - Keep the view strictly read-only.
-   - Define it through a formal Drizzle/SQL migration inside `shared/database/views/` or an analytics/reporting module.
-   - Obtain human approval and record the performance justification explicitly in `./docs/STACK_ADJUSTMENT.md`.
-4. **Zero inter-module `FOREIGN KEY`s:** Store cross-module references exclusively as scalar identifiers (`customerId: string` / `UUID`) without `REFERENCES` constraints to another module's tables.
-5. **Local transactions:** Scope each database transaction (`db.transaction`) strictly to tables owned by that module.
+1. **Exclusive table ownership:** Prefix every table with `<domain>_<entity>` (or dedicated PostgreSQL schema `<domain>.<entity>`).
+2. **Zero cross-module `JOIN`s and `FOREIGN KEY`s:** Reference foreign entities strictly as scalar IDs (`customerId: string`).
+3. **Local transactions:** Scope `db.transaction` strictly to tables owned by a single module.
+4. **Dedicated read-only SQL Views:** Allowed only when in-memory composition hits measured latency/pagination limits; must be read-only, migrated under `shared/database/views/`, and approved in `./docs/STACK_ADJUSTMENT.md`.
 
 ---
 
-## 5. Architectural audit checklist (Phase 5 — Level 2 and Level 3)
+## 5. Escalation Format (Architecture Tension)
 
-Before approving a delivery in Phase 5 (`Auditor / Reviewer Sub-Agent` and `modern-web-guidance`), verify all items:
+If a requirement forces breaking any rule above, HALT and emit:
 
-- [ ] **Clean `src/` boundary:** Zero SQL queries or domain rules in `src/routes/`.
-- [ ] **Barrel respected:** Zero imports into internal subfolders (`domain/`, `application/`, `infrastructure/`) from outside the owning module.
-- [ ] **Acyclic graph (DAG):** Zero import cycles across `modules/` folders.
-- [ ] **SQL and view isolation:** Zero `JOIN`s in application code and zero inter-module `FOREIGN KEY`s; any dedicated SQL view is read-only, formally migrated, and registered in `./docs/STACK_ADJUSTMENT.md`.
-- [ ] **Typed contracts:** All inter-module communication uses explicit Zod-validated DTOs exclusively through typed public facades (`modules/<domain>/index.ts`).
-
-If a functional requirement forces breaking any of these rules (e.g., a large analytical query requiring a dedicated SQL view), pause and emit:
-
+```text
 [ESCALATION_REQUIRED]
-
 - Type: MODULAR_ARCHITECTURE_TENSION
-- Affected rule: <Section of ARCHITECTURE.md>
+- Rule: <ARCHITECTURE.md Section>
 - Detail: <involved modules and technical justification>
-- Options for the human: A) Keep isolation by composing DTOs in memory from public facades | B) Create a dedicated read-only SQL view authorized in docs/STACK_ADJUSTMENT.md | C) Redefine domain boundaries in docs/PRD.md
-  [/ESCALATION_REQUIRED]
+- Options: A) Keep isolation via batch facades/workflow | B) Approve read-only SQL view in docs/STACK_ADJUSTMENT.md | C) Redefine domain boundaries in docs/PRD.md
+[/ESCALATION_REQUIRED]
+```

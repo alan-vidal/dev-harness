@@ -1,8 +1,7 @@
 ---
 name: product-module-spec-template
-version: 1.3.0
-role: Mandatory template for modular functional specifications in docs/specs/<module>.md
-last_updated: "2026-12-13"
+version: 2.0.0
+role: Mandatory 7-section template for modular functional specifications in docs/specs/<module>.md
 status: "[Draft | In Review | Approved for Development]"
 module_id: "[module-slug]"
 delivery_phase: "[Phase 1 (MVP) | Phase 2 | Backlog]"
@@ -16,47 +15,51 @@ related_contracts:
   design_invariants: ./DESIGN.md
   design_curator: ./.harness/contracts/DESIGN_CURATOR.md
 gate_policy: block-module-until-answered
-subagent_orchestration: required
-human_in_the_loop: required
-conflict_resolution: pause-and-ask-human
 ---
 
-# Module functional specification: `[Module Name]`
+# Module Functional Specification: `[Module Name]`
 
-Copy this template to `docs/specs/[module-slug].md` and keep all 7 sections in order. Do not implement this module while unanswered questions remain.
+Copy this template to `docs/specs/[module-slug].md` and preserve all 7 sections in order. Do not start `SA_BUILDER` while mandatory fields remain unanswered.
 
-## 1. Purpose, specific problem, and module scope
+## 1. Purpose, Problem & Scope
 
 - **Single purpose:** `[Fill in]`
-- **Specific problem and affected users:** `[Fill in]`
-- **Module out of scope:** `[Fill in]`
+- **Specific problem & affected users:** `[Fill in]`
+- **Explicit out of scope:** `[Fill in]`
 
-## 2. Domain boundaries and inter-module contracts
+## 2. Domain Boundaries, Facades & Async Events
 
-| Relationship type    | Involved module  | What is exchanged       | Nature (direct call to public facade / Query or Command) |
-| :------------------- | :--------------- | :---------------------- | :------------------------------------------------------- |
-| **Own data**         | `This module`    | `[Own entities]`        | `Exclusive owner`                                        |
-| **Exposes / consumes** | `[Other module]` | `[DTO or Zod contract]` | `[Direct Call to Public Facade: Query / Command]`      |
+| Relationship Type | Involved Module / System | Contract Exchanged (DTO / Event) | Mechanism (`Query` / `Batch Query` / `Command` / `Async Event (Outbox)` / `External Adapter`) |
+| :--- | :--- | :--- | :--- |
+| **Own data** | `This module` | `[Own entities / tables]` | `Exclusive owner` |
+| **Exposes / consumes** | `[Other module]` | `[Plain DTO or Zod schema]` | `[Query / Batch Query / Command]` |
+| **Emits / subscribes** | `[Event bus / webhook]` | `[Typed Domain Event]` | `[Async Event (Outbox) / Webhook]` |
 
-## 3. Actors and specific permissions
+## 3. Actors, IAM & Audit Matrix
 
-| Role (`./docs/PRD.md`) | Allowed actions | Scope restriction | Requires audit |
-| :-------------- | :-------------- | :---------------- | :------------- |
-| `[e.g., User]`  | `[Actions]`     | `[Own only]`      | `[Yes / No]`   |
+| Role (`./docs/PRD.md`) | Allowed Actions | Scope Restriction (`ActorContext`) | Audit Log Required |
+| :--- | :--- | :--- | :--- |
+| `[e.g., User]` | `[Actions]` | `[Own records / Tenant-scoped]` | `[Yes / No]` |
 
-## 4. Domain entities and state machine
+## 4. Domain Entities, State Machine & Error Modes
 
-- **Entities:** `[Name + key attributes]`
-- **Transitions:** `[Source State -> Action -> Target State -> Rule]` *(or "Not applicable")*.
+- **Entities & Value Objects:** `[Name + key attributes + invariants]`
+- **State Transitions:** `[Source -> Action -> Target -> Guard]` *(or "Not applicable")*
+- **Expected Domain Error Modes:** `[e.g., InsufficientBalance (DomainError 422), ForbiddenResource (AuthError 403)]`
 
-## 5. Detailed functional requirements (`[RF-MOD-001]`)
+## 5. Detailed Functional Requirements (`[RF-MOD-001]`)
 
-For each requirement, define: **Actor**, **Inputs/Outputs**, **Main Flow**, **Invariants**, **Edge Cases**, and **Acceptance Criteria (Given / When / Then)**.
+For each requirement, specify: **Actor**, **Inputs/Outputs (Zod)**, **Main Flow**, **Invariants**, **Edge Cases / Negative Paths**, and **Acceptance Criteria (Given / When / Then)** for `SA_QA`.
 
-## 6. Non-functional requirements and module integrations
+## 6. Non-Functional Constraints, Cache, Integrations & AI Guardrails
 
-- **Specific constraints (performance / security / fallback):** `[Fill in or "Inherits global rules from docs/PRD.md"]`
+- **Performance / Cache:** `[Latency target, batch read needs, TTL policy, or "Inherits docs/PRD.md"]`
+- **External Integrations / Webhooks:** `[Retry, timeout, idempotency key, fallback]` *(or "None")*
+- **AI / LLM Guardrails (if applicable):** `[Model port, Zod output schema, fallback, token budget]` *(or "Not applicable")*
 
-## 7. Module approval checklist
+## 7. Module Approval Checklist
 
-- [ ] Registered in `./docs/PRD.md`, clean boundaries, permissions/states defined, *Given/When/Then* criteria complete, and zero stack or aesthetic leakage.
+- [ ] Registered in `./docs/PRD.md` Module Map.
+- [ ] Clean boundaries (sync queries vs. async events) and DAG verified.
+- [ ] IAM rules (`ActorContext`), state transitions, error modes, and *Given/When/Then* criteria complete.
+- [ ] Zero stack or aesthetic leakage.
