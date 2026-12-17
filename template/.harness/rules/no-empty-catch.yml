@@ -1,0 +1,6 @@
+id: no-empty-catch
+language: typescript
+severity: error
+message: "Empty catch block detected. Log with structured logger or rethrow a typed error from shared/errors/."
+rule:
+  pattern: catch ($ERR) {}

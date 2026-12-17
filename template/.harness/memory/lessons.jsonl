@@ -1,0 +1,1 @@
+{"id":"L-000","layer":"meta","trigger":"example-schema","anti_pattern":"Ignoring recurring failures across sessions","pattern":"Log concrete anti-pattern + fix here; promote to Biome/ast-grep/scoped rule when count >= 2 via dev-harness learn","count":0,"status":"template","promotion_target":"none"}
