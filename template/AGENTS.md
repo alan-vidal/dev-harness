@@ -1,9 +1,10 @@
 ---
 name: agents-root-entrypoint
-version: 1.0.0
-role: Lightweight cold-start entry point, FAST_PATH vs. FULL_HARNESS triage gate, and contract routing index
+version: 2.0.0
+role: Thin cold-start router (<= 60 lines), 3-lane layer-aware triage, and memory bootstrap
 orchestrator: ./.harness/AGENT.md
 state_artifact: ./.harness/AGENT_STATE.md
+handoff_artifact: ./.harness/memory/CURRENT_HANDOFF.md
 immutable_contracts:
   design_invariants: ./DESIGN.md
   engineering: ./.harness/contracts/STACK.md
@@ -14,37 +15,33 @@ related_contracts:
   module_template: ./.harness/contracts/PRD_MODULO.md
   design_brief: ./docs/DESIGN_BRIEF.md
   stack_adjustment: ./docs/STACK_ADJUSTMENT.md
-  qa_verifier: ./.harness/prompts/SA_QA.md
-runtime_policy: bun-only-no-npm-npx
-git_commit_policy: mandatory-atomic-commit-and-wait-approval
 ---
 
-# AI Agent Entry Point and Governance Router (`AGENTS.md`)
+# AI Agent Entry Point & Layer-Aware Router (`AGENTS.md`)
 
-Mandatory discovery file for every coding agent operating on this repository. Classify each request first to avoid loading full multi-phase orchestration instructions on minor edits.
+**Cold-start sequence:** Read `./.harness/AGENT_STATE.md` (L1) and `./.harness/memory/CURRENT_HANDOFF.md` (L2, if non-empty) first. If `./.agents/repo_map.md` is missing or stale, run `dev-harness map` before exploring files.
 
-## 1. Anti-over-engineering triage gate (`FAST_PATH` vs. `FULL_HARNESS`)
+## 1. Three-Lane Layer-Aware Triage Gate (SSOT)
 
-| Execution lane              | When to apply                                                                                                    | Mandatory context & execution                                                                                                                                                                                                 |
-| :-------------------------- | :--------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`FAST_PATH`**             | Bounded edits (copy, typo, spacing, isolated bug fix) that do not alter contracts, architecture, or schema.      | Read `./.harness/AGENT_STATE.md` (if present) + only the single affected contract (`./DESIGN.md`, `./docs/DESIGN_BRIEF.md`, or `./.harness/contracts/STACK.md`; add `./.harness/contracts/ARCHITECTURE.md` only in Levels 2–3). Apply surgically, verify locally, and propose an atomic commit. Skip `./.harness/AGENT.md` Phases 0–5. |
-| **`FULL_HARNESS`**          | New project, domain module, UI view/flow, stack level change, external integration, or contract exception.       | Load and execute **`./.harness/AGENT.md`** strictly across Phases 0–5, Gates 1–3, clean-context sub-agents, and `./.harness/AGENT_STATE.md` updates.                                                                          |
+Classify by **highest-risk architectural layer touched** (never downgrade IAM, Persistence, or Integration by line count):
 
-## 2. Unbreakable rules (apply to both lanes)
+| Lane | Trigger Criteria | Mandatory Context (Lazy-Loaded) | Execution |
+| :--- | :--- | :--- | :--- |
+| **`FAST_PATH`** | Single-layer bounded fix (UI copy/CSS, or isolated single-module logic fix with **zero** schema, facade, IAM, or event changes). | `AGENT_STATE.md` + single affected contract (`DESIGN.md`/`DESIGN_BRIEF.md` for UI; `STACK.md` + `ARCHITECTURE.md` for L2–L3 code) + matching `.harness/memory/rules/<layer>.md`. | Surgical edit -> `biome check` + typecheck + `dev-harness check --arch` + affected test -> atomic commit gate. |
+| **`MODULE_PATH`** | New module, view, endpoint, migration, IAM rule, async event, or integration in an **initialized project** (Gates 1–3 green, `DESIGN_BRIEF.md` locked). | Load `./.harness/AGENT.md` (`MODULE_PATH`). Skip Phase 2 setup and `SA1_DESIGN` 3x divergence. | Spec -> `SA_BUILDER` (Inner Loop) -> delta `SA2`/`SA3` (UI only) -> parallel `SA_QA` + `SA_AUDITOR` -> update memory & commit. |
+| **`BOOTSTRAP_PATH`** | Greenfield project, stack level upgrade (L1->L2->L3), major redesign, or contract exception. | Load `./.harness/AGENT.md` (`BOOTSTRAP_PATH`). | Full Phases 0–5, Gates 1–3, `SA1_DESIGN` 3x, closed loops, and memory init. |
 
-1. **Bun-only & Bun-First:** Run all commands, tests, and skill installs exclusively with `bun` and `bunx` (`npm`, `npx`, `yarn`, `pnpm` prohibited). Prefer native Bun APIs before adding external packages.
-2. **Immutable contracts & code standards:** Never modify `./AGENTS.md`, `./DESIGN.md` (once approved), or `./.harness/**` (only the orchestrator updates `./.harness/AGENT_STATE.md`). Use English identifiers, ASCII-only English comments, Zod validation, and 100% parameterized SQL.
-3. **Surgical execution discipline:** Emit `[ESCALATION_REQUIRED]` on unresolved spec ambiguity; write minimum code strictly inside module boundaries (`./.harness/contracts/ARCHITECTURE.md` in Levels 2–3); never touch unrelated adjacent lines; pass `bunx biome check .`, typechecking, and `bun test` / `go test -race` before handoff or commit.
-4. **Mandatory atomic Git commit gate:** Scope every commit to a single domain/layer with a valid `semantic-release` Conventional Commits prefix; present the commit message, SemVer impact, and file list, and **wait for explicit human approval** before running `git commit`.
+> **Tie-breaker:** If a task spans 2+ layers or is ambiguous, default to `MODULE_PATH` (or `BOOTSTRAP_PATH` if uninitialized) or emit `[ESCALATION_REQUIRED]`.
 
-## 3. Governance routing index
+## 2. Unbreakable Invariants (All Lanes)
 
-| Path                                                                                 | Role & authority                                                                                      |
-| :----------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
-| `./.harness/AGENT.md`                                                                | Full `FULL_HARNESS` master orchestrator (Phases 0–5, Gates 1–3, sub-agent regulation, and veto rules) |
-| `./.harness/AGENT_STATE.md`                                                          | Consolidated runtime project state (tracked in Git; preserved on `update`)                            |
-| `./DESIGN.md`                                                                        | Root visual identity, contrast, and accessibility invariants (preserved on `update`)                  |
-| `./docs/PRD.md` & `./docs/specs/`                                                    | Master functional requirements SSOT and modular specs (preserved on `update`)                         |
-| `./docs/DESIGN_BRIEF.md` & `./docs/STACK_ADJUSTMENT.md`                              | Phase 3 consolidated design brief and human-approved stack exceptions (generated on demand)           |
-| `./.harness/contracts/{STACK.md, ARCHITECTURE.md, DESIGN_CURATOR.md, PRD_MODULO.md}` | Immutable stack/CI rules, L2–L3 modular monolith topology, UX skill curator, and 7-section template   |
-| `./.harness/prompts/{SA1_DESIGN.md, SA2_DESIGN.md, SA3_DESIGN.md, SA_QA.md}`         | Clean-context design & black-box Playwright QA prompts (ephemeral outputs in gitignored `./.agents/`) |
+1. **Runtime & Quality:** Follow `./.harness/contracts/STACK.md` (Bun-only, English identifiers, ASCII-only English comments, Zod, parameterized SQL, small focused functions).
+2. **Immutability:** Never modify `./AGENTS.md`, `./DESIGN.md` (once locked), or `./.harness/{AGENT.md,contracts/**,prompts/**,rules/**}`. Only the Orchestrator updates `./.harness/AGENT_STATE.md` and `./.harness/memory/**`.
+3. **Surgical & Verified:** Emit `[ESCALATION_REQUIRED]` on spec ambiguity. Never declare completion without green local checks and explicit human approval before `git commit`.
+
+## 3. Governance Index
+
+- **Orchestrator & Loops:** `./.harness/AGENT.md`
+- **Contracts:** `./.harness/contracts/{STACK.md, ARCHITECTURE.md, DESIGN_CURATOR.md, PRD_MODULO.md}`
+- **Sub-Agent Prompts:** `./.harness/prompts/{SA1_DESIGN.md, SA2_DESIGN.md, SA3_DESIGN.md, SA_BUILDER.md, SA_QA.md, SA_AUDITOR.md}`
+- **Memory & Self-Learning:** `./.harness/AGENT_STATE.md`, `./.harness/memory/{CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/}`, `./.harness/rules/` (`ast-grep`)
