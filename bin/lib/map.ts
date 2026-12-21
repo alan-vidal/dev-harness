@@ -197,7 +197,7 @@ export async function runMap(targetRoot: string): Promise<number> {
   if (goModules.length > 0) {
     lines.push(
       "",
-      "## Go Modules (Level 3 — `internal/modules/`)",
+      "## Go Modules (Level 3 - `internal/modules/`)",
       "",
       "| Go Module | Exported Facade Symbols | Depends On |",
       "| :--- | :--- | :--- |",
