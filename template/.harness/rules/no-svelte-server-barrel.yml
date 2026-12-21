@@ -1,0 +1,10 @@
+id: no-svelte-server-barrel
+language: typescript
+severity: error
+message: "Client/UI code must import from $modules/<domain>/client, never from the server barrel $modules/<domain>."
+files:
+  - "src/**/*.svelte"
+  - "modules/**/client.ts"
+rule:
+  kind: import_statement
+  regex: "from\\s+[\"']\\$modules/[^/\"']+[\"']"

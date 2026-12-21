@@ -1,0 +1,16 @@
+id: no-hardcoded-role-check
+language: typescript
+severity: error
+message: "Hardcoded role name check detected. Use requirePermission(actor, '<mod>:<action>') or hasPermission()."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+ignores:
+  - "modules/core/domain/rbac.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  pattern: $ROLES.includes($ROLE)
+  constraints:
+    ROLE:
+      regex: "^[\"'](admin|super_admin|superadmin|root)[\"']$"

@@ -12,3 +12,6 @@ max_bullets: 15
 - Expose batch read helpers (`getByIds(ids)`) on module facades to prevent N+1 loops during cross-module DTO composition.
 - Always map ORM rows to plain DTOs or domain entities inside `repository.ts`; never leak ORM instances upward.
 - Include explicit cursor/limit pagination on every list query; never run unbounded `SELECT *` queries.
+- Declare a B-Tree index on every internal `FOREIGN KEY`, use `jsonb` (never `text`), and `bigint` for append-only tables.
+- Put all tables, SQL views, and `EXCLUDE` constraints in formal migrations (never `db:push`); register new constraints in `shared/errors/pg-error.ts`.
+- Keep concurrent queries per request `<= Math.floor(pool.max / 2)` and write audit entries into `schema_core.audit_logs` within the same transaction.

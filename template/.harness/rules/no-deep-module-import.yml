@@ -1,7 +1,7 @@
 id: no-deep-module-import
 language: typescript
 severity: error
-message: "Forbidden deep import into module internals. Import only from modules/<domain>/index.ts or modules/<domain>/ui/index.ts."
+message: "Forbidden deep import into module internals. Import only from modules/<domain>/index.ts or modules/<domain>/client.ts."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"

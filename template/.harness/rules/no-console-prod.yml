@@ -1,0 +1,14 @@
+id: no-console-prod
+language: typescript
+severity: error
+message: "Direct console.* call in production code. Use the structured logger in shared/logger/."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+ignores:
+  - "shared/logger/**"
+  - "**/seed.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  pattern: console.$METHOD($$$ARGS)

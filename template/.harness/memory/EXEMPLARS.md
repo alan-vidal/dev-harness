@@ -11,8 +11,8 @@ role: Single-line pointers to verified real files representing the gold standard
 
 | Layer | Golden Reference File | Key Pattern Demonstrated |
 | :--- | :--- | :--- |
-| **Presentation (UI)** | `[pending first verified module]` | Accessible Svelte 5 Runes + `ui/index.ts` barrel |
-| **Application / Controller** | `[pending first verified module]` | Thin Zod adapter + `ActorContext` + typed error mapping |
+| **Presentation (UI)** | `[pending first verified module]` | Accessible Svelte 5 Runes + `$modules/<d>/client` barrel |
+| **Application / Controller** | `[pending first verified module]` | Thin Zod adapter + `requirePermission` + repo DI + `guarded()`/`runAction()` |
 | **Domain** | `[pending first verified module]` | Pure entities, Value Objects, zero infra imports |
 | **Persistence** | `[pending first verified module]` | Parameterized Drizzle/`sqlc` repo + local transaction + batch `getByIds` |
 | **Integration / Events** | `[pending first verified module]` | Typed event emission / idempotent webhook adapter |
