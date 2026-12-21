@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 interface ModuleSummary {
   slug: string;
   serverExports: string[];
-  uiExports: string[];
+  clientExports: string[];
   dependsOn: string[];
 }
 
@@ -75,9 +75,14 @@ async function scanTsModules(targetRoot: string): Promise<ModuleSummary[]> {
   const summaries: ModuleSummary[] = [];
   for (const slug of [...slugs].sort()) {
     const serverFile = Bun.file(join(targetRoot, `modules/${slug}/index.ts`));
-    const uiFile = Bun.file(join(targetRoot, `modules/${slug}/ui/index.ts`));
+    const clientFile = Bun.file(join(targetRoot, `modules/${slug}/client.ts`));
+    const legacyUiFile = Bun.file(join(targetRoot, `modules/${slug}/ui/index.ts`));
     const serverSource = (await serverFile.exists()) ? await serverFile.text() : "";
-    const uiSource = (await uiFile.exists()) ? await uiFile.text() : "";
+    const clientSource = (await clientFile.exists())
+      ? await clientFile.text()
+      : (await legacyUiFile.exists())
+        ? await legacyUiFile.text()
+        : "";
 
     const depSet = new Set<string>();
     for await (const f of new Bun.Glob(`modules/${slug}/**/*.{ts,js,svelte}`).scan({
@@ -92,7 +97,7 @@ async function scanTsModules(targetRoot: string): Promise<ModuleSummary[]> {
     summaries.push({
       slug,
       serverExports: extractTsExportNames(serverSource),
-      uiExports: extractTsExportNames(uiSource),
+      clientExports: extractTsExportNames(clientSource),
       dependsOn: [...depSet].sort(),
     });
   }
@@ -174,7 +179,7 @@ export async function runMap(targetRoot: string): Promise<number> {
     "",
     "## Modules & Public Facades (DAG)",
     "",
-    "| Module | Server Exports (`index.ts`) | UI Exports (`ui/index.ts`) | Depends On |",
+    "| Module | Server Exports (`index.ts`) | Client Exports (`client.ts`) | Depends On |",
     "| :--- | :--- | :--- | :--- |",
   ];
 
@@ -183,9 +188,9 @@ export async function runMap(targetRoot: string): Promise<number> {
   } else {
     for (const mod of tsModules) {
       const srv = mod.serverExports.length > 0 ? mod.serverExports.join(", ") : "-";
-      const ui = mod.uiExports.length > 0 ? mod.uiExports.join(", ") : "-";
+      const client = mod.clientExports.length > 0 ? mod.clientExports.join(", ") : "-";
       const deps = mod.dependsOn.length > 0 ? mod.dependsOn.join(", ") : "none";
-      lines.push(`| \`${mod.slug}\` | \`${srv}\` | \`${ui}\` | ${deps} |`);
+      lines.push(`| \`${mod.slug}\` | \`${srv}\` | \`${client}\` | ${deps} |`);
     }
   }
 

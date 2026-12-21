@@ -17,6 +17,9 @@ export const GOVERNANCE_FILES = [
   ".harness/rules/no-empty-catch.yml",
   ".harness/rules/no-raw-env.yml",
   ".harness/rules/no-deep-module-import.yml",
+  ".harness/rules/no-console-prod.yml",
+  ".harness/rules/no-hardcoded-role-check.yml",
+  ".harness/rules/no-svelte-server-barrel.yml",
 ] as const;
 
 export const PROJECT_FILES = [
@@ -73,6 +76,8 @@ export const LINE_BUDGETS: Readonly<Record<string, number>> = {
 
 export const SCOPED_RULE_MAX_LINES = 50;
 export const COLD_START_MAX_TOKENS = 2000;
+export const SERVICE_MAX_LOC = 500;
+export const SVELTE_MAX_LOC = 400;
 
 export const PACKAGE_ROOT = resolve(import.meta.dir, "../..");
 export const TEMPLATE_DIR = join(PACKAGE_ROOT, "template");

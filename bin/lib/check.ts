@@ -8,6 +8,8 @@ import {
   OPTIONAL_RUNTIME_ARTIFACTS,
   PROJECT_FILES,
   SCOPED_RULE_MAX_LINES,
+  SERVICE_MAX_LOC,
+  SVELTE_MAX_LOC,
 } from "./manifest.ts";
 
 interface FrontmatterReference {
@@ -268,11 +270,16 @@ function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
 async function scanTypeScriptBoundaries(
   targetRoot: string,
   issues: string[],
+  warnings: string[],
   graph: Map<string, Set<string>>,
 ): Promise<number> {
   let scanned = 0;
 
-  for (const pattern of ["src/**/*.{ts,js,svelte}", "modules/**/*.{ts,js,svelte}"]) {
+  for (const pattern of [
+    "src/**/*.{ts,js,svelte}",
+    "modules/**/*.{ts,js,svelte}",
+    "shared/**/*.{ts,js}",
+  ]) {
     for await (const match of new Bun.Glob(pattern).scan({ cwd: targetRoot })) {
       const relPath = match.replace(/\\/g, "/");
       if (relPath.endsWith(".test.ts") || relPath.endsWith(".spec.ts")) {
@@ -280,9 +287,15 @@ async function scanTypeScriptBoundaries(
       }
       scanned += 1;
       const content = await Bun.file(join(targetRoot, relPath)).text();
+      const lineCount = content.replace(/\r\n/g, "\n").split("\n").length;
       const imports = extractTsImports(content);
       const ownerMatch = relPath.match(/^modules\/([^/]+)\//);
       const ownerModule = ownerMatch ? ownerMatch[1] : null;
+      const isClientFile =
+        relPath.endsWith(".svelte") ||
+        (ownerModule !== null &&
+          (relPath === `modules/${ownerModule}/client.ts` ||
+            relPath.startsWith(`modules/${ownerModule}/ui/`)));
 
       if (ownerModule && !graph.has(ownerModule)) {
         graph.set(ownerModule, new Set());
@@ -303,16 +316,15 @@ async function scanTypeScriptBoundaries(
         if (
           ownerModule &&
           relPath.startsWith(`modules/${ownerModule}/domain/`) &&
-          /(?:infrastructure|drizzle-orm|\$src|src\/)/.test(spec)
+          /(?:infrastructure|drizzle-orm|\$src|src\/|\$app\/|\$env\/)/.test(spec)
         ) {
-          issues.push(`${relPath}: domain layer must not import infrastructure/ORM/src (${spec})`);
+          issues.push(`${relPath}: domain layer must not import infrastructure/ORM/src/framework (${spec})`);
         }
-        if (
-          ownerModule &&
-          relPath.startsWith(`modules/${ownerModule}/ui/`) &&
-          /(?:\/application\/|\/infrastructure\/)/.test(spec)
-        ) {
-          issues.push(`${relPath}: UI layer must not import application or infrastructure (${spec})`);
+        if (isClientFile && /(?:\/application\/|\/infrastructure\/)/.test(spec)) {
+          issues.push(`${relPath}: client/UI layer must not import application or infrastructure (${spec})`);
+        }
+        if (isClientFile && /^\$modules\/[^/'"]+$/.test(spec)) {
+          issues.push(`${relPath}: client/UI file must import from '${spec}/client', not server barrel '${spec}'`);
         }
       }
 
@@ -325,6 +337,38 @@ async function scanTypeScriptBoundaries(
         /\bprocess\.env\b/.test(content)
       ) {
         issues.push(`${relPath}: domain layer must not access process.env directly`);
+      }
+      if (
+        !relPath.startsWith("shared/logger/") &&
+        !relPath.endsWith("/seed.ts") &&
+        /\bconsole\.(?:log|error|warn|debug|info)\s*\(/.test(content)
+      ) {
+        issues.push(`${relPath}: direct console.* call in production code (use shared/logger/)`);
+      }
+      if (
+        relPath !== "modules/core/domain/rbac.ts" &&
+        /\broles\.includes\s*\(\s*["'](?:admin|super_admin|superadmin|root)["']\s*\)/.test(content)
+      ) {
+        issues.push(`${relPath}: hardcoded role check detected (use requirePermission/hasPermission)`);
+      }
+      if (
+        /\bprocess\.env\.[A-Z0-9_]*(?:KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL)\s*(?:\|\||\?\?)\s*["'][^"']+["']/.test(
+          content,
+        )
+      ) {
+        issues.push(`${relPath}: hardcoded secret fallback detected (validate fail-fast in shared/config/env.ts)`);
+      }
+
+      if (
+        ownerModule &&
+        relPath.startsWith(`modules/${ownerModule}/application/`) &&
+        relPath.endsWith(".ts") &&
+        lineCount > SERVICE_MAX_LOC
+      ) {
+        warnings.push(`${relPath}: ${lineCount} LOC exceeds soft service ceiling (${SERVICE_MAX_LOC} LOC)`);
+      }
+      if (relPath.endsWith(".svelte") && lineCount > SVELTE_MAX_LOC) {
+        warnings.push(`${relPath}: ${lineCount} LOC exceeds soft Svelte ceiling (${SVELTE_MAX_LOC} LOC)`);
       }
     }
   }
@@ -439,15 +483,16 @@ async function runAstGrepScan(
 
 async function checkArchitectureBoundaries(
   targetRoot: string,
-): Promise<{ issues: string[]; scannedFiles: number }> {
+): Promise<{ issues: string[]; warnings: string[]; scannedFiles: number }> {
   const issues: string[] = [];
+  const warnings: string[] = [];
   const moduleGraph = new Map<string, Set<string>>();
 
-  const tsCount = await scanTypeScriptBoundaries(targetRoot, issues, moduleGraph);
+  const tsCount = await scanTypeScriptBoundaries(targetRoot, issues, warnings, moduleGraph);
   const goCount = await scanGoBoundaries(targetRoot, issues, moduleGraph);
   issues.push(...detectModuleCycles(moduleGraph));
 
-  return { issues, scannedFiles: tsCount + goCount };
+  return { issues, warnings, scannedFiles: tsCount + goCount };
 }
 
 function reportSection(label: string, passMsg: string, issues: string[], failures: string[]): void {
@@ -521,6 +566,12 @@ export async function runCheck(
       arch.issues,
       failures,
     );
+    if (arch.warnings.length > 0) {
+      console.log(`  [WARN] Soft LOC ceilings (${arch.warnings.length} file(s))`);
+      for (const warn of arch.warnings) {
+        console.log(`         - ${warn}`);
+      }
+    }
 
     const sgResult = await runAstGrepScan(targetRoot);
     if (sgResult.status === "pass") {
