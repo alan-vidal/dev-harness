@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Blocking **Gate 2B — Day-0 Foundations** in `BOOTSTRAP_PATH` (L2–L3) and on-demand **Pre-Production Hardening Gate** in `AGENT.md`.
 - Three-lane layer-aware triage (`FAST_PATH`, `MODULE_PATH`, `BOOTSTRAP_PATH`) with lazy context loading and `recommended_model_tier` across all sub-agents.
 - New sub-agent prompts: `SA_BUILDER.md` (Layer Impact Manifest, Inner Loop, Module DoD) and `SA_AUDITOR.md` (read-only diff/arch auditor running in parallel with `SA_QA`).
-- Structured L1–L3 memory hierarchy (`AGENT_STATE.md`, `CURRENT_HANDOFF.md`, `DECISIONS.md`, `EXEMPLARS.md`, `lessons.jsonl`, scoped `memory/rules/*.md`) and 6 deterministic `ast-grep` rules (`.harness/rules/`).
-- Modular Bun CLI (`bin/lib/*`) adding `check --arch` (TS/Svelte + Go L3 + `ast-grep` runner + Level 2 security/LOC guardrails), token/line budget guardrails, `map`, `doctor` (including strict `tsconfig.json`/`biome.json` checks), and `learn` commands, plus automated `bun test` suite and GitHub Actions CI.
+- Structured L1–L3 memory hierarchy (`AGENT_STATE.md`, `CURRENT_HANDOFF.md`, `DECISIONS.md`, `EXEMPLARS.md`, `lessons.jsonl`, scoped `memory/rules/*.md`), on-demand domain wiki (`docs/wiki/` + `WIKI_MEMORY.md` + gitignored `docs/raw/private/`), layer-ordered tactical tasks (`PRD_TASKS.md` -> `docs/specs/<module>.tasks.md`), and 6 deterministic `ast-grep` rules (`.harness/rules/`).
+- Mutually exclusive `toolchain_profile` (XOR in Gate 2: `"bun-biome"` vs. `"vite-plus"` with `vp` / Oxlint / Oxfmt / Vitest) enforced in `STACK.md`, `SA_BUILDER.md`, and `dev-harness doctor`.
+- Modular Bun CLI (`bin/lib/*`) adding `check --arch` (TS/Svelte + Go L3 + `ast-grep` runner + Level 2 security/LOC guardrails + wiki link/secret scanner), token/line budget guardrails, `map`, `doctor` (profile-aware `tsconfig.json`/`biome.json`/`vite.config.ts` checks), and `learn` commands, plus automated `bun test` suite and GitHub Actions CI.
 
 ### Changed
 - Restricted `SA3_DESIGN.md` `write_permissions` strictly to UI component paths and closed the visual verification loop (`SA2 -> SA3 -> SA2`) on delta routes only.

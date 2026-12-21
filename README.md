@@ -17,11 +17,13 @@
    - **Inner Loop (`SA_BUILDER`, max 3 retries):** Biome / `golangci-lint` + typecheck + `dev-harness check --arch` + unit tests.
    - **Closed Visual Loop (`SA2 -> SA3 -> SA2`, max 2 cycles, delta routes only):** Strict UI-only write permissions for `SA3`.
    - **Parallel Verification (`SA_QA || SA_AUDITOR`, max 3 cycles):** Black-box E2E with output budgeting + read-only architectural/SQL/IAM diff review.
-4. **Structured L1–L3 Memory & Self-Learning:**
-   - **L1 Hot State:** `.harness/AGENT_STATE.md` (<= 120 lines, snapshot).
-   - **L2 Working Memory:** `.harness/memory/CURRENT_HANDOFF.md` (<= 60 lines, session checkpoint).
-   - **L3 On-Demand Memory:** `DECISIONS.md` (5-line ADRs), `EXEMPLARS.md` (golden file pointers), and auto-generated `.agents/repo_map.md`.
-   - **Self-Learning Promotion Ladder:** Capture recurring issues in `.harness/memory/lessons.jsonl` -> promote to deterministic Biome/`ast-grep` rules (0 tokens) or layer-scoped rules (`.harness/memory/rules/*.md`) via `dev-harness learn`.
+4. **Structured L1–L3 Memory, Domain Wiki & Self-Learning:**
+   - **L1 Hot State:** `.harness/AGENT_STATE.md` (<= 120 lines, snapshot including `toolchain_profile`).
+   - **L2 Working Memory:** `.harness/memory/CURRENT_HANDOFF.md` (<= 60 lines, session checkpoint + `last_task_completed`).
+   - **L3 On-Demand Memory:** `DECISIONS.md` (5-line ADRs), `EXEMPLARS.md` (golden file pointers), `docs/wiki/` (compounding domain wiki with `index.md`, `log.md`, and gitignored `docs/raw/private/`), and auto-generated `.agents/repo_map.md`.
+   - **Tactical Tasks (`PRD_TASKS.md`):** Layer-ordered `docs/specs/<module>.tasks.md` with convergence check before handoff.
+   - **Toolchain Profiles (XOR in Gate 2):** Choose `"bun-biome"` (Bun + Biome + `bun test`) **XOR** `"vite-plus"` (`vp dev/build/lint/fmt/test` with Oxlint/Oxfmt/Vitest, zero `biome.json`).
+   - **Self-Learning Promotion Ladder:** Capture recurring issues in `.harness/memory/lessons.jsonl` -> promote to deterministic linter/`ast-grep` rules (0 tokens) or layer-scoped rules (`.harness/memory/rules/*.md`) via `dev-harness learn`.
 
 ---
 
@@ -55,11 +57,11 @@ bunx github:alan-vidal/dev-harness learn
 <project-root>/
 ├── AGENTS.md                        # [ROOT | OVERWRITTEN] <= 60 lines: 3-lane triage & cold-start router
 ├── DESIGN.md                        # [ROOT | PRESERVED] Visual invariants SSOT
-├── docs/                            # [VISIBLE | PRESERVED] PRD.md, DESIGN_BRIEF.md, STACK_ADJUSTMENT.md, specs/
+├── docs/                            # [VISIBLE | PRESERVED] PRD.md, specs/ (*.md + *.tasks.md), wiki/ (L3 on-demand), raw/{public,private}
 ├── .harness/                        # [HIDDEN | GIT] Governance engine, memory, and deterministic rules
 │   ├── AGENT.md                     # [OVERWRITTEN] Master orchestrator (lazy loading, closed loops)
 │   ├── AGENT_STATE.md               # [PRESERVED] L1 Hot State (<= 120 lines)
-│   ├── contracts/                   # [OVERWRITTEN] ARCHITECTURE.md, STACK.md, DESIGN_CURATOR.md, PRD_MODULO.md
+│   ├── contracts/                   # [OVERWRITTEN] ARCHITECTURE, STACK, DESIGN_CURATOR, PRD_MODULO, PRD_TASKS, WIKI_MEMORY
 │   ├── prompts/                     # [OVERWRITTEN] SA1_DESIGN, SA2_DESIGN, SA3_DESIGN, SA_BUILDER, SA_QA, SA_AUDITOR
 │   ├── memory/                      # [PRESERVED] CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/
 │   └── rules/                       # [OVERWRITTEN] ast-grep YAML rules (sgconfig, no-empty-catch, no-raw-env, no-deep-module-import, no-console-prod, no-hardcoded-role-check, no-svelte-server-barrel)
