@@ -40,9 +40,10 @@ Single Source of Truth (SSOT) for **software engineering, runtime, security, qua
 3. **Internationalization (`i18n`):** When `./docs/PRD.md` requires multilingual support, enforce zero hardcoded UI copy from day one (L1: native Astro `i18n` + typed dicts; L2–L3: Paraglide JS or equivalent Svelte 5 Runes compatible library + localizable error codes in Go).
 4. **Code Standards & Function Budgets (Enforced by Biome / `golangci-lint` / `ast-grep`):**
    - **Language:** All identifiers, file names, and comments in **English**; comments strictly **ASCII-only** (zero non-ASCII characters or emojis).
-   - **Small, focused functions:** Single responsibility, zero mutable global state, maximum ~40–50 lines per function, low cognitive complexity (`noExcessiveCognitiveComplexity` in Biome; `funlen`/`gocognit` in `golangci-lint`), max 4 positional parameters (use typed option objects beyond 4).
-   - **Strict typing & validation:** TypeScript `"strict": true`, validation exclusively with **Zod**, Svelte 5 Runes (`$state`, `$derived`, `$effect`, `$props`) exclusively.
-   - **Security:** 100% parameterized SQL; secrets strictly in `.env` with `.env.example` parity validated at boot in `shared/config/env.ts` (Zod). Zero silent `catch {}` blocks.
+   - **Strict Compiler & Linter Baseline (Day 0):** `tsconfig.json` MUST enable `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noImplicitReturns`, and `noFallthroughCasesInSwitch`. `biome.json` MUST enforce `noExplicitAny`, `noNonNullAssertion`, `useDefaultSwitchClause`, `noExcessiveCognitiveComplexity` (max **15**), and `noConsole` (except `shared/logger/` and `seed.ts`).
+   - **Small, focused functions & files:** Single responsibility, zero mutable global state, <= 40–50 lines per function, max 4 positional arguments; soft file ceilings of `<= 500 LOC` for services and `<= 400 LOC` for `.svelte` components.
+   - **Validation & Security:** Validate exclusively with **Zod** (`.trim()` before format/length checks); Svelte 5 Runes exclusively; 100% parameterized SQL; secrets strictly in `.env` validated fail-fast in `shared/config/env.ts` with **zero hardcoded production fallbacks**; zero empty `catch {}`.
+   - **Test Isolation (L2–L3):** Separate `test:unit` (pure `domain/` + `application/` with fake repos, zero DB) from `test:integration` (PostgreSQL `db-test` on `tmpfs`) so CI never mixes DB-dependent tests into unit-only jobs.
 5. **Atomic Commits & `semantic-release`:**
    - Scope every commit to a single responsibility/layer (never mix UI with DB migrations).
    - Configure `semantic-release` in GitHub Actions via `bunx semantic-release` + `@semantic-release/github` (`fix:` -> patch, `feat:` -> minor, `feat!:` / `BREAKING CHANGE:` -> major).

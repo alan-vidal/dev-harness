@@ -31,7 +31,7 @@ Every file MUST belong to exactly one layer and path. If a file spans two rows, 
 
 | # | Layer | Level 2 Path (SvelteKit + Bun) | Level 3 Path (Go Backend + Frontend) | Allowed Responsibility | Explicitly Forbidden |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Presentation (UI)** | `src/routes/**/*.svelte`, `src/lib/components/**`, `modules/<d>/ui/**` | `frontend/src/**` | Rendering, local UI state, A11y, i18n formatting. | SQL, direct DB/SDK calls, domain invariants, env secrets. |
+| 1 | **Presentation (UI)** | `src/routes/**/*.svelte`, `src/lib/components/**`, `modules/<d>/client.ts` | `frontend/src/**` | Rendering, local UI state, A11y, i18n formatting. | SQL, direct DB/SDK calls, domain invariants, env secrets, importing server barrels. |
 | 2 | **Edge / Transport Middleware** | `src/hooks.server.ts`, `shared/http/middleware/` | `internal/transport/middleware/` | Rate-limit, CORS, security headers, `requestId`, session extraction. | Business rules, SQL queries, HTML rendering. |
 | 3 | **Application / Controllers** | `src/routes/**/+server.ts`, `+page.server.ts` (thin adapters); `src/server/workflows/` (cross-module); `modules/<d>/application/` | `internal/transport/http/`, `internal/workflows/`, `internal/modules/<d>/application/` | Zod input parsing, IAM check via `ActorContext`, use-case orchestration, error-to-HTTP mapping. | Raw SQL, UI markup, importing foreign `infrastructure/`. |
 | 4 | **Domain (Business Core)** | `modules/<d>/domain/` | `internal/modules/<d>/domain/` | Pure entities, Value Objects, state machines, invariants, domain errors. | Imports from `infrastructure/`, `src/`, Svelte, HTTP, Drizzle/`pgx`, or `process.env`. |
@@ -49,14 +49,13 @@ Every file MUST belong to exactly one layer and path. If a file spans two rows, 
 
 ```text
 modules/<domain>/
-├── index.ts                 # [PUBLIC — SERVER ONLY] Commands, Queries, Batch Queries, DTOs/Zod
-├── contracts/schemas.ts     # [PUBLIC] Plain DTOs, Event payloads, and Zod schemas
+├── index.ts                 # [PUBLIC — SERVER ONLY] Commands, Queries, Batch Queries, server DTOs
+├── client.ts                # [PUBLIC — CLIENT SAFE] DTOs, Zod schemas, constants, pure helpers, optional UI
+├── contracts/schemas.ts     # [PUBLIC] Plain DTOs, Event payloads, and Zod schemas (.trim() before format checks)
 ├── domain/model.ts          # [PRIVATE] Pure entities, Value Objects, invariants
-├── application/             # [PRIVATE] Module use cases (accepts ActorContext)
-├── infrastructure/          # [PRIVATE] schema.ts, repository.ts, external adapters
-├── ui/                      # [OPTIONAL — CLIENT SAFE] Domain Svelte components
-│   └── index.ts             # [PUBLIC — CLIENT ONLY] Re-exports UI components & client types
-└── tests/                   # [PRIVATE] Unit and integration tests (bun test)
+├── application/             # [PRIVATE] Module use cases (accepts ActorContext + optional repo DI)
+├── infrastructure/          # [PRIVATE] schema.ts, repository.ts, seed.ts, external adapters
+└── tests/                   # [PRIVATE] unit/ (domain + application with fakes), integration/ (db-test)
 ```
 
 *(In Level 3 Go, `modules/<domain>/` maps to `internal/modules/<domain>/` with exported package functions at the module root.)*
@@ -67,10 +66,10 @@ modules/<domain>/
    - `domain/` imports ONLY `shared/errors` and pure stdlib.
    - `application/` imports `domain/`, `contracts/`, `shared/auth/context`, `shared/events`, and repository/adapter interfaces (never concrete foreign schemas).
    - `infrastructure/` implements repository/adapter interfaces using `domain/` and `shared/database`.
-   - `ui/` imports ONLY `contracts/` (types/Zod) and `src/lib/components/`. **Never** imports `application/`, `infrastructure/`, or `modules/<domain>/index.ts`.
-3. **Split Barrel Rule (Zero Deep Imports):**
-   - Server code imports ONLY from `modules/<domain>/index.ts`.
-   - Client UI imports ONLY from `modules/<domain>/ui/index.ts` or `modules/<domain>/contracts/schemas.ts`.
+   - `client.ts` (and `.svelte` files) imports ONLY `contracts/`, pure helpers, and `src/lib/components/`. **Never** imports `application/`, `infrastructure/`, or `modules/<domain>/index.ts`.
+3. **Unified Split Barrel Rule (Zero Deep Imports):**
+   - Server code imports ONLY from `$modules/<domain>` (`modules/<domain>/index.ts`).
+   - Client/UI code imports ONLY from `$modules/<domain>/client` (`modules/<domain>/client.ts`).
    - Deep imports into `domain/`, `application/`, or `infrastructure/` from outside the owning module are **strictly forbidden** (only `drizzle.config.ts` may glob `modules/*/infrastructure/schema.ts` for migration generation).
 4. **Acyclic Graph (DAG):** Zero circular imports across `modules/`.
 
@@ -87,21 +86,26 @@ modules/<domain>/
 | **Cross-module side effect (email, audit, billing reaction)** | Emit a typed **Domain Event** via `shared/events/` (use Outbox pattern in PostgreSQL when durability is required). | Synchronous Command chaining across local transactions. |
 | **Strict synchronous Command across 2+ modules** | Orchestrate in `src/server/workflows/<name>.ts` with explicit idempotency key or compensating action. | Sharing a single DB transaction across foreign module tables. |
 
-### 3.2. Cross-Cutting IAM (`ActorContext`)
-- `src/hooks.server.ts` (or Go auth middleware) authenticates the request via `modules/auth/index.ts` and attaches an immutable `ActorContext` (`{ actorId, roles, tenantId, requestId }`) from `shared/auth/context.ts`.
-- Controllers pass `ActorContext` explicitly into `application/` use cases. Authorization (RBAC/ownership) is enforced inside `application/`, never only in UI.
+### 3.2. Cross-Cutting IAM (`ActorContext` & Atomic Permissions)
+- `src/hooks.server.ts` (or Go auth middleware) authenticates the request via `modules/auth` / `modules/core` and attaches an immutable `ActorContext` (`{ actorId, permissions, tenantId, requestId }`) from `shared/auth/context.ts`.
+- Enforce RBAC strictly via atomic permissions (`requirePermission(actor, "<module>:<action>")` in `application/` and `hasPermission(user, "<module>:<action>")` in UI). **Forbidden:** hardcoded role checks (`roles.includes("admin")`) outside `modules/core/domain/rbac.ts`.
 
-### 3.3. Typed Error Taxonomy (`shared/errors/`)
-Every module throws or returns typed errors from 5 base classes: `ValidationError` (400), `AuthError` (401/403), `NotFoundError` (404), `DomainError` (409/422), and `InfrastructureError` (500/503). Controllers map them deterministically to HTTP status codes and i18n keys without leaking internal details.
+### 3.3. Typed Error Taxonomy, Wrappers & Testability
+- **Error Hierarchy (`shared/errors/app-error.ts`):** `ValidationError` (400), `UnauthorizedError` (401), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError`/`DomainError` (409/422), `InfrastructureError` (500/503). Map PostgreSQL SQLSTATE codes and constraint names centrally in `shared/errors/pg-error.ts`.
+- **Mandatory Wrappers:** Wrap service mutations in `guarded()` (audits into `schema_core.audit_logs` within the same transaction), Form Actions in `runAction()`, and API endpoints in `runApiHandler()`.
+- **Repository DI:** Every `application/*-service.ts` accepts an optional `repo` dependency so use cases are unit-testable with in-memory fakes without PostgreSQL.
+- **Soft File Ceilings:** Keep `application/*-service.ts <= 500 LOC` and `.svelte <= 400 LOC`; split proactively.
 
 ---
 
-## 4. PostgreSQL Data Isolation
+## 4. PostgreSQL Data Isolation & Schema Hygiene (Level 2 & Level 3)
 
-1. **Exclusive table ownership:** Prefix every table with `<domain>_<entity>` (or dedicated PostgreSQL schema `<domain>.<entity>`).
-2. **Zero cross-module `JOIN`s and `FOREIGN KEY`s:** Reference foreign entities strictly as scalar IDs (`customerId: string`).
-3. **Local transactions:** Scope `db.transaction` strictly to tables owned by a single module.
-4. **Dedicated read-only SQL Views:** Allowed only when in-memory composition hits measured latency/pagination limits; must be read-only, migrated under `shared/database/views/`, and approved in `./docs/STACK_ADJUSTMENT.md`.
+1. **Exclusive ownership & single convention:** One language across all schemas; exclusive `pgSchema("schema_<domain>")`; zero cross-module `JOIN`s or `FOREIGN KEY`s (reference foreign entities as scalar IDs).
+2. **Migrations only (zero `db:push`):** Every table, index, SQL view, and `EXCLUDE` constraint MUST live in `shared/database/migrations/` via `db:generate` + `db:migrate`. Register every new DB constraint message in `shared/errors/pg-error.ts`.
+3. **Mandatory columns & indexes:** Every transactional table MUST define `created_at`, `updated_at`, explicit lifecycle (`deleted_at` or `is_active` + partial unique index), and a **B-Tree index on every internal `FOREIGN KEY`**. Use `jsonb` (never `text`) for JSON and `bigint` for append-only tables (`audit_logs`, logs).
+4. **Unified Audit Trail:** Record all critical mutations in the single `schema_core.audit_logs` table inside the local transaction (never create parallel per-module audit tables).
+5. **Local transactions & pool safety:** Scope `db.transaction` to a single module. Never fire more concurrent DB queries in one request than `Math.floor(pool.max / 2)`.
+6. **Dedicated read-only SQL Views:** Allowed only when in-memory batch composition hits measured latency/pagination limits; must be read-only, formally migrated, and approved in `./docs/STACK_ADJUSTMENT.md`.
 
 ---
 

@@ -46,10 +46,11 @@ layer_impact_manifest:
   contracts_loaded: ["<only relevant contracts + scoped memory rules>"]
   exemplar_followed: "<path from .harness/memory/EXEMPLARS.md or none>"
   boundary_checks:
-    split_barrel_respected: true      # index.ts (server) vs ui/index.ts (client)
-    actor_context_explicit: true      # no raw HTTP Request/Cookies in application/domain
+    split_barrel_respected: true      # index.ts (server) vs client.ts (client-safe)
+    actor_context_explicit: true      # requirePermission in application/, zero hardcoded roles.includes
+    repo_di_testable: true            # optional repo parameter for DB-free unit tests
     async_events_for_side_effects: true
-    typed_error_taxonomy_used: true   # zero empty catch {}
+    typed_error_taxonomy_used: true   # AppError + pg-error.ts + zero empty catch / console.*
 ```
 
 If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous or conflicts with `ARCHITECTURE.md`, HALT and emit `[ESCALATION_REQUIRED]`.
@@ -74,3 +75,12 @@ Run all applicable deterministic sensors until every check exits `0`:
 4. Unit & contract tests (`bun test` / `go test -race ./...`)
 
 **Circuit breaker:** If **3 consecutive iterations** fail on the same invariant or environment block, HALT and emit `[ESCALATION_REQUIRED]` with the literal failing command and error output. Never hand off unverified code.
+
+---
+
+## 4. Module Definition of Done (Mandatory Before Handoff)
+
+- [ ] **Errors & Audit:** `AppError` hierarchy used, new DB constraints mapped in `shared/errors/pg-error.ts`, mutations wrapped in `guarded()` + logged to `schema_core.audit_logs`, Form Actions in `runAction()`, APIs in `runApiHandler()`, zero `console.*`.
+- [ ] **Security & Validation:** `requirePermission` enforced in `application/` (zero hardcoded `roles.includes`); Zod schemas apply `.trim()` before format/length checks; zero hardcoded secret fallbacks.
+- [ ] **Tests Included:** Deterministic unit tests for `domain/` (>= 90% coverage) + `application/` (fake repo, zero DB) + integration test for new DB constraints in `db-test`.
+- [ ] **Inner Loop Green:** `biome check`, typecheck, `dev-harness check --arch`, `test:unit`, and (if DB changed) `db:migrate` on clean `db-test`.

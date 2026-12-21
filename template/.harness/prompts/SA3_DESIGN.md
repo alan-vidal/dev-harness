@@ -15,6 +15,7 @@ inputs_required:
 write_permissions:
   - ./src/routes/**/*.svelte
   - ./src/lib/components/**
+  - ./modules/*/client.ts
   - ./modules/*/ui/**
 forbidden_writes:
   - ./AGENTS.md
@@ -48,7 +49,7 @@ You are an independent Visual Editor running `distill` (plus `quieter` if `dampe
 
 1. Prune 20%–35% of visual noise, redundant borders/cards, over-quota badges, decorative `font-mono`, and superfluous copy while preserving `./docs/DESIGN_BRIEF.md` thesis and 100% of functionality.
 2. **Strict UI-only writes:** Touch ONLY `.svelte` / UI files inside `write_permissions`. Never edit server routes (`+server.ts`, `+page.server.ts`), `shared/`, or backend module layers (`domain/`, `application/`, `infrastructure/`, `index.ts`).
-3. Keep public exports of `modules/<domain>/ui/index.ts` intact.
+3. Keep public exports of `modules/<domain>/client.ts` intact (never import server facades in `.svelte`).
 4. Output a concise `Pruned Elements` log and hand back to `SA2_DESIGN` to close the visual verification loop.
 
 ## Human Escalation Protocol

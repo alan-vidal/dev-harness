@@ -38,6 +38,8 @@ Classify by **highest-risk architectural layer touched** (never downgrade IAM, P
 1. **Runtime & Quality:** Follow `./.harness/contracts/STACK.md` (Bun-only, English identifiers, ASCII-only English comments, Zod, parameterized SQL, small focused functions).
 2. **Immutability:** Never modify `./AGENTS.md`, `./DESIGN.md` (once locked), or `./.harness/{AGENT.md,contracts/**,prompts/**,rules/**}`. Only the Orchestrator updates `./.harness/AGENT_STATE.md` and `./.harness/memory/**`.
 3. **Surgical & Verified:** Emit `[ESCALATION_REQUIRED]` on spec ambiguity. Never declare completion without green local checks and explicit human approval before `git commit`.
+4. **Reuse-First & Split Barrels:** Check `shared/`, `modules/core/`, and `src/lib/components/` before creating primitives. Import modules strictly via `$modules/<d>` (server) or `$modules/<d>/client` (client-safe); `.svelte` files MUST never import server barrels.
+5. **Security & Observability Floor:** Enforce RBAC via `requirePermission` / `hasPermission` (never hardcoded `roles.includes(...)`), zero `console.*` in production code (use `shared/logger/`), and zero hardcoded secret fallbacks.
 
 ## 3. Governance Index
 

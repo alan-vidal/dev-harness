@@ -68,6 +68,15 @@ Load ONLY the contracts required by the active lane and affected layers:
 - Initialize scaffolding (`ARCHITECTURE.md` for L2–L3; minimal Astro for L1) and `docker-compose.yml` (L2–L3).
 - *In `MODULE_PATH`: skip Phase 2 unless adding an external integration or stack exception.*
 
+### Phase 2B: Day-0 Foundations Gate (Gate 2B — `BOOTSTRAP_PATH` L2–L3 only)
+Block Phase 4 (first business module) until all 6 foundational primitives exist and `dev-harness doctor && dev-harness check --arch` exit `0`:
+1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + `biome.json` (`noExplicitAny`, `noNonNullAssertion`, `useDefaultSwitchClause`, `noExcessiveCognitiveComplexity <= 15`, `noConsole`).
+2. **Fail-Fast Config:** `shared/config/env.ts` (Zod boot validation, zero hardcoded secret fallbacks in production) synced with `.env.example`.
+3. **Structured Logging:** `shared/logger/` (JSON, secret redaction, `requestId` generated in `src/hooks.server.ts`).
+4. **Global Error Handling:** `shared/errors/{app-error,pg-error}.ts`, `runAction()` / `runApiHandler()` / `guarded()` wrappers, and styled `src/routes/+error.svelte`.
+5. **Core Module (`modules/core/`):** Hashed sessions, atomic permission RBAC (`requirePermission` / `hasPermission`), and single unified `schema_core.audit_logs` (`jsonb`, `bigint`).
+6. **Test & DB Isolation:** `docker-compose.yml` with `db-test` (`tmpfs`), separated `test:unit` (no DB) and `test:integration` (Postgres) scripts, and initial migration `0000` (zero `db:push`).
+
 ### Phase 3: Aesthetic Direction Gate (Gate 3 — `BOOTSTRAP_PATH` only)
 - Resolve `./DESIGN.md` gaps (Section 0) and launch 3 parallel instances of `./.harness/prompts/SA1_DESIGN.md` (`Editorial`, `Structural`, `Material`). Consolidate into `./docs/DESIGN_BRIEF.md` and lock `./DESIGN.md`.
 - *In `MODULE_PATH`: reuse locked `./DESIGN.md` and `./docs/DESIGN_BRIEF.md`; skip `SA1_DESIGN`.*
@@ -87,6 +96,12 @@ Load ONLY the contracts required by the active lane and affected layers:
    - Regenerate `./.agents/repo_map.md` (`dev-harness map`), update `./.harness/AGENT_STATE.md` (<= 120 lines), record any architectural decisions in `DECISIONS.md` and golden patterns in `EXEMPLARS.md`, and clear `CURRENT_HANDOFF.md`.
    - Run `dev-harness learn` if recurring patterns (`count >= 2`) exist in `lessons.jsonl` to propose deterministic promotions (Biome / `ast-grep` / scoped rule) for human approval.
    - Present per-layer atomic Conventional Commits (`semantic-release`) and wait for explicit human approval. Recommend compacting/starting a fresh session at this clean boundary.
+
+### Pre-Production Hardening Gate (On-Demand — Before First Production Cutover)
+Run once before initial production release (L2–L3):
+- Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` PostgreSQL role and injected secrets (zero defaults).
+- Verify real `pg_dump -Fc` -> `pg_restore` on a clean DB; enable `pg_stat_statements`, `log_min_duration_statement`, and role timeouts (`statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`).
+- Run full WCAG 2.2 AA visual/keyboard audit and critical E2E Playwright flows.
 
 ---
 

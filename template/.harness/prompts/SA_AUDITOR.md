@@ -32,18 +32,19 @@ You run **in parallel with `SA_QA`** in a clean context with **zero write permis
 2. **11-Layer Boundaries (`ARCHITECTURE.md`):**
    - `src/` contains zero SQL queries or domain invariants.
    - `domain/` contains zero `infrastructure/`, ORM, HTTP, or `process.env` imports.
-   - Split barrels respected (`modules/<d>/index.ts` server-only vs. `modules/<d>/ui/index.ts` client-only).
-3. **Data Isolation & Performance:**
-   - 100% parameterized SQL; zero cross-module `JOIN`s or `FOREIGN KEY`s.
-   - Local transactions only; no N+1 loops calling facades inside loops (use batch `getByIds`).
-   - Any read-only SQL view is migrated under `shared/database/views/` and recorded in `./docs/STACK_ADJUSTMENT.md`.
-4. **IAM, Errors, Events & AI:**
-   - Protected use cases enforce RBAC via `ActorContext` (not only in UI).
-   - Typed error taxonomy used; zero empty `catch {}` or leaked stack traces.
+   - Split barrels respected (`$modules/<d>` server-only vs. `$modules/<d>/client` client-safe; zero `.svelte` importing server barrels).
+3. **Data Isolation, Schema Hygiene & Performance:**
+   - 100% parameterized SQL; zero cross-module `JOIN`s or `FOREIGN KEY`s; zero `db:push` (all tables, views, `EXCLUDE` constraints in migrations).
+   - B-Tree index on every internal FK; `created_at`/`updated_at` + explicit lifecycle; `jsonb` (not `text`); `bigint` on append-only tables; single `schema_core.audit_logs` table.
+   - Local transactions only; pool fan-out `<= Math.floor(pool.max / 2)`; no N+1 loops calling facades (use batch `getByIds`).
+4. **IAM, Errors, Events, Testability & AI:**
+   - Protected use cases enforce `requirePermission` (zero hardcoded `roles.includes(...)`); zero hardcoded secret fallbacks.
+   - `AppError` + `pg-error.ts` constraint mapping + `guarded()`/`runAction()`/`runApiHandler()`; zero empty `catch {}` or `console.*` in prod.
+   - `application/` services support optional repo DI and include DB-free unit tests alongside `domain/` tests.
    - Cross-module side effects and webhooks use `shared/events/` or isolated adapters with idempotency.
    - Any LLM/AI calls are isolated in `modules/ai/` (or `shared/ai/`) with Zod output validation, timeout, and fallback.
 5. **Code Quality Budgets (`STACK.md`):**
-   - English identifiers, ASCII-only English comments, small focused functions (<= 50 lines, low cognitive complexity), Bun-only commands, atomic commit coherence.
+   - English identifiers, ASCII-only English comments, cognitive complexity <= 15, soft ceilings (`<= 500 LOC` services, `<= 400 LOC` `.svelte`), Bun-only commands, atomic commit coherence.
 
 ---
 
