@@ -105,7 +105,7 @@ describe("dev-harness CLI", () => {
       "export function getInvoiceById(id: string) { return { id }; }\n",
     );
     await Bun.write(
-      join(dir, "modules/billing/ui/index.ts"),
+      join(dir, "modules/billing/client.ts"),
       "export const InvoiceBadge = 'InvoiceBadge';\n",
     );
     await Bun.write(
@@ -165,11 +165,70 @@ describe("dev-harness CLI", () => {
     expect(archRes.exitCode).toBe(1);
     expect(archRes.stdout).toContain("forbidden ORM import in src/");
     expect(archRes.stdout).toContain("forbidden deep import into module 'billing/infrastructure'");
-    expect(archRes.stdout).toContain("domain layer must not import infrastructure/ORM/src");
+    expect(archRes.stdout).toContain("domain layer must not import infrastructure/ORM/src/framework");
     expect(archRes.stdout).toContain("domain layer must not access process.env directly");
-    expect(archRes.stdout).toContain("UI layer must not import application or infrastructure");
+    expect(archRes.stdout).toContain("client/UI layer must not import application or infrastructure");
     expect(archRes.stdout).toContain("empty catch block detected");
     expect(archRes.stdout).toContain("Circular module dependency");
+  });
+
+  test("check --arch enforces Level 2 security guardrails (svelte barrel, RBAC, console, secrets) and LOC warnings", async () => {
+    const dir = await createTempDir("l2-guardrails");
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+    await runCli(["install"], dir);
+
+    await mkdir(join(dir, "modules/billing/application"), { recursive: true });
+    await mkdir(join(dir, "modules/core/domain"), { recursive: true });
+    await mkdir(join(dir, "shared/crypto"), { recursive: true });
+    await mkdir(join(dir, "shared/logger"), { recursive: true });
+    await mkdir(join(dir, "src/routes"), { recursive: true });
+
+    // Allowed exceptions: rbac.ts and shared/logger
+    await Bun.write(
+      join(dir, "modules/core/domain/rbac.ts"),
+      'export const isSuper = (roles: string[]) => roles.includes("super_admin");\n',
+    );
+    await Bun.write(
+      join(dir, "shared/logger/index.ts"),
+      'export const logInfo = (msg: string) => console.log(msg);\n',
+    );
+
+    // Violations
+    await Bun.write(
+      join(dir, "src/routes/+page.svelte"),
+      '<script lang="ts">\nimport { getInvoice } from "$modules/billing";\nconsole.log(getInvoice);\n</script>\n',
+    );
+    await Bun.write(
+      join(dir, "modules/billing/application/service.ts"),
+      'export function pay(roles: string[]) { if (roles.includes("admin")) return true; return false; }\n' +
+        "// pad\n".repeat(510),
+    );
+    await Bun.write(
+      join(dir, "shared/crypto/cipher.ts"),
+      'export const key = process.env.APP_ENCRYPTION_KEY || "dev-local-secret";\n',
+    );
+
+    const archRes = await runCli(["check", "--arch"], dir);
+    expect(archRes.exitCode).toBe(1);
+    expect(archRes.stdout).toContain("must import from '$modules/billing/client', not server barrel '$modules/billing'");
+    expect(archRes.stdout).toContain("direct console.* call in production code");
+    expect(archRes.stdout).toContain("hardcoded role check detected");
+    expect(archRes.stdout).toContain("hardcoded secret fallback detected");
+    expect(archRes.stdout).toContain("exceeds soft service ceiling (500 LOC)");
+    expect(archRes.stdout).not.toContain("modules/core/domain/rbac.ts");
+    expect(archRes.stdout).not.toContain("shared/logger/index.ts");
+  });
+
+  test("doctor warns on missing strict tsconfig.json and biome.json rules", async () => {
+    const dir = await createTempDir("doctor-configs");
+    await runCli(["install"], dir);
+    await Bun.write(join(dir, "tsconfig.json"), '{"compilerOptions":{"strict":true}}\n');
+    await Bun.write(join(dir, "biome.json"), '{"linter":{"rules":{}}}\n');
+
+    const doctorRes = await runCli(["doctor"], dir);
+    expect(doctorRes.exitCode).toBe(0);
+    expect(doctorRes.stdout).toContain("tsconfig.json missing strict flags: noUncheckedIndexedAccess");
+    expect(doctorRes.stdout).toContain("biome.json missing recommended rules: noExplicitAny");
   });
 
   test("doctor validates .env parity and learn detects promotion candidates", async () => {
