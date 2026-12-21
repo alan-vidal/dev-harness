@@ -12,7 +12,7 @@
    - **`FAST_PATH`:** Bounded single-layer fix with zero schema/facade/IAM/event changes.
    - **`MODULE_PATH`:** Incremental feature or module in an initialized project (reuses locked `DESIGN_BRIEF.md`, skips 3x `SA1_DESIGN` divergence).
    - **`BOOTSTRAP_PATH`:** Greenfield project, stack level change (`L1 -> L2 -> L3`), or major redesign.
-2. **Canonical 11-Layer Architecture (`ARCHITECTURE.md`):** Explicit path mapping across Presentation, Edge/Middleware, Application/Controllers, Domain, Integration & Async Events, Persistence, Security & IAM (`ActorContext`), Observability & Errors, Cache & Performance, Intelligence/AI, and Infrastructure/DevOps — with **Split Barrels** (`modules/<d>/index.ts` server-only vs. `modules/<d>/ui/index.ts` client-only).
+2. **Canonical 11-Layer Architecture (`ARCHITECTURE.md`):** Explicit path mapping across Presentation, Edge/Middleware, Application/Controllers, Domain, Integration & Async Events, Persistence, Security & IAM (`ActorContext` + atomic `requirePermission`), Observability & Errors (`AppError` + `pg-error.ts` + `shared/logger/`), Cache & Performance, Intelligence/AI, and Infrastructure/DevOps — with **Unified Split Barrels** (`$modules/<d>` server-only vs. `$modules/<d>/client` client-safe), **Gate 2B Day-0 Foundations**, and **Pre-Prod Hardening Gate**.
 3. **Closed-Loop Engineering:**
    - **Inner Loop (`SA_BUILDER`, max 3 retries):** Biome / `golangci-lint` + typecheck + `dev-harness check --arch` + unit tests.
    - **Closed Visual Loop (`SA2 -> SA3 -> SA2`, max 2 cycles, delta routes only):** Strict UI-only write permissions for `SA3`.
@@ -62,7 +62,7 @@ bunx github:alan-vidal/dev-harness learn
 │   ├── contracts/                   # [OVERWRITTEN] ARCHITECTURE.md, STACK.md, DESIGN_CURATOR.md, PRD_MODULO.md
 │   ├── prompts/                     # [OVERWRITTEN] SA1_DESIGN, SA2_DESIGN, SA3_DESIGN, SA_BUILDER, SA_QA, SA_AUDITOR
 │   ├── memory/                      # [PRESERVED] CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/
-│   └── rules/                       # [OVERWRITTEN] ast-grep YAML rules (sgconfig.yml, no-empty-catch, no-raw-env, no-deep-module-import)
+│   └── rules/                       # [OVERWRITTEN] ast-grep YAML rules (sgconfig, no-empty-catch, no-raw-env, no-deep-module-import, no-console-prod, no-hardcoded-role-check, no-svelte-server-barrel)
 └── .agents/                         # [HIDDEN | .gitignore] repo_map.md, skills/, design/, screenshots/, qa-reports/
 ```
 
