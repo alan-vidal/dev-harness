@@ -267,6 +267,14 @@ function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
   return cycles;
 }
 
+const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: "OpenAI/API key", regex: /\bsk-[A-Za-z0-9]{20,}\b/ },
+  { label: "GitHub token", regex: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
+  { label: "AWS access key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { label: "Postgres credential URI", regex: /\bpostgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
+  { label: "Private key block", regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
+];
+
 async function scanTypeScriptBoundaries(
   targetRoot: string,
   issues: string[],
@@ -357,6 +365,17 @@ async function scanTypeScriptBoundaries(
         )
       ) {
         issues.push(`${relPath}: hardcoded secret fallback detected (validate fail-fast in shared/config/env.ts)`);
+      }
+      if (relPath.endsWith(".svelte") && /\{@html\s+(?![^}]*(?:sanitize|DOMPurify))/.test(content)) {
+        issues.push(`${relPath}: unsanitized {@html} detected (potential XSS; sanitize explicitly)`);
+      }
+      if (/sql\.raw\s*\(\s*`[^`]*\$\{/.test(content)) {
+        issues.push(`${relPath}: interpolated template inside sql.raw() detected (use parameterized SQL)`);
+      }
+      for (const secret of SECRET_PATTERNS) {
+        if (secret.regex.test(content)) {
+          issues.push(`${relPath}: potential literal ${secret.label} detected in source code`);
+        }
       }
 
       if (
@@ -495,14 +514,6 @@ async function checkArchitectureBoundaries(
   return { issues, warnings, scannedFiles: tsCount + goCount };
 }
 
-const WIKI_SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  { label: "OpenAI/API key", regex: /\bsk-[A-Za-z0-9]{20,}\b/ },
-  { label: "GitHub token", regex: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
-  { label: "AWS access key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
-  { label: "Postgres credential URI", regex: /\bpostgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
-  { label: "Private key block", regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
-];
-
 async function checkWikiIntegrity(
   targetRoot: string,
 ): Promise<{ issues: string[]; checkedLinks: number; scannedFiles: number }> {
@@ -538,7 +549,7 @@ async function checkWikiIntegrity(
       }
       scannedFiles += 1;
       const content = await file.text();
-      for (const secret of WIKI_SECRET_PATTERNS) {
+      for (const secret of SECRET_PATTERNS) {
         if (secret.regex.test(content)) {
           issues.push(`${relPath}: potential ${secret.label} detected in Git-tracked wiki/raw file`);
         }
@@ -607,6 +618,12 @@ export async function runCheck(
       (await Array.fromAsync(new Bun.Glob("docs/raw/private/**/*").scan({ cwd: targetRoot }))).length > 0;
     if (hasPrivateRawFiles && !evaluateGitignoreDirectoryStatus(text, "docs/raw/private")) {
       giIssues.push(".gitignore must exclude `docs/raw/private/` (contains private/PII raw sources)");
+    }
+    if (
+      (await Bun.file(join(targetRoot, ".env")).exists()) &&
+      !evaluateGitignoreDirectoryStatus(text, ".env")
+    ) {
+      giIssues.push(".gitignore must exclude `.env` (never commit environment secrets)");
     }
     reportSection(".gitignore policy", ".agents/ ignored, .harness/ tracked", giIssues, failures);
   } else {

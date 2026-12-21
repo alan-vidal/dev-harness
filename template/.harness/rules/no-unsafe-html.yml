@@ -1,0 +1,9 @@
+id: no-unsafe-html
+language: html
+severity: error
+message: "Potential XSS via raw {@html}. Sanitize explicitly with DOMPurify/sanitizeHtml before rendering."
+files:
+  - "src/**/*.svelte"
+  - "modules/**/*.svelte"
+rule:
+  regex: "\\{@html\\s+(?![^}]*(?:sanitize|DOMPurify))"

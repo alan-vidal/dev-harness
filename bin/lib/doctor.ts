@@ -122,11 +122,13 @@ export async function runDoctor(targetRoot: string, version: string): Promise<nu
       ? [
           { name: "vp", hint: "install vite-plus or run via `bunx vp`" },
           { name: "sg", hint: "optional ast-grep CLI (`bunx @ast-grep/cli`)" },
+          { name: "gitleaks", hint: "optional Git history secret scanner for Pre-Prod Gate" },
           { name: "docker", hint: "required for Level 2/3 local PostgreSQL & containers" },
         ]
       : [
           { name: "biome", hint: "install via `bun add -d @biomejs/biome` or run `bunx biome`" },
           { name: "sg", hint: "optional ast-grep CLI (`bunx @ast-grep/cli`)" },
+          { name: "gitleaks", hint: "optional Git history secret scanner for Pre-Prod Gate" },
           { name: "docker", hint: "required for Level 2/3 local PostgreSQL & containers" },
         ];
 

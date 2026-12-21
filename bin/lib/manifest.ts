@@ -22,6 +22,8 @@ export const GOVERNANCE_FILES = [
   ".harness/rules/no-console-prod.yml",
   ".harness/rules/no-hardcoded-role-check.yml",
   ".harness/rules/no-svelte-server-barrel.yml",
+  ".harness/rules/no-unsafe-html.yml",
+  ".harness/rules/no-sql-string-interp.yml",
 ] as const;
 
 export const PROJECT_FILES = [
@@ -29,6 +31,7 @@ export const PROJECT_FILES = [
   "docs/PRD.md",
   "docs/wiki/index.md",
   "docs/wiki/log.md",
+  "docs/wiki/glossary/security-and-motion.md",
   ".harness/AGENT_STATE.md",
   ".harness/memory/CURRENT_HANDOFF.md",
   ".harness/memory/DECISIONS.md",
@@ -43,6 +46,7 @@ export const PROJECT_FILES = [
 export const OPERATIONAL_DIRS = [
   "docs/specs",
   "docs/wiki",
+  "docs/wiki/glossary",
   "docs/raw/public",
   "docs/raw/private",
   ".harness/memory/rules",
