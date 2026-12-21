@@ -28,7 +28,7 @@ You run **in parallel with `SA_QA`** in a clean context with **zero write permis
 
 ## 1. Mandatory Verification Checklist (Levels 2 & 3)
 
-1. **Deterministic Sensor:** Confirm `dev-harness check --arch` exited `0` (zero deep imports, zero DAG cycles, zero `ast-grep` rule violations).
+1. **Deterministic Sensor & Task Convergence:** Confirm `dev-harness check --arch` exited `0` (zero deep imports, zero DAG cycles, zero `ast-grep` rule violations) and `./docs/specs/{{MODULE}}.tasks.md` (when applicable) has `status: "converged"` with zero open checkboxes.
 2. **11-Layer Boundaries (`ARCHITECTURE.md`):**
    - `src/` contains zero SQL queries or domain invariants.
    - `domain/` contains zero `infrastructure/`, ORM, HTTP, or `process.env` imports.

@@ -34,13 +34,14 @@ You implement scoped functional specifications strictly inside the 11-layer topo
 
 ---
 
-## 1. Mandatory Pre-Code Step: Layer Impact Manifest
+## 1. Mandatory Pre-Code Steps: Layer Impact Manifest & Tactical Tasks
 
-Before editing any file, emit this manifest and confirm every target file matches `ARCHITECTURE.md` Section 1:
+1. **Emit Layer Impact Manifest** and confirm every target file matches `ARCHITECTURE.md` Section 1:
 
 ```yaml
 layer_impact_manifest:
   stack_level: "<L1 | L2 | L3>"
+  toolchain_profile: "<bun-biome | vite-plus>"
   target_scope: "<module-slug or workflow>"
   layers_touched: ["<Domain | Application | Persistence | Presentation | IAM | Events | AI | ...>"]
   contracts_loaded: ["<only relevant contracts + scoped memory rules>"]
@@ -52,6 +53,8 @@ layer_impact_manifest:
     async_events_for_side_effects: true
     typed_error_taxonomy_used: true   # AppError + pg-error.ts + zero empty catch / console.*
 ```
+
+2. **Generate Tactical Tasks (`docs/specs/{{MODULE}}.tasks.md`):** Using `./.harness/contracts/PRD_TASKS.md`, break the module into layer-ordered micro-tasks (`Persistence -> Contracts/Domain -> Application/Barrels -> Delivery/Integration -> Convergence`). Check off each `T-XX` as you complete it and record `last_task_completed` in `CURRENT_HANDOFF.md` if pausing.
 
 If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous or conflicts with `ARCHITECTURE.md`, HALT and emit `[ESCALATION_REQUIRED]`.
 
@@ -67,12 +70,16 @@ If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous or conflicts wit
 
 ## 3. Mandatory Inner Loop (`max_loop_iterations: 3`)
 
-Run all applicable deterministic sensors until every check exits `0`:
+Run all applicable deterministic sensors matching `toolchain_profile` from `./.harness/AGENT_STATE.md` until every check exits `0`:
 
-1. `bunx biome check .` (or `golangci-lint run` for Go in L3)
-2. Typecheck (`bunx tsc --noEmit` / `bunx svelte-check` / `go vet ./...`)
-3. `dev-harness check --arch` (barrel isolation, DAG cycles, micro-layer imports, `ast-grep` rules)
-4. Unit & contract tests (`bun test` / `go test -race ./...`)
+1. **Lint & Format:**
+   - `bun-biome` profile: `bunx biome check .` (or `golangci-lint run` for Go L3)
+   - `vite-plus` profile: `bunx vp lint && bunx vp fmt --check`
+2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `go vet ./...`
+3. **Architecture & AST:** `dev-harness check --arch` (barrel isolation, DAG cycles, Level 2 guardrails, `ast-grep`)
+4. **Unit & Contract Tests:**
+   - `bun-biome` profile: `bun run test:unit` (`bun test`) / `go test -race ./...`
+   - `vite-plus` profile: `bunx vp test run`
 
 **Circuit breaker:** If **3 consecutive iterations** fail on the same invariant or environment block, HALT and emit `[ESCALATION_REQUIRED]` with the literal failing command and error output. Never hand off unverified code.
 
@@ -80,7 +87,8 @@ Run all applicable deterministic sensors until every check exits `0`:
 
 ## 4. Module Definition of Done (Mandatory Before Handoff)
 
+- [ ] **Tasks Converged:** `./docs/specs/{{MODULE}}.tasks.md` has all checkboxes complete and `status: "converged"`.
 - [ ] **Errors & Audit:** `AppError` hierarchy used, new DB constraints mapped in `shared/errors/pg-error.ts`, mutations wrapped in `guarded()` + logged to `schema_core.audit_logs`, Form Actions in `runAction()`, APIs in `runApiHandler()`, zero `console.*`.
 - [ ] **Security & Validation:** `requirePermission` enforced in `application/` (zero hardcoded `roles.includes`); Zod schemas apply `.trim()` before format/length checks; zero hardcoded secret fallbacks.
 - [ ] **Tests Included:** Deterministic unit tests for `domain/` (>= 90% coverage) + `application/` (fake repo, zero DB) + integration test for new DB constraints in `db-test`.
-- [ ] **Inner Loop Green:** `biome check`, typecheck, `dev-harness check --arch`, `test:unit`, and (if DB changed) `db:migrate` on clean `db-test`.
+- [ ] **Inner Loop Green:** Active `toolchain_profile` checks, typecheck, `dev-harness check --arch`, `test:unit`, and (if DB changed) `db:migrate` on clean `db-test`.
