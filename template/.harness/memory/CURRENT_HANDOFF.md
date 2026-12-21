@@ -6,6 +6,7 @@ max_lines: 60
 status: idle
 active_lane: none
 active_module: none
+last_task_completed: none
 layers_touched: []
 ---
 

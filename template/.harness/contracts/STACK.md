@@ -40,7 +40,7 @@ Single Source of Truth (SSOT) for **software engineering, runtime, security, qua
 3. **Internationalization (`i18n`):** When `./docs/PRD.md` requires multilingual support, enforce zero hardcoded UI copy from day one (L1: native Astro `i18n` + typed dicts; L2–L3: Paraglide JS or equivalent Svelte 5 Runes compatible library + localizable error codes in Go).
 4. **Code Standards & Function Budgets (Enforced by Biome / `golangci-lint` / `ast-grep`):**
    - **Language:** All identifiers, file names, and comments in **English**; comments strictly **ASCII-only** (zero non-ASCII characters or emojis).
-   - **Strict Compiler & Linter Baseline (Day 0):** `tsconfig.json` MUST enable `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noImplicitReturns`, and `noFallthroughCasesInSwitch`. `biome.json` MUST enforce `noExplicitAny`, `noNonNullAssertion`, `useDefaultSwitchClause`, `noExcessiveCognitiveComplexity` (max **15**), and `noConsole` (except `shared/logger/` and `seed.ts`).
+   - **Strict Compiler & Linter Baseline (Day 0):** `tsconfig.json` MUST enable `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noImplicitReturns`, and `noFallthroughCasesInSwitch`. Enforce `noExplicitAny`, `noNonNullAssertion`, `useDefaultSwitchClause`, `noExcessiveCognitiveComplexity` (max **15**), and `noConsole` (except `shared/logger/` and `seed.ts`) via the active `toolchain_profile` (`biome.json` for `bun-biome` **XOR** Oxlint in `vite.config.ts` for `vite-plus`).
    - **Small, focused functions & files:** Single responsibility, zero mutable global state, <= 40–50 lines per function, max 4 positional arguments; soft file ceilings of `<= 500 LOC` for services and `<= 400 LOC` for `.svelte` components.
    - **Validation & Security:** Validate exclusively with **Zod** (`.trim()` before format/length checks); Svelte 5 Runes exclusively; 100% parameterized SQL; secrets strictly in `.env` validated fail-fast in `shared/config/env.ts` with **zero hardcoded production fallbacks**; zero empty `catch {}`.
    - **Test Isolation (L2–L3):** Separate `test:unit` (pure `domain/` + `application/` with fake repos, zero DB) from `test:integration` (PostgreSQL `db-test` on `tmpfs`) so CI never mixes DB-dependent tests into unit-only jobs.
@@ -48,7 +48,21 @@ Single Source of Truth (SSOT) for **software engineering, runtime, security, qua
    - Scope every commit to a single responsibility/layer (never mix UI with DB migrations).
    - Configure `semantic-release` in GitHub Actions via `bunx semantic-release` + `@semantic-release/github` (`fix:` -> patch, `feat:` -> minor, `feat!:` / `BREAKING CHANGE:` -> major).
    - Present the exact Conventional Commit message, SemVer impact, and file list, and **wait for explicit human approval** before running `git commit`.
-6. **`.gitignore` (English, 7 blocks in order):** (1) OS, (2) IDEs, (3) AI Agents excluding `.agents/` (**never** ignore `.harness/`), (4) Runtimes/Languages, (5) Frameworks, (6) Testing, (7) Secrets/Logs.
+6. **`.gitignore` (English, 7 blocks in order):** (1) OS, (2) IDEs, (3) AI Agents excluding `.agents/` and `docs/raw/private/` (**never** ignore `.harness/`), (4) Runtimes/Languages, (5) Frameworks, (6) Testing, (7) Secrets/Logs.
+
+---
+
+## 1.5. Toolchain Profiles (Mutually Exclusive XOR — Selected in Gate 2)
+
+For Level 1 (Astro) and Level 2 (SvelteKit) projects, select exactly ONE `toolchain_profile` in Gate 2 and record it in `./.harness/AGENT_STATE.md`. **Never keep `biome.json` when `toolchain_profile: "vite-plus"` is active.**
+
+| Capability | Profile `"bun-biome"` *(Default)* | Profile `"vite-plus"` *(Opt-in L1/L2)* |
+| :--- | :--- | :--- |
+| **Package Manager & Runtime** | **Bun** (`bun install`, `bunx`, `oven/bun`) | **Bun** (`bun install`, `bunx`, `oven/bun` — avoid `vp env` Node lock-in unless required) |
+| **Dev / Build** | `bun run dev` / `bun run build` (Vite) | `bunx vp dev` / `bunx vp build` (Vite + Rolldown in `vite.config.ts`) |
+| **Lint & Format** | `bunx biome check .` (`biome.json`) | `bunx vp lint` (Oxlint) + `bunx vp fmt --check` (Oxfmt, zero `biome.json`) |
+| **App Unit Tests** | `bun run test:unit` (`bun test`) | `bunx vp test run` (Vitest, separated `unit` vs `integration`) |
+| **Arch & E2E Checks** | `dev-harness check --arch` + `ast-grep` + Playwright | Identical (toolchain-agnostic) |
 
 ---
 

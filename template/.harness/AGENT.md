@@ -7,6 +7,8 @@ related_contracts:
 immutable_contracts:
   product: ./docs/PRD.md
   module_template: ./.harness/contracts/PRD_MODULO.md
+  tasks_template: ./.harness/contracts/PRD_TASKS.md
+  wiki_memory: ./.harness/contracts/WIKI_MEMORY.md
   engineering: ./.harness/contracts/STACK.md
   architecture: ./.harness/contracts/ARCHITECTURE.md
   design_invariants: ./DESIGN.md
@@ -39,7 +41,7 @@ Routed from `./AGENTS.md` for `MODULE_PATH` and `BOOTSTRAP_PATH`. Never duplicat
 
 ### Lazy-Loading Rule (Token Economy)
 Load ONLY the contracts required by the active lane and affected layers:
-- **Always load:** `./.harness/AGENT_STATE.md` (L1) + `./.harness/memory/CURRENT_HANDOFF.md` (L2, if active) + `./.agents/repo_map.md` (run `dev-harness map` if missing).
+- **Always load:** `./.harness/AGENT_STATE.md` (L1) + `./.harness/memory/CURRENT_HANDOFF.md` (L2, if active) + `./.agents/repo_map.md` (run `dev-harness map` if missing). **Never** load `./docs/wiki/` at cold-start (query `./docs/wiki/index.md` on demand only).
 - **Backend / Data / IAM / Events / AI tasks:** Load `STACK.md` + `ARCHITECTURE.md` (L2–L3) + matching `.harness/memory/rules/{domain,persistence,iam}.md`. **Do NOT load `DESIGN.md` or `DESIGN_CURATOR.md`.**
 - **Presentation (UI) tasks:** Load `DESIGN.md` + `DESIGN_CURATOR.md` + `DESIGN_BRIEF.md` + `.harness/memory/rules/ui.md`. **Do NOT load DB/SQL sections.**
 
@@ -63,14 +65,14 @@ Load ONLY the contracts required by the active lane and affected layers:
 - `BOOTSTRAP_PATH`: Complete `./docs/PRD.md` (scope, RBAC, languages, module map) and freeze Gate 1.
 - `MODULE_PATH`: Create or verify `./docs/specs/<module>.md` using `./.harness/contracts/PRD_MODULO.md` (including async events, `ActorContext` rules, error modes, and *Given/When/Then* criteria).
 
-### Phase 2: Architecture, Hosting, `i18n` & Skills Gate (Gate 2 — `BOOTSTRAP_PATH` only)
-- Confirm stack level (`L1`/`L2`/`L3`), hosting provider (interactive Hosting Guardrail), `i18n` strategy, and Bun-exclusive allowlisted skills (`STACK.md` Section 3).
+### Phase 2: Architecture, Toolchain Profile, Hosting, `i18n` & Skills Gate (Gate 2 — `BOOTSTRAP_PATH` only)
+- Confirm stack level (`L1`/`L2`/`L3`), `toolchain_profile` (`bun-biome` **XOR** `vite-plus` for L1–L2), hosting provider (interactive Hosting Guardrail), `i18n` strategy, and Bun-exclusive allowlisted skills (`STACK.md` Section 3).
 - Initialize scaffolding (`ARCHITECTURE.md` for L2–L3; minimal Astro for L1) and `docker-compose.yml` (L2–L3).
 - *In `MODULE_PATH`: skip Phase 2 unless adding an external integration or stack exception.*
 
 ### Phase 2B: Day-0 Foundations Gate (Gate 2B — `BOOTSTRAP_PATH` L2–L3 only)
 Block Phase 4 (first business module) until all 6 foundational primitives exist and `dev-harness doctor && dev-harness check --arch` exit `0`:
-1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + `biome.json` (`noExplicitAny`, `noNonNullAssertion`, `useDefaultSwitchClause`, `noExcessiveCognitiveComplexity <= 15`, `noConsole`).
+1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + active `toolchain_profile` linter (`biome.json` for `bun-biome` **XOR** Oxlint/Oxfmt/Vitest in `vite.config.ts` for `vite-plus`, zero dual linter).
 2. **Fail-Fast Config:** `shared/config/env.ts` (Zod boot validation, zero hardcoded secret fallbacks in production) synced with `.env.example`.
 3. **Structured Logging:** `shared/logger/` (JSON, secret redaction, `requestId` generated in `src/hooks.server.ts`).
 4. **Global Error Handling:** `shared/errors/{app-error,pg-error}.ts`, `runAction()` / `runApiHandler()` / `guarded()` wrappers, and styled `src/routes/+error.svelte`.
@@ -83,7 +85,8 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
 
 ### Phase 4: Controlled Build & Inner Loop (`./.harness/prompts/SA_BUILDER.md`)
 - Delegate to `SA_BUILDER.md` with explicit scope, relevant `EXEMPLARS.md` pointer, and scoped layer rules.
-- **Inner Loop (max 3 retries before `[ESCALATION_REQUIRED]`):** `SA_BUILDER` emits a *Layer Impact Manifest*, writes surgical code, and loops on deterministic checks (`bunx biome check .`, typecheck, `dev-harness check --arch`, `bun test` / `go test -race`) until green.
+- **Tactical Tasks (`docs/specs/<module>.tasks.md`):** `SA_BUILDER` generates layer-ordered micro-tasks from `./.harness/contracts/PRD_TASKS.md` before writing code and converges them (`status: "converged"`) before handoff.
+- **Inner Loop (max 3 retries before `[ESCALATION_REQUIRED]`):** `SA_BUILDER` emits a *Layer Impact Manifest*, writes surgical code, and loops on deterministic checks matching `toolchain_profile` (`bun-biome` XOR `vite-plus`) + `dev-harness check --arch` until green.
 
 ### Phase 5: Closed Verification Loops, Parallel Audit & Memory Update
 1. **Closed Visual Loop (ONLY if `Presentation (UI)` was touched; max 2 cycles; delta routes only):**
@@ -93,7 +96,7 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
    - Launch **`SA_QA.md`** (black-box E2E on delta scope) and **`SA_AUDITOR.md`** (read-only diff + `dev-harness check --arch` + SQL/IAM/Error/AI checklist) **in parallel**.
    - If either returns `FAIL`, route findings back to `SA_BUILDER.md`, record the failure episode in `./.harness/memory/lessons.jsonl`, and re-verify (max 3 cycles -> `[ESCALATION_REQUIRED]`).
 3. **Memory, Self-Learning & Atomic Commit Gate:**
-   - Regenerate `./.agents/repo_map.md` (`dev-harness map`), update `./.harness/AGENT_STATE.md` (<= 120 lines), record any architectural decisions in `DECISIONS.md` and golden patterns in `EXEMPLARS.md`, and clear `CURRENT_HANDOFF.md`.
+   - Regenerate `./.agents/repo_map.md` (`dev-harness map`), update `./.harness/AGENT_STATE.md` (<= 120 lines), record any architectural decisions in `DECISIONS.md` and golden patterns in `EXEMPLARS.md`, run wiki lint if domain rules changed (`WIKI_MEMORY.md`), and clear `CURRENT_HANDOFF.md`.
    - Run `dev-harness learn` if recurring patterns (`count >= 2`) exist in `lessons.jsonl` to propose deterministic promotions (Biome / `ast-grep` / scoped rule) for human approval.
    - Present per-layer atomic Conventional Commits (`semantic-release`) and wait for explicit human approval. Recommend compacting/starting a fresh session at this clean boundary.
 

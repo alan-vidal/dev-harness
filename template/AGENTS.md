@@ -44,6 +44,6 @@ Classify by **highest-risk architectural layer touched** (never downgrade IAM, P
 ## 3. Governance Index
 
 - **Orchestrator & Loops:** `./.harness/AGENT.md`
-- **Contracts:** `./.harness/contracts/{STACK.md, ARCHITECTURE.md, DESIGN_CURATOR.md, PRD_MODULO.md}`
+- **Contracts:** `./.harness/contracts/{STACK.md, ARCHITECTURE.md, DESIGN_CURATOR.md, PRD_MODULO.md, PRD_TASKS.md, WIKI_MEMORY.md}`
 - **Sub-Agent Prompts:** `./.harness/prompts/{SA1_DESIGN.md, SA2_DESIGN.md, SA3_DESIGN.md, SA_BUILDER.md, SA_QA.md, SA_AUDITOR.md}`
-- **Memory & Self-Learning:** `./.harness/AGENT_STATE.md`, `./.harness/memory/{CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/}`, `./.harness/rules/` (`ast-grep`)
+- **Memory & Self-Learning:** `./.harness/AGENT_STATE.md`, `./.harness/memory/{CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/}`, `./docs/wiki/index.md` (L3 on-demand), `./.harness/rules/` (`ast-grep`)

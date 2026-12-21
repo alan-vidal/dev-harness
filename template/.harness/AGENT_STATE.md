@@ -7,6 +7,7 @@ updated_by: master-agent-orchestrator
 last_updated: "[YYYY-MM-DD]"
 project_name: "[Project Name]"
 stack_level: "[uninitialized | L1 | L2 | L3]"
+toolchain_profile: "[bun-biome | vite-plus]"
 hosting_provider: "[pending-gate-2]"
 i18n_enabled: false
 i18n_languages: ["en"]
@@ -44,5 +45,6 @@ last_verdicts:
 - **L2 Active Session Handoff:** `./.harness/memory/CURRENT_HANDOFF.md`
 - **L3 Compact Decisions (ADRs):** `./.harness/memory/DECISIONS.md`
 - **L3 Golden File Exemplars:** `./.harness/memory/EXEMPLARS.md`
+- **L3 Domain Knowledge Wiki (On-Demand):** `./docs/wiki/index.md`
 - **Self-Learning Inbox:** `./.harness/memory/lessons.jsonl`
 - **Scoped Layer Rules:** `./.harness/memory/rules/{domain,persistence,ui,iam}.md`
