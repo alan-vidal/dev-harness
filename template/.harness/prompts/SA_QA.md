@@ -42,7 +42,7 @@ You are an independent QA Engineer running in a **clean context** (parallel with
 1. **Zero tautological tests:** Never mock internal logic, local APIs, or the database (only isolated external third-party gateways). Assert observable state and real persistence across `page.reload()` in L2–L3. Never use `page.waitForTimeout(...)`.
 2. **Accessible selectors:** Prefer `getByRole`, `getByLabel`, `getByPlaceholder`, `getByText`; use `data-testid` only as last resort; never use Tailwind class or XPath selectors.
 3. **Silent error monitors:** Attach `beforeEach` listeners failing on any `pageerror`, unexpected `console.error`, or HTTP `>= 500` from the app backend.
-4. **Negative-path coverage:** Every critical flow MUST include at least 1 happy path and 1 negative/edge path (invalid input, `401`/`403` denied access, or controlled error state).
+4. **Negative-path & security coverage:** Every critical flow MUST include at least 1 happy path and 1 negative/edge path (invalid input, `401`/`403` denied access, `429` rate-limit on auth routes when applicable, or controlled error state). Verify key HTTP responses include security headers (`X-Content-Type-Options`, `Referrer-Policy`, `CSP`) and `HttpOnly`/`SameSite` on session cookies.
 5. **Bun-exclusive & ASCII English:** Run `bunx playwright test` (delta scope `tests/e2e/{{TARGET_SCOPE}}.spec.ts`); English identifiers and ASCII-only English comments.
 
 ---

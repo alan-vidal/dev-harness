@@ -108,10 +108,12 @@ This document is the Single Source of Truth (SSOT) for the project's **visual id
   1. **`375px`** (Compact mobile)
   2. **`768px`** (Portrait tablet)
   3. **`1440px`** (Standard desktop)
-- **Keyboard navigation, states, and motion:**
+- **Keyboard navigation, states, and motion (GPU 60/120fps & A11y):**
   - Provide high-contrast visible focus (`focus-visible`) on every interactive element.
-  - Implement explicit **empty (`empty`)**, **loading (`loading`)**, and **error (`error`)** states in every data or action flow (polished in Phase 5C with `emil-design-eng`).
-  - Honor `@media (prefers-reduced-motion: reduce)` across all animations and transitions.
+  - Implement explicit **empty (`empty`)**, **loading (`loading` via `CLS = 0` geometry-matched skeletons + crossfade)**, and **error (`error`)** states in every data or action flow, with gradual empty-state entrance (polished in Phase 5C with `emil-design-eng`).
+  - **GPU-only & interruptible motion:** Animate exclusively GPU-composited properties (`transform`, `opacity`; never `top`/`left`/`width`/`height`). Keep animations state-driven and interruptible (zero input-locking timers).
+  - **Real-time form feedback:** Show input requirements progressively while typing (`aria-describedby` + `aria-live="polite"`), always paired with server-side Zod validation.
+  - Honor `@media (prefers-reduced-motion: reduce)` across all animations and transitions (verified by `SA2_DESIGN.md`).
 
 ---
 

@@ -11,4 +11,4 @@ role: Global table of contents for compiled domain knowledge articles (never loa
 
 | Topic | Article | Summary | Updated | Sources |
 | :--- | :--- | :--- | :--- | :--- |
-| *(none yet)* | - | Add compiled domain articles under `docs/wiki/<topic>/<article>.md` | - | - |
+| `glossary` | [Security & Motion Glossary](./glossary/security-and-motion.md) | Verifiable operational definitions for web security (XSS/CSP, CSRF/CORS, MIME) and GPU/A11y motion patterns | `2026-12-21` | `ARCHITECTURE.md`, `DESIGN.md` |

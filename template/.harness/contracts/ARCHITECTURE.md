@@ -86,9 +86,12 @@ modules/<domain>/
 | **Cross-module side effect (email, audit, billing reaction)** | Emit a typed **Domain Event** via `shared/events/` (use Outbox pattern in PostgreSQL when durability is required). | Synchronous Command chaining across local transactions. |
 | **Strict synchronous Command across 2+ modules** | Orchestrate in `src/server/workflows/<name>.ts` with explicit idempotency key or compensating action. | Sharing a single DB transaction across foreign module tables. |
 
-### 3.2. Cross-Cutting IAM (`ActorContext` & Atomic Permissions)
-- `src/hooks.server.ts` (or Go auth middleware) authenticates the request via `modules/auth` / `modules/core` and attaches an immutable `ActorContext` (`{ actorId, permissions, tenantId, requestId }`) from `shared/auth/context.ts`.
-- Enforce RBAC strictly via atomic permissions (`requirePermission(actor, "<module>:<action>")` in `application/` and `hasPermission(user, "<module>:<action>")` in UI). **Forbidden:** hardcoded role checks (`roles.includes("admin")`) outside `modules/core/domain/rbac.ts`.
+### 3.2. Cross-Cutting IAM, Sessions & Web Security Baseline
+- **Authentication & Passwords:** Hash passwords exclusively with `Bun.password.hash` (`argon2id`). Store session tokens hashed (SHA-256) with explicit idle + absolute TTL, rotate session ID on login/privilege change, and support immediate revocation.
+- **Secure Cookies & CSRF:** Issue session cookies with `HttpOnly`, `Secure` (prod), `SameSite=Lax|Strict`, and `__Host-` prefix when applicable. Enforce CSRF protection (`Origin` validation + `SameSite` or double-submit token).
+- **Edge Security (`src/hooks.server.ts` / Go middleware):** Enforce explicit CORS allowlist (never `*` with credentials), rate-limiting on `/login`, recovery, and public APIs, and the 4 mandatory headers (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` / `frame-ancestors`, `Referrer-Policy: strict-origin-when-cross-origin`).
+- **RBAC (`ActorContext`):** Attach immutable `ActorContext` (`{ actorId, permissions, tenantId, requestId }`) from `shared/auth/context.ts` and enforce atomic permissions (`requirePermission(actor, "<module>:<action>")` in `application/`, `hasPermission` in UI). **Forbidden:** hardcoded role checks (`roles.includes("admin")`) outside `modules/core/domain/rbac.ts`.
+- **XSS & Uploads:** Never render raw HTML (`{@html}`) without explicit server/DOM sanitization. For file uploads, enforce size caps, verify real MIME via *magic bytes*, rename to UUIDs, and store outside webroot.
 
 ### 3.3. Typed Error Taxonomy, Wrappers & Testability
 - **Error Hierarchy (`shared/errors/app-error.ts`):** `ValidationError` (400), `UnauthorizedError` (401), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError`/`DomainError` (409/422), `InfrastructureError` (500/503). Map PostgreSQL SQLSTATE codes and constraint names centrally in `shared/errors/pg-error.ts`.

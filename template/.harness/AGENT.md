@@ -75,8 +75,8 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
 1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + active `toolchain_profile` linter (`biome.json` for `bun-biome` **XOR** Oxlint/Oxfmt/Vitest in `vite.config.ts` for `vite-plus`, zero dual linter).
 2. **Fail-Fast Config:** `shared/config/env.ts` (Zod boot validation, zero hardcoded secret fallbacks in production) synced with `.env.example`.
 3. **Structured Logging:** `shared/logger/` (JSON, secret redaction, `requestId` generated in `src/hooks.server.ts`).
-4. **Global Error Handling:** `shared/errors/{app-error,pg-error}.ts`, `runAction()` / `runApiHandler()` / `guarded()` wrappers, and styled `src/routes/+error.svelte`.
-5. **Core Module (`modules/core/`):** Hashed sessions, atomic permission RBAC (`requirePermission` / `hasPermission`), and single unified `schema_core.audit_logs` (`jsonb`, `bigint`).
+4. **Global Error & Edge Security:** `shared/errors/{app-error,pg-error}.ts`, `runAction()` / `runApiHandler()` / `guarded()` wrappers, styled `src/routes/+error.svelte`, and `src/hooks.server.ts` enforcing the 4 security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`), explicit CORS allowlist, and rate-limiting on auth/public routes.
+5. **Core Module (`modules/core/`):** `Bun.password` (`argon2id`), hashed sessions with TTL/rotation, secure cookies (`HttpOnly`, `Secure`, `SameSite`), CSRF (`Origin`), atomic RBAC (`requirePermission`), and single unified `schema_core.audit_logs` (`jsonb`, `bigint`).
 6. **Test & DB Isolation:** `docker-compose.yml` with `db-test` (`tmpfs`), separated `test:unit` (no DB) and `test:integration` (Postgres) scripts, and initial migration `0000` (zero `db:push`).
 
 ### Phase 3: Aesthetic Direction Gate (Gate 3 — `BOOTSTRAP_PATH` only)
@@ -102,9 +102,10 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
 
 ### Pre-Production Hardening Gate (On-Demand — Before First Production Cutover)
 Run once before initial production release (L2–L3):
-- Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` PostgreSQL role and injected secrets (zero defaults).
-- Verify real `pg_dump -Fc` -> `pg_restore` on a clean DB; enable `pg_stat_statements`, `log_min_duration_statement`, and role timeouts (`statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`).
-- Run full WCAG 2.2 AA visual/keyboard audit and critical E2E Playwright flows.
+- **Infra & DB:** Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` PostgreSQL role, private network, `sslmode=require`, `NODE_ENV=production` (zero stack traces/debug), `.dockerignore` (excluding `.git`, `.env`, `*.sql`, `*.bak`), and injected secrets (zero defaults).
+- **HTTPS & Security Audits:** Confirm forced HTTPS + HSTS (`Strict-Transport-Security`), run `bun audit` (zero critical/high vulnerabilities), prune unused packages, scan full Git history with `gitleaks`, and verify compromised-key rotation runbook (revoke secret -> invalidate sessions -> redeploy -> inspect `audit_logs`).
+- **Backups & Observability:** Verify real `pg_dump -Fc` -> `pg_restore` on a clean DB; enable `pg_stat_statements`, `log_min_duration_statement`, and role timeouts (`statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`).
+- **UI & E2E:** Run full WCAG 2.2 AA visual/keyboard/`prefers-reduced-motion` audit and critical E2E Playwright flows.
 
 ---
 

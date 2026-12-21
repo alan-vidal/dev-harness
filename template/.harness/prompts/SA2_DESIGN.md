@@ -42,6 +42,8 @@ You are an objective Technical UI Inspector in Phase 5A of `./.harness/AGENT.md`
    - `loop_iteration`, `verdict` (`PASS` | `FAIL`), `dampen_trigger` (`true` | `false`)
    - `horizontal_overflow` (count + offending route/width)
    - `contrast_failures` (count + selector)
+   - `cls_score` (Cumulative Layout Shift <= `0.05`; flag skeleton/layout jumps)
+   - `reduced_motion_audit` (verified via `page.emulateMedia({ reducedMotion: "reduce" })`: `PASS` | `FAIL`)
    - `mono_font_audit` (decorative violations), `badge_pill_count`, `cliche_flags`
    - `attached_screenshots`: list **only** screenshots for routes/viewports that failed a metric or changed in this delta (to minimize vision tokens for `SA3_DESIGN`).
 
