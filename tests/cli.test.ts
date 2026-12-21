@@ -277,6 +277,41 @@ describe("dev-harness CLI", () => {
     expect(failRes.stdout).toContain(".gitignore must exclude `docs/raw/private/`");
   });
 
+  test("check --arch catches unsanitized {@html}, sql.raw interpolation, literal secrets, and unignored .env", async () => {
+    const dir = await createTempDir("shift-left-sec");
+    await runCli(["install"], dir);
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+    await Bun.write(join(dir, ".env"), "SECRET=abc\n");
+
+    await mkdir(join(dir, "src/routes"), { recursive: true });
+    await mkdir(join(dir, "modules/users/infrastructure"), { recursive: true });
+
+    await Bun.write(
+      join(dir, "src/routes/Safe.svelte"),
+      "<div>{@html sanitizeHtml(bio)}</div>\n",
+    );
+    await Bun.write(
+      join(dir, "src/routes/Unsafe.svelte"),
+      "<div>{@html userBio}</div>\n",
+    );
+    await Bun.write(
+      join(dir, "modules/users/infrastructure/repository.ts"),
+      'export const q = (id: string) => sql.raw(`SELECT * FROM users WHERE id = ${id}`);\n',
+    );
+    await Bun.write(
+      join(dir, "src/routes/leak.ts"),
+      'export const apiKey = "sk-1234567890abcdefghijklmnop";\n',
+    );
+
+    const res = await runCli(["check", "--arch"], dir);
+    expect(res.exitCode).toBe(1);
+    expect(res.stdout).toContain("unsanitized {@html} detected");
+    expect(res.stdout).not.toContain("Safe.svelte");
+    expect(res.stdout).toContain("interpolated template inside sql.raw() detected");
+    expect(res.stdout).toContain("potential literal OpenAI/API key detected in source code");
+    expect(res.stdout).toContain(".gitignore must exclude `.env`");
+  });
+
   test("doctor validates .env parity and learn detects promotion candidates", async () => {
     const dir = await createTempDir("doctor-learn");
     await runCli(["install"], dir);
