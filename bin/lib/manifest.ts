@@ -7,6 +7,8 @@ export const GOVERNANCE_FILES = [
   ".harness/contracts/ARCHITECTURE.md",
   ".harness/contracts/DESIGN_CURATOR.md",
   ".harness/contracts/PRD_MODULO.md",
+  ".harness/contracts/PRD_TASKS.md",
+  ".harness/contracts/WIKI_MEMORY.md",
   ".harness/prompts/SA1_DESIGN.md",
   ".harness/prompts/SA2_DESIGN.md",
   ".harness/prompts/SA3_DESIGN.md",
@@ -25,6 +27,8 @@ export const GOVERNANCE_FILES = [
 export const PROJECT_FILES = [
   "DESIGN.md",
   "docs/PRD.md",
+  "docs/wiki/index.md",
+  "docs/wiki/log.md",
   ".harness/AGENT_STATE.md",
   ".harness/memory/CURRENT_HANDOFF.md",
   ".harness/memory/DECISIONS.md",
@@ -38,6 +42,9 @@ export const PROJECT_FILES = [
 
 export const OPERATIONAL_DIRS = [
   "docs/specs",
+  "docs/wiki",
+  "docs/raw/public",
+  "docs/raw/private",
   ".harness/memory/rules",
   ".harness/rules",
   ".agents/design",

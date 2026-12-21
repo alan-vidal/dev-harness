@@ -495,6 +495,60 @@ async function checkArchitectureBoundaries(
   return { issues, warnings, scannedFiles: tsCount + goCount };
 }
 
+const WIKI_SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: "OpenAI/API key", regex: /\bsk-[A-Za-z0-9]{20,}\b/ },
+  { label: "GitHub token", regex: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
+  { label: "AWS access key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { label: "Postgres credential URI", regex: /\bpostgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
+  { label: "Private key block", regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
+];
+
+async function checkWikiIntegrity(
+  targetRoot: string,
+): Promise<{ issues: string[]; checkedLinks: number; scannedFiles: number }> {
+  const issues: string[] = [];
+  let checkedLinks = 0;
+  let scannedFiles = 0;
+
+  const wikiIndexFile = Bun.file(join(targetRoot, "docs/wiki/index.md"));
+  if (await wikiIndexFile.exists()) {
+    const indexText = await wikiIndexFile.text();
+    const linkRegex = /\[[^\]]+\]\((\.?\/?[^)#\s]+\.md)\)/g;
+    for (const match of indexText.matchAll(linkRegex)) {
+      const linkTarget = match[1];
+      if (/^https?:\/\//i.test(linkTarget)) {
+        continue;
+      }
+      checkedLinks += 1;
+      const resolvedLink = resolve(join(targetRoot, "docs/wiki"), linkTarget);
+      if (relative(targetRoot, resolvedLink).startsWith("..")) {
+        issues.push(`docs/wiki/index.md: link '${linkTarget}' escapes project root`);
+      } else if (!(await pathExists(resolvedLink))) {
+        issues.push(`docs/wiki/index.md: broken wiki link '${linkTarget}'`);
+      }
+    }
+  }
+
+  for (const pattern of ["docs/wiki/**/*.md", "docs/raw/public/**/*"]) {
+    for await (const match of new Bun.Glob(pattern).scan({ cwd: targetRoot })) {
+      const relPath = match.replace(/\\/g, "/");
+      const file = Bun.file(join(targetRoot, relPath));
+      if (!(await file.exists())) {
+        continue;
+      }
+      scannedFiles += 1;
+      const content = await file.text();
+      for (const secret of WIKI_SECRET_PATTERNS) {
+        if (secret.regex.test(content)) {
+          issues.push(`${relPath}: potential ${secret.label} detected in Git-tracked wiki/raw file`);
+        }
+      }
+    }
+  }
+
+  return { issues, checkedLinks, scannedFiles };
+}
+
 function reportSection(label: string, passMsg: string, issues: string[], failures: string[]): void {
   if (issues.length === 0) {
     console.log(`  [PASS] ${label} (${passMsg})`);
@@ -549,9 +603,24 @@ export async function runCheck(
     if (evaluateGitignoreDirectoryStatus(text, ".harness")) {
       giIssues.push(".gitignore excludes `.harness/`, which must stay tracked in Git");
     }
+    const hasPrivateRawFiles =
+      (await Array.fromAsync(new Bun.Glob("docs/raw/private/**/*").scan({ cwd: targetRoot }))).length > 0;
+    if (hasPrivateRawFiles && !evaluateGitignoreDirectoryStatus(text, "docs/raw/private")) {
+      giIssues.push(".gitignore must exclude `docs/raw/private/` (contains private/PII raw sources)");
+    }
     reportSection(".gitignore policy", ".agents/ ignored, .harness/ tracked", giIssues, failures);
   } else {
-    console.log("  [WARN] .gitignore not found (ensure `.agents/` is ignored and `.harness/` tracked)");
+    console.log("  [WARN] .gitignore not found (ensure `.agents/` and `docs/raw/private/` are ignored and `.harness/` tracked)");
+  }
+
+  if (await pathExists(join(targetRoot, "docs/wiki"))) {
+    const wiki = await checkWikiIntegrity(targetRoot);
+    reportSection(
+      "Domain wiki integrity (L3)",
+      `${wiki.checkedLinks} link(s) and ${wiki.scannedFiles} file(s) scanned, 0 secrets`,
+      wiki.issues,
+      failures,
+    );
   }
 
   const hasModules =

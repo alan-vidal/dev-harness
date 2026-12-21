@@ -33,8 +33,22 @@ async function checkEnvParity(targetRoot: string): Promise<{ status: "pass" | "w
   return { status: "pass", message: `${requiredKeys.length} key(s) aligned with .env.example` };
 }
 
-async function checkStrictConfigs(targetRoot: string): Promise<string[]> {
+async function readToolchainProfile(targetRoot: string): Promise<"bun-biome" | "vite-plus"> {
+  const stateFile = Bun.file(join(targetRoot, ".harness/AGENT_STATE.md"));
+  if (!(await stateFile.exists())) {
+    return "bun-biome";
+  }
+  const text = await stateFile.text();
+  const match = text.match(/^toolchain_profile:\s*["']?(vite-plus|bun-biome)["']?/m);
+  return match?.[1] === "vite-plus" ? "vite-plus" : "bun-biome";
+}
+
+async function checkStrictConfigs(
+  targetRoot: string,
+  profile: "bun-biome" | "vite-plus",
+): Promise<{ warnings: string[]; failures: string[] }> {
   const warnings: string[] = [];
+  const failures: string[] = [];
 
   const tsconfigFile = Bun.file(join(targetRoot, "tsconfig.json"));
   if (await tsconfigFile.exists()) {
@@ -58,7 +72,19 @@ async function checkStrictConfigs(targetRoot: string): Promise<string[]> {
   }
 
   const biomeFile = Bun.file(join(targetRoot, "biome.json"));
-  if (await biomeFile.exists()) {
+  const biomeExists = await biomeFile.exists();
+
+  if (profile === "vite-plus") {
+    if (biomeExists) {
+      failures.push(
+        "toolchain_profile is 'vite-plus' but biome.json still exists (XOR rule: remove biome.json to avoid dual linters)",
+      );
+    }
+    const viteConfig = Bun.file(join(targetRoot, "vite.config.ts"));
+    if (!(await viteConfig.exists())) {
+      warnings.push("toolchain_profile is 'vite-plus' but vite.config.ts was not found");
+    }
+  } else if (biomeExists) {
     try {
       const text = await biomeFile.text();
       const requiredRules = ["noExplicitAny", "noExcessiveCognitiveComplexity", "noConsole"];
@@ -71,7 +97,7 @@ async function checkStrictConfigs(targetRoot: string): Promise<string[]> {
     }
   }
 
-  return warnings;
+  return { warnings, failures };
 }
 
 export async function runDoctor(targetRoot: string, version: string): Promise<number> {
@@ -88,11 +114,21 @@ export async function runDoctor(targetRoot: string, version: string): Promise<nu
     blockingFailures += 1;
   }
 
-  const optionalTools = [
-    { name: "biome", hint: "install via `bun add -d @biomejs/biome` or run `bunx biome`" },
-    { name: "sg", hint: "optional ast-grep CLI (`bunx @ast-grep/cli`)" },
-    { name: "docker", hint: "required for Level 2/3 local PostgreSQL & containers" },
-  ];
+  const profile = await readToolchainProfile(targetRoot);
+  console.log(`  [PASS] Active toolchain profile (${profile})`);
+
+  const optionalTools =
+    profile === "vite-plus"
+      ? [
+          { name: "vp", hint: "install vite-plus or run via `bunx vp`" },
+          { name: "sg", hint: "optional ast-grep CLI (`bunx @ast-grep/cli`)" },
+          { name: "docker", hint: "required for Level 2/3 local PostgreSQL & containers" },
+        ]
+      : [
+          { name: "biome", hint: "install via `bun add -d @biomejs/biome` or run `bunx biome`" },
+          { name: "sg", hint: "optional ast-grep CLI (`bunx @ast-grep/cli`)" },
+          { name: "docker", hint: "required for Level 2/3 local PostgreSQL & containers" },
+        ];
 
   for (const tool of optionalTools) {
     const found = Bun.which(tool.name);
@@ -118,11 +154,15 @@ export async function runDoctor(targetRoot: string, version: string): Promise<nu
     console.log("  [WARN] .harness/AGENT_STATE.md missing (run `dev-harness install`)");
   }
 
-  const configWarnings = await checkStrictConfigs(targetRoot);
-  if (configWarnings.length === 0) {
-    console.log("  [PASS] Static config baseline (tsconfig.json / biome.json)");
+  const configAudit = await checkStrictConfigs(targetRoot, profile);
+  for (const fail of configAudit.failures) {
+    console.log(`  [FAIL] ${fail}`);
+    blockingFailures += 1;
+  }
+  if (configAudit.warnings.length === 0 && configAudit.failures.length === 0) {
+    console.log(`  [PASS] Static config baseline (${profile})`);
   } else {
-    for (const warn of configWarnings) {
+    for (const warn of configAudit.warnings) {
       console.log(`  [WARN] ${warn}`);
     }
   }
