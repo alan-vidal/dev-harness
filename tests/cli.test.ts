@@ -231,6 +231,52 @@ describe("dev-harness CLI", () => {
     expect(doctorRes.stdout).toContain("biome.json missing recommended rules: noExplicitAny");
   });
 
+  test("doctor enforces vite-plus XOR rule (fails if biome.json coexists)", async () => {
+    const dir = await createTempDir("doctor-vite-plus");
+    await runCli(["install"], dir);
+    const state = (await Bun.file(join(dir, ".harness/AGENT_STATE.md")).text()).replace(
+      'toolchain_profile: "[bun-biome | vite-plus]"',
+      'toolchain_profile: "vite-plus"',
+    );
+    await Bun.write(join(dir, ".harness/AGENT_STATE.md"), state);
+    await Bun.write(join(dir, "vite.config.ts"), "export default {};\n");
+    await Bun.write(join(dir, "biome.json"), "{}\n");
+
+    const failRes = await runCli(["doctor"], dir);
+    expect(failRes.exitCode).toBe(1);
+    expect(failRes.stdout).toContain("Active toolchain profile (vite-plus)");
+    expect(failRes.stdout).toContain("XOR rule: remove biome.json");
+
+    await rm(join(dir, "biome.json"));
+    const passRes = await runCli(["doctor"], dir);
+    expect(passRes.exitCode).toBe(0);
+    expect(passRes.stdout).toContain("Static config baseline (vite-plus)");
+  });
+
+  test("check validates docs/wiki links, scans secrets, and guards docs/raw/private", async () => {
+    const dir = await createTempDir("wiki-check");
+    await runCli(["install"], dir);
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+
+    await mkdir(join(dir, "docs/wiki/payroll"), { recursive: true });
+    await mkdir(join(dir, "docs/raw/private"), { recursive: true });
+    await Bun.write(
+      join(dir, "docs/wiki/index.md"),
+      "---\nname: domain-wiki-index\n---\n| Topic | Article |\n| :--- | :--- |\n| payroll | [Rules](./payroll/missing.md) |\n",
+    );
+    await Bun.write(
+      join(dir, "docs/wiki/payroll/leaked.md"),
+      "# Leak\nConnection: postgres://admin:supersecret@db.internal:5432/prod\n",
+    );
+    await Bun.write(join(dir, "docs/raw/private/client-pii.txt"), "private data\n");
+
+    const failRes = await runCli(["check"], dir);
+    expect(failRes.exitCode).toBe(1);
+    expect(failRes.stdout).toContain("broken wiki link './payroll/missing.md'");
+    expect(failRes.stdout).toContain("potential Postgres credential URI detected");
+    expect(failRes.stdout).toContain(".gitignore must exclude `docs/raw/private/`");
+  });
+
   test("doctor validates .env parity and learn detects promotion candidates", async () => {
     const dir = await createTempDir("doctor-learn");
     await runCli(["install"], dir);
