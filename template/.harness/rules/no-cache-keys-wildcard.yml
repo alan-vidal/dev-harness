@@ -1,0 +1,13 @@
+id: no-cache-keys-wildcard
+language: typescript
+severity: error
+message: "Never call KEYS * or .keys('*') on Valkey/Redis (blocks the event loop). Use namespace versioning or SCAN."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  regex: "\\.keys\\s*\\(\\s*[\"'][^\"']*\\*[^\"']*[\"']\\s*\\)|\\bKEYS\\s+\\*"

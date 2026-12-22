@@ -372,6 +372,15 @@ async function scanTypeScriptBoundaries(
       if (/sql\.raw\s*\(\s*`[^`]*\$\{/.test(content)) {
         issues.push(`${relPath}: interpolated template inside sql.raw() detected (use parameterized SQL)`);
       }
+      if (/\.keys\s*\(\s*["'][^"']*\*[^"']*["']\s*\)|\bKEYS\s+\*/.test(content)) {
+        issues.push(`${relPath}: wildcard cache KEYS * / .keys('*') detected (blocks Valkey; use namespace versioning)`);
+      }
+      if (
+        /\b(?:requirePermission|ActorContext)\b/.test(content) &&
+        /Cache-Control["']?\s*[:,]\s*["'][^"']*\bpublic\b/i.test(content)
+      ) {
+        warnings.push(`${relPath}: Cache-Control 'public' detected alongside auth/RBAC context (use 'private, no-store')`);
+      }
       for (const secret of SECRET_PATTERNS) {
         if (secret.regex.test(content)) {
           issues.push(`${relPath}: potential literal ${secret.label} detected in source code`);
@@ -653,7 +662,7 @@ export async function runCheck(
       failures,
     );
     if (arch.warnings.length > 0) {
-      console.log(`  [WARN] Soft LOC ceilings (${arch.warnings.length} file(s))`);
+      console.log(`  [WARN] Soft architecture & caching warnings (${arch.warnings.length} item(s))`);
       for (const warn of arch.warnings) {
         console.log(`         - ${warn}`);
       }

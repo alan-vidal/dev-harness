@@ -24,6 +24,7 @@ export const GOVERNANCE_FILES = [
   ".harness/rules/no-svelte-server-barrel.yml",
   ".harness/rules/no-unsafe-html.yml",
   ".harness/rules/no-sql-string-interp.yml",
+  ".harness/rules/no-cache-keys-wildcard.yml",
 ] as const;
 
 export const PROJECT_FILES = [
