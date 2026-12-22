@@ -99,6 +99,14 @@ modules/<domain>/
 - **Repository DI:** Every `application/*-service.ts` accepts an optional `repo` dependency so use cases are unit-testable with in-memory fakes without PostgreSQL.
 - **Soft File Ceilings:** Keep `application/*-service.ts <= 500 LOC` and `.svelte <= 400 LOC`; split proactively.
 
+### 3.4. Caching, HTTP Headers & Lightweight CQRS (Opt-In Under Metrics)
+- **HTTP `Cache-Control` & `Vary`:** Set `Cache-Control: private, no-store` on all authenticated/PII routes; `public, max-age=31536000, immutable` on hashed assets; weak `ETag` + `Vary: Accept-Language, Accept-Encoding` on public catalogs.
+- **Lightweight Internal CQRS (Level 2 Default):** Separate `application/commands/` (transactional, uncached) from `application/queries/` (batch `getByIds`, approved read-only SQL views, optional `CachePort`). Never extract a dedicated external Read API unless measured production SLOs breach (`read:write > 20:1` and `p99 > 300ms` after PostgreSQL + Valkey tuning).
+- **`CachePort` Contract (Valkey `BSD-3-Clause` / Memcached — opt-in on SLO need):**
+  - Multi-tenant key namespace: `v{ver}:t:{tenantId}:m:{module}:{entity}:{idOrHash}` (`t:global` for shared catalogs).
+  - Always set explicit TTL with `±10%–15%` jitter, *single-flight* anti-stampede, event-driven invalidation via `shared/events/`, `allkeys-lru` eviction, and *fail-open* degradation to PostgreSQL. Never call `KEYS *` / `.keys("*")`.
+- **AI Exact Caching (Level 3 / AI):** Cache deterministic prompts and embeddings in `modules/ai/` by SHA-256 content hash (`Bun.CryptoHasher` / `crypto/sha256`).
+
 ---
 
 ## 4. PostgreSQL Data Isolation & Schema Hygiene (Level 2 & Level 3)

@@ -53,7 +53,7 @@ For each requirement, specify: **Actor**, **Inputs/Outputs (Zod)**, **Main Flow*
 
 ## 6. Non-Functional Constraints, Cache, Integrations & AI Guardrails
 
-- **Performance / Cache:** `[Latency target, batch read needs, TTL policy, or "Inherits docs/PRD.md"]`
+- **Performance / Cache:** `[Cacheable: No | Cache-Aside | Materialized View] | [TTL + Invalidation trigger] | [Tenant/Private-scoped: Yes/No] | [Latency target or "Inherits docs/PRD.md"]`
 - **External Integrations / Webhooks:** `[Retry, timeout, idempotency key, fallback]` *(or "None")*
 - **AI / LLM Guardrails (if applicable):** `[Model port, Zod output schema, fallback, token budget]` *(or "Not applicable")*
 

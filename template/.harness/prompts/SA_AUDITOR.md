@@ -37,6 +37,7 @@ You run **in parallel with `SA_QA`** in a clean context with **zero write permis
    - 100% parameterized SQL; zero cross-module `JOIN`s or `FOREIGN KEY`s; zero `db:push` (all tables, views, `EXCLUDE` constraints in migrations).
    - B-Tree index on every internal FK; `created_at`/`updated_at` + explicit lifecycle; `jsonb` (not `text`); `bigint` on append-only tables; single `schema_core.audit_logs` table.
    - Local transactions only; pool fan-out `<= Math.floor(pool.max / 2)`; no N+1 loops calling facades (use batch `getByIds`).
+   - Caching safety: authenticated/PII routes return `Cache-Control: private, no-store`; cache keys use multi-tenant namespace (`v{n}:t:{tenantId}:m:{mod}:...`), TTL jitter, single-flight, and zero `KEYS *` / unbounded global maps.
 4. **IAM, Web Security, Errors, Events, Testability & AI:**
    - Protected use cases enforce `requirePermission` (zero hardcoded `roles.includes(...)`); passwords use `Bun.password` (`argon2id`); zero hardcoded secret fallbacks.
    - Edge security enforced: 4 security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`), explicit CORS allowlist, rate-limiting on auth/public routes, `HttpOnly`/`Secure`/`SameSite` cookies, CSRF (`Origin`), zero unsanitized `{@html}` (XSS), and real MIME *magic bytes* + size cap on uploads.

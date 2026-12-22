@@ -15,3 +15,4 @@ max_bullets: 15
 - Declare a B-Tree index on every internal `FOREIGN KEY`, use `jsonb` (never `text`), and `bigint` for append-only tables.
 - Put all tables, SQL views, and `EXCLUDE` constraints in formal migrations (never `db:push`); register new constraints in `shared/errors/pg-error.ts`.
 - Keep concurrent queries per request `<= Math.floor(pool.max / 2)` and write audit entries into `schema_core.audit_logs` within the same transaction.
+- Use covering indexes (`CREATE INDEX ... INCLUDE (...)`) for hot read-only queries and `REFRESH MATERIALIZED VIEW CONCURRENTLY` for approved analytical views.

@@ -80,7 +80,10 @@ For Level 1 (Astro) and Level 2 (SvelteKit) projects, select exactly ONE `toolch
 | **Database / Access** | Optional (`Bun.sql`) | PostgreSQL + Drizzle ORM + Kit | PostgreSQL + `sqlc` + `pgx` |
 | **API / Events** | Typed Astro endpoints | SvelteKit Loaders/Actions + `shared/events/` | OpenAPI 3.1 / ConnectRPC + `internal/workers/` |
 | **Quality & Arch** | Biome + `ast-grep` + `SA_QA` | Biome + `ast-grep` + `bun test` + `dev-harness check --arch` + `SA_QA` | `golangci-lint` + Biome + `ast-grep` + `go test -race` + `dev-harness check --arch` + `SA_QA` |
+| **Cache & Proxy (OSI Opt-In)** | Hosting edge / Caddy (`Apache-2.0`) | Optional **Valkey** (`BSD-3-Clause`) / Memcached (`BSD-3-Clause`) via `CachePort` | **Valkey** (`BSD-3-Clause`) + Varnish/NGINX OSS (`BSD-2-Clause`) / PG Read Replicas |
 | **Local Infra & CI** | GitHub Actions + `semantic-release` + Hosting adapter | + `docker-compose.yml` (PG) + `Dockerfile` (`oven/bun`) | + `docker-compose.yml` (PG) + `Dockerfile` (`distroless` Go + FE) |
+
+> **OSI License Guardrail (Cache/Proxy):** Prefer OSI-approved permissive engines (**Valkey**, **Memcached**, **Varnish**, **NGINX OSS**, **Caddy**, **Apache Traffic Server**). Do **not** recommend source-available or non-OSI engines (e.g., Redis 7.4+ `RSALv2/SSPLv1`, Dragonfly `BSL 1.1`) as defaults.
 
 ---
 
