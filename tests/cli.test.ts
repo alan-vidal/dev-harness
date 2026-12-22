@@ -312,6 +312,29 @@ describe("dev-harness CLI", () => {
     expect(res.stdout).toContain(".gitignore must exclude `.env`");
   });
 
+  test("check --arch catches wildcard cache KEYS * and warns on public Cache-Control in auth routes", async () => {
+    const dir = await createTempDir("cache-guardrails");
+    await runCli(["install"], dir);
+    await Bun.write(join(dir, ".gitignore"), ".agents/\n");
+
+    await mkdir(join(dir, "shared/cache"), { recursive: true });
+    await mkdir(join(dir, "src/routes/admin"), { recursive: true });
+
+    await Bun.write(
+      join(dir, "shared/cache/valkey.ts"),
+      'export async function clearAll(client: { keys: (p: string) => Promise<string[]> }) { return client.keys("t:*"); }\n',
+    );
+    await Bun.write(
+      join(dir, "src/routes/admin/+server.ts"),
+      'export function GET(actor: ActorContext) { requirePermission(actor, "admin:read"); return new Response("ok", { headers: { "Cache-Control": "public, max-age=60" } }); }\n',
+    );
+
+    const res = await runCli(["check", "--arch"], dir);
+    expect(res.exitCode).toBe(1);
+    expect(res.stdout).toContain("wildcard cache KEYS * / .keys('*') detected");
+    expect(res.stdout).toContain("Cache-Control 'public' detected alongside auth/RBAC context");
+  });
+
   test("doctor validates .env parity and learn detects promotion candidates", async () => {
     const dir = await createTempDir("doctor-learn");
     await runCli(["install"], dir);
