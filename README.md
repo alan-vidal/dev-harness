@@ -64,7 +64,7 @@ bunx github:alan-vidal/dev-harness learn
 │   ├── contracts/                   # [OVERWRITTEN] ARCHITECTURE, STACK, DESIGN_CURATOR, PRD_MODULO, PRD_TASKS, WIKI_MEMORY
 │   ├── prompts/                     # [OVERWRITTEN] SA1_DESIGN, SA2_DESIGN, SA3_DESIGN, SA_BUILDER, SA_QA, SA_AUDITOR
 │   ├── memory/                      # [PRESERVED] CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/
-│   └── rules/                       # [OVERWRITTEN] 8 ast-grep YAML rules (empty-catch, raw-env, deep-import, console, rbac, svelte-barrel, unsafe-html, sql-interp)
+│   └── rules/                       # [OVERWRITTEN] 9 ast-grep YAML rules (empty-catch, raw-env, deep-import, console, rbac, svelte-barrel, unsafe-html, sql-interp, cache-keys)
 └── .agents/                         # [HIDDEN | .gitignore] repo_map.md, skills/, design/, screenshots/, qa-reports/
 ```
 
