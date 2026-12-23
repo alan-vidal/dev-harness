@@ -34,7 +34,7 @@
 bunx github:alan-vidal/dev-harness install [--level l1|full] [--ides claude,gemini,copilot]
 
 # Refresh governance files from SemVer tag/SHA (supports --dry-run, backs up local edits, cleans orphans, migrates)
-bunx github:alan-vidal/dev-harness update [--ref v1.0.0] [--dry-run]
+bunx github:alan-vidal/dev-harness update [--ref v1.1.0] [--dry-run]
 
 # Safely remove all harness-tracked files via .harness/manifest.lock.json without touching business code
 bunx github:alan-vidal/dev-harness uninstall [--dry-run] [--include-memory]
