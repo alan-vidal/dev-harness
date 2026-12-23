@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import { runProcess } from "./exec.ts";
+import { extractPromptWriteLists } from "./frontmatter.ts";
 
 export interface VerifyDiffOptions {
   agent: string;
@@ -16,7 +18,7 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   "docker-compose.prod.yml",
 ] as const;
 
-export const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   {
     label: "DROP TABLE/COLUMN or TRUNCATE",
     regex: /\b(?:DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE(?:\s+TABLE)?)\b/i,
@@ -55,75 +57,54 @@ function globMatches(pattern: string, relPath: string, modules?: string[]): bool
   return new Bun.Glob(cleanPattern).match(target);
 }
 
-function detectListSection(
-  line: string,
-  current: "write" | "forbidden" | null,
-): "write" | "forbidden" | null {
-  if (/^write_permissions\s*:/.test(line)) return "write";
-  if (/^forbidden_writes\s*:/.test(line)) return "forbidden";
-  if (/^[A-Za-z0-9_-]+\s*:/.test(line)) return null;
-  return current;
+async function runStrictGit(args: string[], cwd: string): Promise<string> {
+  const res = await runProcess(["git", ...args], { cwd });
+  if (res.exitCode !== 0) {
+    const detail = res.stderr.trim() || `exit code ${res.exitCode}`;
+    throw new Error(`git ${args.join(" ")} failed: ${detail}`);
+  }
+  return res.stdout;
 }
 
-export function extractPromptWriteLists(markdown: string): {
-  writePermissions: string[];
-  forbiddenWrites: string[];
-} {
-  const normalized = markdown.replace(/\r\n/g, "\n");
-  const endIdx = normalized.indexOf("\n---", 4);
-  if (!normalized.startsWith("---\n") || endIdx === -1) {
-    return { writePermissions: [], forbiddenWrites: [] };
+async function hasGitHead(cwd: string): Promise<boolean> {
+  const workTree = await runProcess(["git", "rev-parse", "--is-inside-work-tree"], { cwd });
+  if (workTree.exitCode !== 0) {
+    const detail = workTree.stderr.trim() || "not a valid Git work tree";
+    throw new Error(`Git repository unavailable in ${cwd}: ${detail}`);
   }
-  const writePermissions: string[] = [];
-  const forbiddenWrites: string[] = [];
-  let active: "write" | "forbidden" | null = null;
-
-  for (const line of normalized.slice(4, endIdx).split("\n")) {
-    const next = detectListSection(line, active);
-    if (next !== active) {
-      active = next;
-      continue;
-    }
-    const item = line
-      .match(/^\s+-\s+(.+)$/)?.[1]
-      ?.trim()
-      .replace(/^["']|["']$/g, "");
-    if (!item || !active) continue;
-    (active === "write" ? writePermissions : forbiddenWrites).push(item);
-  }
-  return { writePermissions, forbiddenWrites };
+  const headCheck = await runProcess(["git", "rev-parse", "--verify", "HEAD"], { cwd });
+  return headCheck.exitCode === 0;
 }
 
-async function runGitLines(args: string[], cwd: string): Promise<string[]> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
-  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-  if (exitCode !== 0) return [];
-  return stdout
+function splitNonEmptyLines(text: string): string[] {
+  return text
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 }
 
 export async function readGitChangedAndUntrackedFiles(targetRoot: string): Promise<string[]> {
-  const [tracked, untracked] = await Promise.all([
-    runGitLines(["diff", "--name-only", "HEAD"], targetRoot),
-    runGitLines(["ls-files", "--others", "--exclude-standard"], targetRoot),
+  const hasHead = await hasGitHead(targetRoot);
+  const diffArgs = hasHead ? ["diff", "--name-only", "HEAD"] : ["diff", "--cached", "--name-only"];
+  const [trackedOut, untrackedOut] = await Promise.all([
+    runStrictGit(diffArgs, targetRoot),
+    runStrictGit(["ls-files", "--others", "--exclude-standard"], targetRoot),
   ]);
-  return [...new Set([...tracked, ...untracked])].sort();
+  return [
+    ...new Set([...splitNonEmptyLines(trackedOut), ...splitNonEmptyLines(untrackedOut)]),
+  ].sort();
 }
 
 async function readGitCombinedDiffText(targetRoot: string, files: string[]): Promise<string> {
-  const proc = Bun.spawn(["git", "diff", "HEAD"], {
-    cwd: targetRoot,
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-  const parts = [exitCode === 0 ? stdout : ""];
-
-  const untracked = new Set(
-    await runGitLines(["ls-files", "--others", "--exclude-standard"], targetRoot),
+  const hasHead = await hasGitHead(targetRoot);
+  const diffArgs = hasHead ? ["diff", "HEAD"] : ["diff", "--cached"];
+  const parts = [await runStrictGit(diffArgs, targetRoot)];
+  const untrackedOut = await runStrictGit(
+    ["ls-files", "--others", "--exclude-standard"],
+    targetRoot,
   );
+  const untracked = new Set(splitNonEmptyLines(untrackedOut));
+
   for (const relPath of files) {
     if (!untracked.has(relPath) || !relPath.endsWith(".sql")) continue;
     const file = Bun.file(join(targetRoot, relPath));
@@ -147,13 +128,14 @@ export function detectUnsafeSqlInText(sqlText: string): string[] {
   return findings;
 }
 
-function collectDiffViolations(
-  changedFiles: string[],
-  diffText: string,
-  writePermissions: string[],
-  forbiddenWrites: string[],
-  options: VerifyDiffOptions,
-): string[] {
+function collectDiffViolations(params: {
+  changedFiles: string[];
+  diffText: string;
+  writePermissions: string[];
+  forbiddenWrites: string[];
+  options: VerifyDiffOptions;
+}): string[] {
+  const { changedFiles, diffText, writePermissions, forbiddenWrites, options } = params;
   const violations: string[] = [];
   for (const file of changedFiles) {
     const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.modules));
@@ -200,18 +182,26 @@ export async function runVerifyDiff(
   }
 
   const { writePermissions, forbiddenWrites } = extractPromptWriteLists(await promptFile.text());
-  const changedFiles = (options.files ?? (await readGitChangedAndUntrackedFiles(targetRoot))).map(
-    normalizeRelPath,
-  );
-  const diffText = options.diffText ?? (await readGitCombinedDiffText(targetRoot, changedFiles));
-  const violations = collectDiffViolations(
+  let changedFiles: string[];
+  let diffText: string;
+  try {
+    changedFiles = (options.files ?? (await readGitChangedAndUntrackedFiles(targetRoot))).map(
+      normalizeRelPath,
+    );
+    diffText = options.diffText ?? (await readGitCombinedDiffText(targetRoot, changedFiles));
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error(`verify-diff FAIL: unable to read git diff (${msg})`);
+    return 1;
+  }
+
+  const violations = collectDiffViolations({
     changedFiles,
     diffText,
     writePermissions,
     forbiddenWrites,
     options,
-  );
-
+  });
   if (violations.length > 0) {
     console.error(`verify-diff FAIL for ${options.agent} (${violations.length} violation(s)):`);
     for (const v of violations) console.error(`  - ${v}`);

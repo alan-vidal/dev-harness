@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { readAgentStateMeta } from "./frontmatter.ts";
+import { resolveUpdateTemplateDir } from "./git-ref.ts";
 import {
   DEPRECATED_GOVERNANCE_FILES,
   getFilesForLevel,
@@ -8,8 +9,6 @@ import {
   TEMPLATE_DIR,
 } from "./manifest.ts";
 
-const SEMVER_TAG_RE = /^v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/;
-const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
 const VERSION_STAMPED_FILES = new Set(["lefthook.yml", ".github/workflows/ci.yml"]);
 
 export interface InstallOptions {
@@ -22,90 +21,51 @@ export interface UpdateOptions {
   level?: InstallLevel;
 }
 
+interface CopyTemplateRequest {
+  templateRoot: string;
+  relativePath: string;
+  targetRoot: string;
+  overwrite: boolean;
+  version: string;
+}
+
+function isEnoentError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  return "code" in error && error.code === "ENOENT";
+}
+
 export async function pathExists(targetPath: string): Promise<boolean> {
   if (await Bun.file(targetPath).exists()) return true;
   try {
     await stat(targetPath);
     return true;
-  } catch {
-    return false;
+  } catch (error: unknown) {
+    if (isEnoentError(error)) return false;
+    throw error;
   }
 }
 
-export async function detectInstalledLevel(targetRoot: string): Promise<InstallLevel> {
-  const stateFile = Bun.file(join(targetRoot, ".harness/AGENT_STATE.md"));
-  if (!(await stateFile.exists())) return "full";
-  const text = await stateFile.text();
-  const match = text.match(/^stack_level:\s*["']?(L1|L2|L3|uninitialized)["']?/m);
-  return match?.[1] === "L1" ? "l1" : "full";
-}
-
-export function isValidPinnedRef(ref: string): boolean {
-  return SEMVER_TAG_RE.test(ref) || COMMIT_SHA_RE.test(ref);
-}
-
-export function pickHighestSemverTag(tags: string[]): string | null {
-  const parsed = tags
-    .map((tag) => {
-      const m = tag.match(SEMVER_TAG_RE);
-      if (!m?.[1] || !m[2] || !m[3]) return null;
-      return {
-        tag,
-        major: Number(m[1]),
-        minor: Number(m[2]),
-        patch: Number(m[3]),
-        isPre: tag.includes("-"),
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null);
-
-  if (parsed.length === 0) return null;
-
-  parsed.sort((a, b) => {
-    if (a.major !== b.major) return b.major - a.major;
-    if (a.minor !== b.minor) return b.minor - a.minor;
-    if (a.patch !== b.patch) return b.patch - a.patch;
-    if (a.isPre !== b.isPre) return a.isPre ? 1 : -1;
-    return b.tag.localeCompare(a.tag);
-  });
-  return parsed[0]?.tag ?? null;
-}
-
-async function resolveLatestRemoteTag(repoUrl: string): Promise<string | null> {
-  const proc = Bun.spawn(["git", "ls-remote", "--tags", "--refs", repoUrl, "v*"], {
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-  if (exitCode !== 0) return null;
-  const tags: string[] = [];
-  for (const line of stdout.split("\n")) {
-    const match = line.match(/refs\/tags\/(v[^\s]+)$/);
-    if (match?.[1]) tags.push(match[1]);
-  }
-  return pickHighestSemverTag(tags);
+async function detectInstalledLevel(targetRoot: string): Promise<InstallLevel> {
+  const meta = await readAgentStateMeta(targetRoot);
+  return meta.installLevel;
 }
 
 async function copyFromTemplate(
-  templateRoot: string,
-  relativePath: string,
-  targetRoot: string,
-  overwrite: boolean,
-  version: string,
+  req: CopyTemplateRequest,
 ): Promise<"created" | "updated" | "skipped"> {
-  const sourcePath = join(templateRoot, relativePath);
-  const destPath = join(targetRoot, relativePath);
+  const sourcePath = join(req.templateRoot, req.relativePath);
+  const destPath = join(req.targetRoot, req.relativePath);
   const sourceFile = Bun.file(sourcePath);
 
   if (!(await sourceFile.exists())) {
     throw new Error(`Missing template file: ${sourcePath}`);
   }
   const destExists = await Bun.file(destPath).exists();
-  if (destExists && !overwrite) return "skipped";
+  if (destExists && !req.overwrite) return "skipped";
 
   await mkdir(dirname(destPath), { recursive: true });
-  if (VERSION_STAMPED_FILES.has(relativePath)) {
-    const rendered = (await sourceFile.text()).replaceAll("{{HARNESS_VERSION}}", version);
+  if (VERSION_STAMPED_FILES.has(req.relativePath)) {
+    const rendered = (await sourceFile.text()).replaceAll("{{HARNESS_VERSION}}", req.version);
     await Bun.write(destPath, rendered);
   } else {
     await Bun.write(destPath, sourceFile);
@@ -171,75 +131,6 @@ async function removeDeprecatedGovernanceFiles(targetRoot: string): Promise<numb
   return removed;
 }
 
-async function clonePinnedRef(repoUrl: string, ref: string, destDir: string): Promise<boolean> {
-  if (COMMIT_SHA_RE.test(ref)) {
-    const init = Bun.spawn(["git", "init", "--quiet", destDir], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    if ((await init.exited) !== 0) return false;
-    const fetch = Bun.spawn(["git", "-C", destDir, "fetch", "--depth", "1", repoUrl, ref], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    if ((await fetch.exited) !== 0) return false;
-    const checkout = Bun.spawn(["git", "-C", destDir, "checkout", "--quiet", "FETCH_HEAD"], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    return (await checkout.exited) === 0;
-  }
-  const proc = Bun.spawn(
-    ["git", "clone", "--depth", "1", "--branch", ref, "--quiet", repoUrl, destDir],
-    { stdout: "ignore", stderr: "ignore" },
-  );
-  return (await proc.exited) === 0;
-}
-
-async function resolveUpdateTemplateDir(
-  repoUrl: string,
-  options: UpdateOptions,
-): Promise<{ templateDir: string; cleanup: () => Promise<void>; sourceLabel: string }> {
-  if (options.forceLocal) {
-    return {
-      templateDir: TEMPLATE_DIR,
-      cleanup: async () => {},
-      sourceLabel: "local bundled template",
-    };
-  }
-  if (options.ref && !isValidPinnedRef(options.ref)) {
-    throw new Error(
-      `Ref '${options.ref}' rejected: update requires an immutable SemVer tag (vX.Y.Z) or 40-char commit SHA (never a floating branch).`,
-    );
-  }
-  const targetRef = options.ref ?? (await resolveLatestRemoteTag(repoUrl));
-  if (!targetRef) {
-    return {
-      templateDir: TEMPLATE_DIR,
-      cleanup: async () => {},
-      sourceLabel: "local bundled template (no remote SemVer tag available)",
-    };
-  }
-  const tempCloneDir = await mkdtemp(join(tmpdir(), "dev-harness-update-"));
-  const ok = await clonePinnedRef(repoUrl, targetRef, tempCloneDir);
-  const clonedTemplateDir = join(tempCloneDir, "template");
-  if (ok && (await Bun.file(join(clonedTemplateDir, "AGENTS.md")).exists())) {
-    return {
-      templateDir: clonedTemplateDir,
-      cleanup: async () => {
-        await rm(tempCloneDir, { recursive: true, force: true });
-      },
-      sourceLabel: `remote pinned ref ${targetRef} (${repoUrl})`,
-    };
-  }
-  await rm(tempCloneDir, { recursive: true, force: true });
-  return {
-    templateDir: TEMPLATE_DIR,
-    cleanup: async () => {},
-    sourceLabel: "local bundled template (remote fetch unavailable)",
-  };
-}
-
 export async function runInstall(
   targetRoot: string,
   version: string,
@@ -251,14 +142,20 @@ export async function runInstall(
 
   let createdCount = 0;
   let skippedCount = 0;
-  for (const file of [...set.governance, ...set.project]) {
-    const status = await copyFromTemplate(TEMPLATE_DIR, file, targetRoot, false, version);
+  for (const relativePath of [...set.governance, ...set.project]) {
+    const status = await copyFromTemplate({
+      templateRoot: TEMPLATE_DIR,
+      relativePath,
+      targetRoot,
+      overwrite: false,
+      version,
+    });
     if (status === "created") {
       createdCount += 1;
-      console.log(`  [+] ${file}`);
+      console.log(`  [+] ${relativePath}`);
     } else {
       skippedCount += 1;
-      console.log(`  [=] ${file} (skipped: already exists)`);
+      console.log(`  [=] ${relativePath} (skipped: already exists)`);
     }
   }
 
@@ -278,6 +175,54 @@ export async function runInstall(
   console.log(`\nDone: ${createdCount} file(s) created, ${skippedCount} skipped.`);
 }
 
+async function applyUpdateFiles(params: {
+  templateDir: string;
+  targetRoot: string;
+  version: string;
+  governance: readonly string[];
+  project: readonly string[];
+}): Promise<{ updated: number; created: number; preserved: number }> {
+  let updated = 0;
+  let created = 0;
+  let preserved = 0;
+
+  for (const relativePath of params.governance) {
+    const status = await copyFromTemplate({
+      templateRoot: params.templateDir,
+      relativePath,
+      targetRoot: params.targetRoot,
+      overwrite: true,
+      version: params.version,
+    });
+    if (status === "updated") {
+      updated += 1;
+      console.log(`  [~] ${relativePath} (updated)`);
+    } else {
+      created += 1;
+      console.log(`  [+] ${relativePath} (created)`);
+    }
+  }
+
+  for (const relativePath of params.project) {
+    const status = await copyFromTemplate({
+      templateRoot: params.templateDir,
+      relativePath,
+      targetRoot: params.targetRoot,
+      overwrite: false,
+      version: params.version,
+    });
+    if (status === "created") {
+      created += 1;
+      console.log(`  [+] ${relativePath} (restored)`);
+    } else {
+      preserved += 1;
+      console.log(`  [=] ${relativePath} (preserved)`);
+    }
+  }
+
+  return { updated, created, preserved };
+}
+
 export async function runUpdate(
   targetRoot: string,
   version: string,
@@ -292,37 +237,18 @@ export async function runUpdate(
     console.log(
       `Updating dev-harness v${version} (${level}) in ${targetRoot}\nSource: ${sourceLabel}\n`,
     );
-    let updatedCount = 0;
-    let createdCount = 0;
-    let preservedCount = 0;
-
-    for (const file of set.governance) {
-      const status = await copyFromTemplate(templateDir, file, targetRoot, true, version);
-      if (status === "updated") {
-        updatedCount += 1;
-        console.log(`  [~] ${file} (updated)`);
-      } else {
-        createdCount += 1;
-        console.log(`  [+] ${file} (created)`);
-      }
-    }
+    const counts = await applyUpdateFiles({
+      templateDir,
+      targetRoot,
+      version,
+      governance: set.governance,
+      project: set.project,
+    });
     const removedCount = await removeDeprecatedGovernanceFiles(targetRoot);
     const syncedPins = await syncHarnessVersionPins(targetRoot, version);
-
-    for (const file of set.project) {
-      const status = await copyFromTemplate(templateDir, file, targetRoot, false, version);
-      if (status === "created") {
-        createdCount += 1;
-        console.log(`  [+] ${file} (restored)`);
-      } else {
-        preservedCount += 1;
-        console.log(`  [=] ${file} (preserved)`);
-      }
-    }
-
     await ensureOperationalDirs(targetRoot, set.dirs);
     console.log(
-      `\nDone: ${updatedCount + syncedPins} updated, ${createdCount} created/restored, ${removedCount} removed, ${preservedCount} preserved.`,
+      `\nDone: ${counts.updated + syncedPins} updated, ${counts.created} created/restored, ${removedCount} removed, ${counts.preserved} preserved.`,
     );
   } finally {
     await cleanup();
