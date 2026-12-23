@@ -1,0 +1,15 @@
+id: no-unsafe-double-cast
+language: typescript
+severity: error
+message: "Forbidden unsafe double cast ('as unknown as'). Parse and validate with Zod or a runtime type guard instead."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: as_expression
+  regex: "\\bas\\s+unknown\\s+as\\b"

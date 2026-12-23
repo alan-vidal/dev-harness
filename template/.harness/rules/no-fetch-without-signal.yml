@@ -1,0 +1,16 @@
+id: no-fetch-without-signal
+language: typescript
+severity: warning
+message: "Outbound fetch() without AbortSignal/timeout detected. Pass { signal: AbortSignal.timeout(ms) } to prevent hung requests."
+files:
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: call_expression
+  all:
+    - regex: "^fetch\\s*\\("
+    - not:
+        regex: "signal\\s*[:=]|AbortSignal"
