@@ -5,9 +5,11 @@ import { runCheck } from "./lib/check.ts";
 import { runDoctor } from "./lib/doctor.ts";
 import { runInstall, runUpdate } from "./lib/fs-ops.ts";
 import { runLearn } from "./lib/learn.ts";
+import { parseIdeList, runUninstall } from "./lib/lifecycle.ts";
 import { type InstallLevel, readManifest } from "./lib/manifest.ts";
 import { runMap } from "./lib/map.ts";
 import { runScaffoldGate2B } from "./lib/scaffold.ts";
+import { runGenerateSbom } from "./lib/supply-chain.ts";
 import { runVerifyDiff } from "./lib/verify-diff.ts";
 
 function printHelp(version: string): void {
@@ -17,16 +19,18 @@ Usage:
   bunx github:alan-vidal/dev-harness <command> [options]
 
 Commands:
-  install [--level l1|full]              Install governance engine (lightweight l1 or full L2/L3)
-  update [--local] [--ref <tag|sha>]     Refresh governance files, sync hook/CI pins & prune deprecated rules
-  check [dir] [--arch] [--strict] [--changed] [--snapshot-debt]  Validate integrity, anti-rot, ratchet & AST
-  map [dir]                              Generate compact .agents/repo_map.md (facades, routes, DAG)
-  doctor [dir] [--strict]                Zero-token environment preflight (Bun, git, linter, ast-grep)
-  learn [dir] [--prune]                  Analyze lessons.jsonl & archive promoted lessons
-  scaffold --gate2b [dir] [--force]      Generate Day-0 L2 foundations (ALS logger, Error.cause, flags, audit SQL)
-  verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation]  Enforce scope & zero-downtime SQL
-  --version, -v                          Show CLI version
-  --help, -h                             Show this help message
+  install [--level l1|full] [--ides claude,gemini,copilot|all|none]   Install governance, lockfile & IDE shims
+  update [--local] [--ref <tag|sha>] [--dry-run] [--ides ...]         Refresh governance, backup customizations, migrate & prune orphans
+  uninstall [dir] [--dry-run] [--include-memory]                      Remove tracked harness files safely via manifest.lock.json
+  check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses]  Validate SHA-256 integrity, arch, AST & OSS licenses
+  sbom [dir] [--out <path>]                                           Generate offline CycloneDX 1.5 SBOM JSON
+  map [dir] [--wiki]                                                  Generate .agents/repo_map.md (and auto-index docs/wiki/index.md)
+  doctor [dir] [--strict]                                             Zero-token environment preflight (Bun, git, linter, ast-grep)
+  learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
+  scaffold --gate2b [dir] [--force]                                   Generate Day-0 L2 foundations (ALS, errors, resilience, shutdown, SA2, k6)
+  verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
+  --version, -v                                                       Show CLI version
+  --help, -h                                                          Show this help message
 `);
 }
 
@@ -46,9 +50,7 @@ function parseLevel(raw: string | undefined): InstallLevel | undefined {
 }
 
 function parseModulesFlag(args: string[]): string[] | undefined {
-  const multi = getFlagValue(args, "--modules");
-  const single = getFlagValue(args, "--module");
-  const raw = multi ?? single;
+  const raw = getFlagValue(args, "--modules") ?? getFlagValue(args, "--module");
   if (!raw) return undefined;
   return raw
     .split(",")
@@ -57,7 +59,18 @@ function parseModulesFlag(args: string[]): string[] | undefined {
 }
 
 function resolveTargetDir(args: string[], command: string): string {
-  const valueFlags = new Set(["--ref", "--agent", "--files", "--module", "--modules", "--level"]);
+  const valueFlags = new Set([
+    "--ref",
+    "--agent",
+    "--files",
+    "--module",
+    "--modules",
+    "--level",
+    "--ides",
+    "--out",
+    "--approved-escalation",
+    "--reason",
+  ]);
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? "";
     if (arg === command) continue;
@@ -76,13 +89,52 @@ async function dispatchVerifyDiff(args: string[]): Promise<number> {
     console.error("Error: verify-diff requires --agent <SA_BUILDER|SA3_DESIGN|SA_QA|...>");
     return 1;
   }
+  const hasEscalationFlag = args.includes("--approved-escalation");
+  const escalationTicket = hasEscalationFlag
+    ? (getFlagValue(args, "--approved-escalation") ?? "")
+    : undefined;
   const filesRaw = getFlagValue(args, "--files");
   return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
     agent,
     modules: parseModulesFlag(args),
     files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
-    approvedEscalation: args.includes("--approved-escalation"),
+    approvedEscalation: escalationTicket,
+    reason: getFlagValue(args, "--reason"),
   });
+}
+
+async function dispatchLifecycle(
+  command: string,
+  args: string[],
+  version: string,
+  repoUrl: string,
+): Promise<number | null> {
+  const target = resolveTargetDir(args, command);
+  const idesFlag = getFlagValue(args, "--ides");
+  if (command === "install") {
+    await runInstall(target, version, {
+      level: parseLevel(getFlagValue(args, "--level")),
+      ides: idesFlag !== undefined ? parseIdeList(idesFlag) : undefined,
+    });
+    return 0;
+  }
+  if (command === "update") {
+    await runUpdate(target, version, repoUrl, {
+      forceLocal: args.includes("--local"),
+      ref: getFlagValue(args, "--ref"),
+      level: parseLevel(getFlagValue(args, "--level")),
+      ides: idesFlag !== undefined ? parseIdeList(idesFlag) : undefined,
+      dryRun: args.includes("--dry-run"),
+    });
+    return 0;
+  }
+  if (command === "uninstall") {
+    return runUninstall(target, {
+      dryRun: args.includes("--dry-run"),
+      includeMemory: args.includes("--include-memory"),
+    });
+  }
+  return null;
 }
 
 async function dispatch(
@@ -91,27 +143,22 @@ async function dispatch(
   version: string,
   repoUrl: string,
 ): Promise<number> {
+  const lifecycleExit = await dispatchLifecycle(command, args, version, repoUrl);
+  if (lifecycleExit !== null) return lifecycleExit;
   const target = resolveTargetDir(args, command);
   switch (command) {
-    case "install":
-      await runInstall(target, version, { level: parseLevel(getFlagValue(args, "--level")) });
-      return 0;
-    case "update":
-      await runUpdate(target, version, repoUrl, {
-        forceLocal: args.includes("--local"),
-        ref: getFlagValue(args, "--ref"),
-        level: parseLevel(getFlagValue(args, "--level")),
-      });
-      return 0;
     case "check":
       return runCheck(target, version, {
         arch: args.includes("--arch"),
         strict: args.includes("--strict"),
         changed: args.includes("--changed"),
         snapshotDebt: args.includes("--snapshot-debt"),
+        licenses: args.includes("--licenses"),
       });
+    case "sbom":
+      return runGenerateSbom(target, { outPath: getFlagValue(args, "--out") });
     case "map":
-      return runMap(target);
+      return runMap(target, { wiki: args.includes("--wiki") });
     case "doctor":
       return runDoctor(target, version, { strict: args.includes("--strict") });
     case "learn":

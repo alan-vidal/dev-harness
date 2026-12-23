@@ -1,32 +1,35 @@
-import { mkdir, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { readAgentStateMeta } from "./frontmatter.ts";
 import { resolveUpdateTemplateDir } from "./git-ref.ts";
 import {
-  DEPRECATED_GOVERNANCE_FILES,
-  getFilesForLevel,
-  type InstallLevel,
-  TEMPLATE_DIR,
-} from "./manifest.ts";
-
-const VERSION_STAMPED_FILES = new Set(["lefthook.yml", ".github/workflows/ci.yml"]);
+  type IdeTarget,
+  parseIdeList,
+  readLockfile,
+  runVersionMigrations,
+  writeLockfile,
+} from "./lifecycle.ts";
+import {
+  backupIfCustomized,
+  buildTrackedHashes,
+  cleanupOrphansAndDeprecated,
+  copyFromTemplate,
+  syncHarnessVersionPins,
+  writeIdeShims,
+} from "./lifecycle-ops.ts";
+import { type InstallLevel, loadTemplateManifest, TEMPLATE_DIR } from "./manifest.ts";
 
 export interface InstallOptions {
   level?: InstallLevel;
+  ides?: IdeTarget[];
 }
 
 export interface UpdateOptions {
   forceLocal: boolean;
   ref?: string;
   level?: InstallLevel;
-}
-
-interface CopyTemplateRequest {
-  templateRoot: string;
-  relativePath: string;
-  targetRoot: string;
-  overwrite: boolean;
-  version: string;
+  ides?: IdeTarget[];
+  dryRun?: boolean;
 }
 
 function isEnoentError(error: unknown): boolean {
@@ -43,34 +46,6 @@ export async function pathExists(targetPath: string): Promise<boolean> {
     if (isEnoentError(error)) return false;
     throw error;
   }
-}
-
-async function detectInstalledLevel(targetRoot: string): Promise<InstallLevel> {
-  const meta = await readAgentStateMeta(targetRoot);
-  return meta.installLevel;
-}
-
-async function copyFromTemplate(
-  req: CopyTemplateRequest,
-): Promise<"created" | "updated" | "skipped"> {
-  const sourcePath = join(req.templateRoot, req.relativePath);
-  const destPath = join(req.targetRoot, req.relativePath);
-  const sourceFile = Bun.file(sourcePath);
-
-  if (!(await sourceFile.exists())) {
-    throw new Error(`Missing template file: ${sourcePath}`);
-  }
-  const destExists = await Bun.file(destPath).exists();
-  if (destExists && !req.overwrite) return "skipped";
-
-  await mkdir(dirname(destPath), { recursive: true });
-  if (VERSION_STAMPED_FILES.has(req.relativePath)) {
-    const rendered = (await sourceFile.text()).replaceAll("{{HARNESS_VERSION}}", req.version);
-    await Bun.write(destPath, rendered);
-  } else {
-    await Bun.write(destPath, sourceFile);
-  }
-  return destExists ? "updated" : "created";
 }
 
 export async function ensureMandatoryGitignoreEntries(targetRoot: string): Promise<boolean> {
@@ -94,50 +69,14 @@ export async function ensureMandatoryGitignoreEntries(targetRoot: string): Promi
   return true;
 }
 
-async function ensureOperationalDirs(targetRoot: string, dirs: readonly string[]): Promise<void> {
-  for (const dir of dirs) {
-    await mkdir(join(targetRoot, dir), { recursive: true });
-  }
-}
-
-async function syncHarnessVersionPins(targetRoot: string, version: string): Promise<number> {
-  let updated = 0;
-  const expectedTag = `dev-harness#v${version}`;
-  for (const relPath of VERSION_STAMPED_FILES) {
-    const absPath = join(targetRoot, relPath);
-    const file = Bun.file(absPath);
-    if (!(await file.exists())) continue;
-    const text = await file.text();
-    const next = text.replace(/dev-harness#v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/g, expectedTag);
-    if (next !== text) {
-      await Bun.write(absPath, next);
-      updated += 1;
-      console.log(`  [~] ${relPath} (synced pin -> ${expectedTag})`);
-    }
-  }
-  return updated;
-}
-
-async function removeDeprecatedGovernanceFiles(targetRoot: string): Promise<number> {
-  let removed = 0;
-  for (const relPath of DEPRECATED_GOVERNANCE_FILES) {
-    const absPath = join(targetRoot, relPath);
-    if (await Bun.file(absPath).exists()) {
-      await rm(absPath, { force: true });
-      removed += 1;
-      console.log(`  [-] ${relPath} (removed deprecated)`);
-    }
-  }
-  return removed;
-}
-
 export async function runInstall(
   targetRoot: string,
   version: string,
   options: InstallOptions = {},
 ): Promise<void> {
   const level: InstallLevel = options.level ?? "full";
-  const set = getFilesForLevel(level);
+  const ides = options.ides ?? parseIdeList(undefined);
+  const set = await loadTemplateManifest(TEMPLATE_DIR, level);
   console.log(`Installing dev-harness v${version} (${level}) into ${targetRoot}\n`);
 
   let createdCount = 0;
@@ -158,7 +97,7 @@ export async function runInstall(
       console.log(`  [=] ${relativePath} (skipped: already exists)`);
     }
   }
-
+  const shimHashes = await writeIdeShims(targetRoot, ides, { overwrite: false });
   if (level === "l1") {
     const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
     const stateText = (await Bun.file(statePath).text()).replace(
@@ -167,42 +106,75 @@ export async function runInstall(
     );
     await Bun.write(statePath, stateText);
   }
-
   if (await ensureMandatoryGitignoreEntries(targetRoot)) {
     console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");
   }
-  await ensureOperationalDirs(targetRoot, set.dirs);
+  for (const dir of set.dirs) await mkdir(join(targetRoot, dir), { recursive: true });
+  await writeLockfile(targetRoot, {
+    schemaVersion: 1,
+    harnessVersion: version,
+    level,
+    ides,
+    files: await buildTrackedHashes(targetRoot, set.governance, shimHashes),
+  });
   console.log(`\nDone: ${createdCount} file(s) created, ${skippedCount} skipped.`);
 }
 
-async function applyUpdateFiles(params: {
+async function applyUpdateGovernance(params: {
   templateDir: string;
   targetRoot: string;
   version: string;
   governance: readonly string[];
-  project: readonly string[];
-}): Promise<{ updated: number; created: number; preserved: number }> {
+  prevHashes: Record<string, string>;
+  dryRun: boolean;
+}): Promise<{ updated: number; created: number; backedUp: number }> {
   let updated = 0;
   let created = 0;
-  let preserved = 0;
+  let backedUp = 0;
+  const backupTag = new Date().toISOString().replace(/[:.]/g, "-");
 
   for (const relativePath of params.governance) {
+    const wasBackedUp = await backupIfCustomized({
+      targetRoot: params.targetRoot,
+      relativePath,
+      prevHash: params.prevHashes[relativePath],
+      backupTag,
+      dryRun: params.dryRun,
+    });
+    if (wasBackedUp) backedUp += 1;
     const status = await copyFromTemplate({
       templateRoot: params.templateDir,
       relativePath,
       targetRoot: params.targetRoot,
       overwrite: true,
       version: params.version,
+      dryRun: params.dryRun,
     });
     if (status === "updated") {
       updated += 1;
-      console.log(`  [~] ${relativePath} (updated)`);
+      console.log(`  [~] ${relativePath} (${params.dryRun ? "would update" : "updated"})`);
     } else {
       created += 1;
-      console.log(`  [+] ${relativePath} (created)`);
+      console.log(`  [+] ${relativePath} (${params.dryRun ? "would create" : "created"})`);
     }
   }
+  return { updated, created, backedUp };
+}
 
+async function finalizeUpdate(params: {
+  templateDir: string;
+  targetRoot: string;
+  version: string;
+  level: InstallLevel;
+  ides: IdeTarget[];
+  dirs: readonly string[];
+  governance: readonly string[];
+  project: readonly string[];
+  shimHashes: Record<string, string>;
+  dryRun: boolean;
+}): Promise<{ restored: number; preserved: number }> {
+  let restored = 0;
+  let preserved = 0;
   for (const relativePath of params.project) {
     const status = await copyFromTemplate({
       templateRoot: params.templateDir,
@@ -210,17 +182,68 @@ async function applyUpdateFiles(params: {
       targetRoot: params.targetRoot,
       overwrite: false,
       version: params.version,
+      dryRun: params.dryRun,
     });
-    if (status === "created") {
-      created += 1;
-      console.log(`  [+] ${relativePath} (restored)`);
-    } else {
-      preserved += 1;
-      console.log(`  [=] ${relativePath} (preserved)`);
-    }
+    if (status === "created") restored += 1;
+    else preserved += 1;
   }
+  if (!params.dryRun) {
+    for (const dir of params.dirs) await mkdir(join(params.targetRoot, dir), { recursive: true });
+    for (const note of await runVersionMigrations(params.targetRoot)) console.log(`  [M] ${note}`);
+    await writeLockfile(params.targetRoot, {
+      schemaVersion: 1,
+      harnessVersion: params.version,
+      level: params.level,
+      ides: params.ides,
+      files: await buildTrackedHashes(params.targetRoot, params.governance, params.shimHashes),
+    });
+  }
+  return { restored, preserved };
+}
 
-  return { updated, created, preserved };
+async function executeUpdatePass(params: {
+  templateDir: string;
+  targetRoot: string;
+  version: string;
+  level: InstallLevel;
+  ides: IdeTarget[];
+  prevHashes: Record<string, string>;
+  dryRun: boolean;
+}): Promise<void> {
+  const { templateDir, targetRoot, version, level, ides, prevHashes, dryRun } = params;
+  const set = await loadTemplateManifest(templateDir, level);
+  const gov = await applyUpdateGovernance({
+    templateDir,
+    targetRoot,
+    version,
+    governance: set.governance,
+    prevHashes,
+    dryRun,
+  });
+  const shimHashes = await writeIdeShims(targetRoot, ides, { overwrite: true, dryRun });
+  const removed = await cleanupOrphansAndDeprecated({
+    targetRoot,
+    previousFiles: Object.keys(prevHashes),
+    nextTracked: new Set<string>([...set.governance, ...Object.keys(shimHashes)]),
+    deprecated: set.deprecated,
+    dryRun,
+  });
+  const synced = await syncHarnessVersionPins(targetRoot, version, dryRun);
+  const proj = await finalizeUpdate({
+    templateDir,
+    targetRoot,
+    version,
+    level,
+    ides,
+    dirs: set.dirs,
+    governance: set.governance,
+    project: set.project,
+    shimHashes,
+    dryRun,
+  });
+  console.log(
+    `\nDone: ${gov.updated + synced} updated, ${gov.created + proj.restored} created/restored, ${removed} removed, ${proj.preserved} preserved, ${gov.backedUp} backed up.`,
+  );
 }
 
 export async function runUpdate(
@@ -229,27 +252,26 @@ export async function runUpdate(
   repoUrl: string,
   options: UpdateOptions,
 ): Promise<void> {
-  const level: InstallLevel = options.level ?? (await detectInstalledLevel(targetRoot));
-  const set = getFilesForLevel(level);
+  const prevLock = await readLockfile(targetRoot);
+  const meta = await readAgentStateMeta(targetRoot);
+  const level: InstallLevel = options.level ?? prevLock?.level ?? meta.installLevel;
+  const ides = options.ides ?? prevLock?.ides ?? parseIdeList(undefined);
+  const dryRun = Boolean(options.dryRun);
   const { templateDir, cleanup, sourceLabel } = await resolveUpdateTemplateDir(repoUrl, options);
 
   try {
     console.log(
-      `Updating dev-harness v${version} (${level}) in ${targetRoot}\nSource: ${sourceLabel}\n`,
+      `${dryRun ? "[DRY-RUN] Previewing update" : "Updating"} dev-harness v${version} (${level}) in ${targetRoot}\nSource: ${sourceLabel}\n`,
     );
-    const counts = await applyUpdateFiles({
+    await executeUpdatePass({
       templateDir,
       targetRoot,
       version,
-      governance: set.governance,
-      project: set.project,
+      level,
+      ides,
+      prevHashes: prevLock?.files ?? {},
+      dryRun,
     });
-    const removedCount = await removeDeprecatedGovernanceFiles(targetRoot);
-    const syncedPins = await syncHarnessVersionPins(targetRoot, version);
-    await ensureOperationalDirs(targetRoot, set.dirs);
-    console.log(
-      `\nDone: ${counts.updated + syncedPins} updated, ${counts.created} created/restored, ${removedCount} removed, ${counts.preserved} preserved.`,
-    );
   } finally {
     await cleanup();
   }

@@ -254,7 +254,7 @@ export async function handle({
   "flags": []
 }
 `,
-  "shared/database/migrations/0000_audit_logs_partitioned.sql": `-- Monthly range-partitioned unified audit log table (Gate 2B).
+  "shared/database/migrations/0000_audit_logs_partitioned.sql": `-- Monthly range-partitioned immutable append-only audit log table (Gate 2B).
 -- Schedule quarterly partition creation and drop partitions older than retention TTL (e.g. 12-24 months).
 CREATE SCHEMA IF NOT EXISTS schema_core;
 
@@ -269,5 +269,17 @@ CREATE TABLE IF NOT EXISTS schema_core.audit_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (id, created_at)
 ) PARTITION BY RANGE (created_at);
+
+CREATE OR REPLACE FUNCTION schema_core.prevent_audit_log_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'schema_core.audit_logs is append-only (UPDATE/DELETE forbidden)';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_audit_logs_append_only ON schema_core.audit_logs;
+CREATE TRIGGER trg_audit_logs_append_only
+  BEFORE UPDATE OR DELETE ON schema_core.audit_logs
+  FOR EACH ROW EXECUTE FUNCTION schema_core.prevent_audit_log_mutation();
 `,
 };

@@ -1,6 +1,7 @@
 import { scanGoBoundaries } from "./scan-go.ts";
 import { scanSecretsInFiles, scanSqlMigrations } from "./scan-sql-secrets.ts";
 import { scanTypeScriptBoundaries } from "./scan-ts.ts";
+import { checkPackageScriptsSafety } from "./supply-chain.ts";
 
 export interface ArchScanOptions {
   changedFiles?: Set<string>;
@@ -78,6 +79,7 @@ export async function checkArchitectureBoundaries(
     issues,
     changedFiles: options.changedFiles,
   });
+  issues.push(...(await checkPackageScriptsSafety(targetRoot)));
   issues.push(...detectModuleCycles(graph));
 
   return { issues, warnings, scannedFiles: tsCount + goCount + sqlCount };

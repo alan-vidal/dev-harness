@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { resolveAstGrepBinary } from "./ast-grep.ts";
 import { type AgentStateMeta, readAgentStateMeta } from "./frontmatter.ts";
+import { resolveLocalBin } from "./manifest.ts";
 
 export interface DoctorOptions {
   strict?: boolean;
@@ -144,8 +145,7 @@ async function checkExternalTools(
   }
 
   for (const tool of buildToolRequirements(meta)) {
-    const localBin = join(targetRoot, "node_modules/.bin", tool.name);
-    const found = (await Bun.file(localBin).exists()) ? localBin : Bun.which(tool.name);
+    const found = (await resolveLocalBin(targetRoot, tool.name)) ?? Bun.which(tool.name);
     if (found) {
       console.log(`  [PASS] ${tool.name} (${found})`);
     } else if (strict && tool.reqStrict) {

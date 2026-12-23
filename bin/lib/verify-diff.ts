@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "./exec.ts";
 import { extractPromptWriteLists } from "./frontmatter.ts";
@@ -7,9 +8,11 @@ export interface VerifyDiffOptions {
   modules?: string[];
   files?: string[];
   diffText?: string;
-  approvedEscalation?: boolean;
+  approvedEscalation?: string;
+  reason?: string;
 }
 
+const ESCALATION_TICKET_RE = /^(?:#\d+|[A-Z]{2,10}-\d+|INC-\d+)$/;
 const SENSITIVE_FOUNDATION_PATTERNS = [
   "shared/auth/**",
   "modules/core/**",
@@ -136,6 +139,7 @@ function collectDiffViolations(params: {
   options: VerifyDiffOptions;
 }): string[] {
   const { changedFiles, diffText, writePermissions, forbiddenWrites, options } = params;
+  const hasEscalation = Boolean(options.approvedEscalation);
   const violations: string[] = [];
   for (const file of changedFiles) {
     const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.modules));
@@ -145,16 +149,13 @@ function collectDiffViolations(params: {
         `${file}: outside write_permissions or inside forbidden_writes for ${options.agent}`,
       );
     }
-    if (
-      !options.approvedEscalation &&
-      SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file))
-    ) {
+    if (!hasEscalation && SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file))) {
       violations.push(
-        `${file}: sensitive auth/infra foundation modified without --approved-escalation ([ESCALATION_REQUIRED])`,
+        `${file}: sensitive auth/infra foundation modified without --approved-escalation <TICKET-ID> ([ESCALATION_REQUIRED])`,
       );
     }
   }
-  if (!options.approvedEscalation) {
+  if (!hasEscalation) {
     const addedBody = diffText
       .replace(/\r\n/g, "\n")
       .split("\n")
@@ -163,24 +164,59 @@ function collectDiffViolations(params: {
       .join("\n");
     for (const finding of detectUnsafeSqlInText(addedBody)) {
       violations.push(
-        `Unsafe/destructive SQL detected in diff: ${finding} without --approved-escalation ([ESCALATION_REQUIRED])`,
+        `Unsafe/destructive SQL detected in diff: ${finding} without --approved-escalation <TICKET-ID>`,
+      );
+    }
+    if (
+      changedFiles.includes("package.json") &&
+      /"(?:preinstall|install|postinstall)"\s*:/.test(addedBody)
+    ) {
+      violations.push(
+        "package.json: lifecycle install hook added without --approved-escalation <TICKET-ID>",
       );
     }
   }
   return violations;
 }
 
+async function recordEscalationAudit(
+  targetRoot: string,
+  options: VerifyDiffOptions,
+  changedFiles: string[],
+): Promise<void> {
+  if (!options.approvedEscalation) return;
+  const dir = join(targetRoot, ".harness/memory/escalations");
+  await mkdir(dir, { recursive: true });
+  const slug = options.approvedEscalation.replace(/[^A-Za-z0-9_-]/g, "");
+  const record = {
+    ticket: options.approvedEscalation,
+    agent: options.agent,
+    reason: options.reason ?? "explicit human escalation",
+    files: changedFiles,
+    recordedAt: new Date().toISOString(),
+  };
+  await Bun.write(join(dir, `${slug}.json`), `${JSON.stringify(record, null, 2)}\n`);
+}
+
 export async function runVerifyDiff(
   targetRoot: string,
   options: VerifyDiffOptions,
 ): Promise<number> {
+  if (
+    options.approvedEscalation !== undefined &&
+    !ESCALATION_TICKET_RE.test(options.approvedEscalation)
+  ) {
+    console.error(
+      `verify-diff FAIL: --approved-escalation requires a valid ticket ID (e.g. INC-123, #42, SEC-9); got '${options.approvedEscalation}'`,
+    );
+    return 1;
+  }
   const promptName = options.agent.endsWith(".md") ? options.agent : `${options.agent}.md`;
   const promptFile = Bun.file(join(targetRoot, ".harness/prompts", promptName));
   if (!(await promptFile.exists())) {
     console.error(`Unknown sub-agent prompt: .harness/prompts/${promptName}`);
     return 1;
   }
-
   const { writePermissions, forbiddenWrites } = extractPromptWriteLists(await promptFile.text());
   let changedFiles: string[];
   let diffText: string;
@@ -190,11 +226,11 @@ export async function runVerifyDiff(
     );
     diffText = options.diffText ?? (await readGitCombinedDiffText(targetRoot, changedFiles));
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    console.error(`verify-diff FAIL: unable to read git diff (${msg})`);
+    console.error(
+      `verify-diff FAIL: unable to read git diff (${error instanceof Error ? error.message : String(error)})`,
+    );
     return 1;
   }
-
   const violations = collectDiffViolations({
     changedFiles,
     diffText,
@@ -207,9 +243,7 @@ export async function runVerifyDiff(
     for (const v of violations) console.error(`  - ${v}`);
     return 1;
   }
-
-  console.log(
-    `verify-diff PASS for ${options.agent} (${changedFiles.length} file(s) within authorized scope).`,
-  );
+  await recordEscalationAudit(targetRoot, options, changedFiles);
+  console.log(`verify-diff PASS for ${options.agent} (${changedFiles.length} file(s) in scope).`);
   return 0;
 }

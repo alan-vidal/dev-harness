@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { GATE_2B_OPS_FILES } from "./scaffold-ops.ts";
 import { GATE_2B_FILES } from "./scaffold-templates.ts";
 
 export interface ScaffoldOptions {
@@ -13,8 +14,9 @@ export async function runScaffoldGate2B(
   console.log(`Scaffolding Gate 2B Day-0 Foundations in ${targetRoot}\n`);
   let created = 0;
   let skipped = 0;
+  const allFiles: Record<string, string> = { ...GATE_2B_FILES, ...GATE_2B_OPS_FILES };
 
-  for (const [relPath, content] of Object.entries(GATE_2B_FILES)) {
+  for (const [relPath, content] of Object.entries(allFiles)) {
     const dest = join(targetRoot, relPath);
     const exists = await Bun.file(dest).exists();
     if (exists && !options.force) {
