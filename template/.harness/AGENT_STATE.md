@@ -29,6 +29,7 @@ active_artifacts:
 ## Memory Pointers (Load On Demand Only)
 
 - **Auto-Generated Module, Route & Wiki Index:** `./.agents/repo_map.md` (`dev-harness map`)
+- **Auto-Generated Harness Line-Range Jump Index (L3 on-demand):** `./.agents/harness_map.md` (`dev-harness map --harness`)
 - **L2 Local Session Handoff (gitignored):** `./.agents/handoff.md`
 - **L3 Append-By-File ADRs (zero conflicts):** `./.harness/memory/decisions/` (1 file per ADR; legacy archive in `DECISIONS.md`)
 - **L3 Append-By-File Lessons (zero conflicts):** `./.harness/memory/lessons/` (aggregated by `dev-harness learn`; legacy `lessons.jsonl` supported)

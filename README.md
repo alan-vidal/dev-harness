@@ -45,8 +45,8 @@ bunx github:alan-vidal/dev-harness check --arch --strict [--changed] [--snapshot
 # Generate offline CycloneDX 1.5 SBOM JSON (zero external calls)
 bunx github:alan-vidal/dev-harness sbom [--out .agents/sbom.cdx.json]
 
-# Generate compact .agents/repo_map.md (and auto-rebuild docs/wiki/index.md with --wiki)
-bunx github:alan-vidal/dev-harness map [--wiki]
+# Generate compact .agents/repo_map.md & L3 .agents/harness_map.md (--wiki, --harness, --self)
+bunx github:alan-vidal/dev-harness map [--wiki] [--harness] [--self]
 
 # Zero-token environment preflight (Bun, git, Biome, ast-grep, lefthook, Go L3, .env parity)
 bunx github:alan-vidal/dev-harness doctor --strict
@@ -78,7 +78,7 @@ bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <mod
 │   ├── memory/                      # [PRESERVED] Append-by-file decisions/, lessons/, escalations/, EXEMPLARS.md, rules/ (0 merge conflicts)
 │   ├── manifest.lock.json           # [OVERWRITTEN] SHA-256 governance integrity manifest (for check, rollback & uninstall)
 │   └── rules/                       # [OVERWRITTEN] 17 ast-grep YAML rules (security, anti-injection, boundaries, timeouts, tx I/O, debt)
-└── .agents/                         # [HIDDEN | .gitignore] handoff.md (local), repo_map.md, sbom.cdx.json, harness-backups/, skills/, reports/
+└── .agents/                         # [HIDDEN | .gitignore] handoff.md (local), repo_map.md, harness_map.md (L3 jump index), sbom.cdx.json, harness-backups/, skills/, reports/
 ```
 
 ---

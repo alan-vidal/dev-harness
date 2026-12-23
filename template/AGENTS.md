@@ -48,3 +48,4 @@ Classify by **highest-risk architectural layer touched** (never downgrade IAM, P
 - **Contracts:** `./.harness/contracts/{STACK.md, ARCHITECTURE.md, DESIGN_CURATOR.md, PRD_MODULO.md, PRD_TASKS.md, WIKI_MEMORY.md}`
 - **Sub-Agent Prompts:** `./.harness/prompts/{SA1_DESIGN.md, SA2_DESIGN.md, SA3_DESIGN.md, SA_BUILDER.md, SA_QA.md, SA_AUDITOR.md}`
 - **Memory & Rules:** `./.harness/AGENT_STATE.md`, `./.agents/handoff.md` (local), `./.harness/memory/{decisions/, lessons/, escalations/, EXEMPLARS.md, rules/}`, `./docs/wiki/index.md`, `./.harness/rules/`
+- **L3 On-Demand Maps (`dev-harness map`, never cold-start):** `./.agents/repo_map.md` (modules/routes DAG); `./.agents/harness_map.md` (**USE** in `FAST_PATH`/`MODULE_PATH` for targeted line-range rule lookups, pre-edit sensor/permission triage, or harness maintenance; **SKIP** in cold-start, `BOOTSTRAP_PATH` Gates 1–3, module discovery, or when file+lines are already known).
