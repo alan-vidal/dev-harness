@@ -1,0 +1,17 @@
+id: no-global-process-escape
+language: ts
+severity: error
+message: "Accessing process via globalThis is forbidden outside shared/config/env.ts (potential env exfiltration bypass)."
+rule:
+  any:
+    - kind: member_expression
+      pattern: globalThis.process
+    - kind: subscript_expression
+      pattern: globalThis[$KEY]
+      has:
+        kind: string
+        regex: "^[\"']process[\"']$"
+ignores:
+  - "shared/config/env.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"

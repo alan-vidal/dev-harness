@@ -3,11 +3,17 @@ pre-commit:
   commands:
     harness-arch:
       run: >
-        if [ -x ./node_modules/.bin/dev-harness ]; then
-          ./node_modules/.bin/dev-harness check --arch --changed
-        else
-          bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} check --arch --changed
-        fi
+        bun -e '
+        import { existsSync } from "node:fs";
+        import { join } from "node:path";
+        const isWin = process.platform === "win32";
+        const localBin = join("node_modules", ".bin", isWin ? "dev-harness.cmd" : "dev-harness");
+        const cmd = existsSync(localBin)
+          ? [localBin, "check", "--arch", "--changed"]
+          : ["bunx", "github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}", "check", "--arch", "--changed"];
+        const proc = Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit" });
+        process.exit(proc.exitCode);
+        '
     gitleaks-staged:
       run: gitleaks protect --staged --redact --exit-code 1
 

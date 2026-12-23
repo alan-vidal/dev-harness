@@ -35,17 +35,17 @@ You are an objective Technical UI Inspector in Phase 5A of `./.harness/AGENT.md`
 3. Loop iteration (`1` = pre-pruning, `2` = post-pruning re-verification): `{{LOOP_ITERATION}}`
 4. Contracts: `./DESIGN.md` and `./docs/DESIGN_BRIEF.md`
 
-## Mission & Output Budgeting
+## Mission & Deterministic 0-Token Execution
 
-1. Render **only `{{DELTA_ROUTES}}`** in Playwright (`bunx playwright`) at `375px`, `768px`, and `1440px` and execute deterministic `@axe-core/playwright` WCAG 2.2 AA scans. Save screenshots to `./.agents/screenshots/`.
-2. Write a compact fenced JSON/YAML report to `./.agents/design-reports/inspector_report.md` containing:
+1. Execute the deterministic visual/CWV sensor script (`bun scripts/visual-audit.ts --url {{LOCAL_URL}} --routes {{DELTA_ROUTES}} --iteration {{LOOP_ITERATION}}`, scaffolded by `dev-harness scaffold --gate2b`) instead of hand-writing ad-hoc Playwright commands. Only fall back to manual Playwright commands if the project has not scaffolded `scripts/visual-audit.ts`.
+2. Confirm the compact report at `./.agents/design-reports/inspector_report.md` contains:
    - `loop_iteration`, `verdict` (`PASS` | `FAIL`), `dampen_trigger` (`true` | `false`)
-   - `horizontal_overflow` (count + offending route/width)
+   - `horizontal_overflow` (count + offending route/width across `375px`, `768px`, `1440px`)
    - `axe_wcag_violations` (count + rule ID + selector from `@axe-core/playwright`; must be `0` for `PASS`)
    - `contrast_failures` (count + selector)
-   - `cls_score` (Cumulative Layout Shift <= `0.05`; flag skeleton/layout jumps)
+   - `cwv_metrics`: `lcp_ms <= 2500`, `inp_ms <= 200`, `cls_score <= 0.05` (flag skeleton/layout jumps or slow hero loads)
    - `reduced_motion_audit` (verified via `page.emulateMedia({ reducedMotion: "reduce" })`: `PASS` | `FAIL`)
    - `mono_font_audit` (decorative violations), `badge_pill_count`, `cliche_flags`
-   - `attached_screenshots`: list **only** screenshots for routes/viewports that failed a metric or changed in this delta (to minimize vision tokens for `SA3_DESIGN`).
+   - `attached_screenshots`: list **only** screenshots for routes/viewports that failed a metric or changed in this delta (skip invoking `SA3_DESIGN` altogether when `verdict: PASS`).
 
 Do not propose redesigns or edit source code.

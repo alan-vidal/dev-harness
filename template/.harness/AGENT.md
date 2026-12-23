@@ -16,10 +16,10 @@ orchestrated_curators:
   design_curator: ./.harness/contracts/DESIGN_CURATOR.md
 output_artifact: ./.harness/AGENT_STATE.md
 memory_artifacts:
-  handoff: ./.harness/memory/CURRENT_HANDOFF.md
-  decisions: ./.harness/memory/DECISIONS.md
+  decisions_dir: ./.harness/memory/decisions/
   exemplars: ./.harness/memory/EXEMPLARS.md
-  lessons_inbox: ./.harness/memory/lessons.jsonl
+  lessons_dir: ./.harness/memory/lessons/
+  escalations_dir: ./.harness/memory/escalations/
   scoped_rules_dir: ./.harness/memory/rules/
 subagent_prompts:
   design_phase_3_divergence: ./.harness/prompts/SA1_DESIGN.md
@@ -41,7 +41,7 @@ Routed from `./AGENTS.md` for `MODULE_PATH` and `BOOTSTRAP_PATH`. Never duplicat
 
 ### Lazy-Loading Rule (Token Economy)
 Load ONLY the contracts required by the active lane and affected layers:
-- **Always load:** `./.harness/AGENT_STATE.md` (L1) + `./.harness/memory/CURRENT_HANDOFF.md` (L2, if active) + `./.agents/repo_map.md` (run `dev-harness map` if missing). **Never** load `./docs/wiki/` at cold-start (query `./docs/wiki/index.md` on demand only).
+- **Always load:** `./.harness/AGENT_STATE.md` (L1) + local `./.agents/handoff.md` (L2, if present) + `./.agents/repo_map.md` (run `dev-harness map` if missing). **Never** load `./docs/wiki/` at cold-start (query `./docs/wiki/index.md` on demand only).
 - **Backend / Data / IAM / Events / AI tasks:** Load `STACK.md` + `ARCHITECTURE.md` (L2–L3) + matching `.harness/memory/rules/{domain,persistence,iam}.md`. **Do NOT load `DESIGN.md` or `DESIGN_CURATOR.md`.**
 - **Presentation (UI) tasks:** Load `DESIGN.md` + `DESIGN_CURATOR.md` + `DESIGN_BRIEF.md` + `.harness/memory/rules/ui.md`. **Do NOT load DB/SQL sections.**
 
@@ -90,15 +90,22 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
 
 ### Phase 5: Closed Verification Loops, Parallel Audit & Memory Update
 1. **Closed Visual Loop (ONLY if `Presentation (UI)` was touched; max 2 cycles; delta routes only):**
-   - Run `SA2_DESIGN.md` (`375/768/1440px`) -> `SA3_DESIGN.md` (strict UI write scope) -> **re-run `SA2_DESIGN.md`** to verify zero overflow/contrast regressions.
+   - Run the deterministic `0`-token visual/CWV sensor (`bun scripts/visual-audit.ts`, covering `375/768/1440px`, `@axe-core/playwright`, `LCP`, `INP`, `CLS`, `reducedMotion`) via `SA2_DESIGN.md` -> invoke `SA3_DESIGN.md` ONLY if metrics/quotas fail -> **re-run `bun scripts/visual-audit.ts`** to verify zero regressions.
    - Apply Phase 5C polish (`emil-design-eng`) to surviving UI components.
 2. **Parallel Functional & Architectural Verification (Meso-Loop, max 3 cycles):**
    - Launch **`SA_QA.md`** (black-box E2E on delta scope) and **`SA_AUDITOR.md`** (read-only diff + `dev-harness check --arch` + SQL/IAM/Error/AI checklist) **in parallel**.
-   - If either returns `FAIL`, route findings back to `SA_BUILDER.md`, record the failure episode in `./.harness/memory/lessons.jsonl`, and re-verify (max 3 cycles -> `[ESCALATION_REQUIRED]`).
-3. **Memory, Self-Learning & Atomic Commit Gate:**
-   - Regenerate `./.agents/repo_map.md` (`dev-harness map`), update `./.harness/AGENT_STATE.md` (<= 120 lines), record any architectural decisions in `DECISIONS.md` and golden patterns in `EXEMPLARS.md`, run wiki lint if domain rules changed (`WIKI_MEMORY.md`), and clear `CURRENT_HANDOFF.md`.
-   - Run `dev-harness learn` if recurring patterns (`count >= 2`) exist in `lessons.jsonl` to propose deterministic promotions (Biome / `ast-grep` / scoped rule) for human approval.
+   - If either returns `FAIL`, route findings back to `SA_BUILDER.md`, write a 1-file lesson JSON under `./.harness/memory/lessons/<slug>-<id>.json`, and re-verify (max 3 cycles -> `[ESCALATION_REQUIRED]`).
+3. **Zero-Conflict Memory, Self-Learning & Atomic Commit Gate:**
+   - Regenerate `./.agents/repo_map.md` (`dev-harness map` / `dev-harness map --wiki`), record architectural decisions as 1 file per ADR under `./.harness/memory/decisions/ADR-YYYYMMDD-<slug>.md`, update `./.harness/AGENT_STATE.md` ONLY if structural gates/config changed, and clear local `./.agents/handoff.md`.
+   - Run `dev-harness learn` if recurring patterns (`count >= 2`) exist across `./.harness/memory/lessons/` to propose deterministic promotions for human approval.
    - Present per-layer atomic Conventional Commits (`semantic-release`) and wait for explicit human approval. Recommend compacting/starting a fresh session at this clean boundary.
+
+### `INCIDENT_PATH` (Break-Glass P0 Production Outage & Security Hotfix)
+Use ONLY for active P0 outages or critical security vulnerabilities where `MODULE_PATH` latency is unacceptable:
+1. Skip `SA1`–`SA3` design ceremony and full spec authoring; confirm exact blast radius and rollback command first.
+2. Write a minimal failing reproduction test, apply the surgical fix, and run `dev-harness check --arch --changed`.
+3. If sensitive auth/infra/SQL files are touched, authorize explicitly via `dev-harness verify-diff --agent SA_BUILDER --approved-escalation INC-<NUM> --reason "<short justification>"` (automatically audited in `.harness/memory/escalations/`).
+4. **Mandatory 72h Post-Mortem Closure:** Create an ADR in `.harness/memory/decisions/ADR-YYYYMMDD-inc-<num>.md` with a `sunset_date` <= 72h tracking the permanent regression test and root-cause lesson in `.harness/memory/lessons/`.
 
 ### `REFACTOR_PATH` (Behavior-Preserving Debt Paydown & Module Splits)
 Use when splitting a module (>500 LOC service or >250 LOC compact service), removing expired feature flags, or paying down `.harness/debt-budget.json`:

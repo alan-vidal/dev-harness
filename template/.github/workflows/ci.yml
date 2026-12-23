@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   verify:
-    name: Harness, Security & Anti-Debt CI
+    name: Harness, Security, Licenses & Anti-Debt CI
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,19 +27,24 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Verify harness architecture, debt ratchet & AST rules
+      - name: Verify harness architecture, integrity, licenses & AST rules
         run: |
-          if [ -x ./node_modules/.bin/dev-harness ]; then
-            ./node_modules/.bin/dev-harness check --arch --strict
-          else
-            bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} check --arch --strict
-          fi
+          bun -e '
+          import { existsSync } from "node:fs";
+          import { join } from "node:path";
+          const localBin = join("node_modules", ".bin", process.platform === "win32" ? "dev-harness.cmd" : "dev-harness");
+          const base = existsSync(localBin) ? [localBin] : ["bunx", "github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}"];
+          const check = Bun.spawnSync([...base, "check", "--arch", "--strict", "--licenses"], { stdout: "inherit", stderr: "inherit" });
+          if (check.exitCode !== 0) process.exit(check.exitCode);
+          const sbom = Bun.spawnSync([...base, "sbom", "--out", ".agents/sbom.cdx.json"], { stdout: "inherit", stderr: "inherit" });
+          process.exit(sbom.exitCode);
+          '
 
       - name: Detect unused files, exports & dependencies (knip)
-        run: bunx knip --no-progress
+        run: bunx --no-install knip --no-progress || bunx knip@6 --no-progress
 
       - name: Check copy-paste code duplication (jscpd <= 5%)
-        run: bunx jscpd src modules shared --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts"
+        run: bunx --no-install jscpd src modules shared --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts" || bunx jscpd@4 src modules shared --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts"
 
       - name: Audit dependencies
         run: bun audit --audit-level=high

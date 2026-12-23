@@ -1,0 +1,13 @@
+id: no-dynamic-code-exec
+language: ts
+severity: error
+message: "Dynamic code execution via eval() or new Function() is forbidden (RCE / injection vector)."
+rule:
+  any:
+    - kind: call_expression
+      pattern: eval($$$ARGS)
+    - kind: new_expression
+      pattern: new Function($$$ARGS)
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
