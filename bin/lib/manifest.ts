@@ -2,6 +2,13 @@ import { join, resolve } from "node:path";
 
 export type InstallLevel = "l1" | "full";
 
+export interface TemplateFileSet {
+  governance: readonly string[];
+  project: readonly string[];
+  dirs: readonly string[];
+  deprecated: readonly string[];
+}
+
 const GOVERNANCE_FILES = [
   "AGENTS.md",
   ".harness/AGENT.md",
@@ -33,6 +40,8 @@ const GOVERNANCE_FILES = [
   ".harness/rules/no-unsafe-double-cast.yml",
   ".harness/rules/no-fetch-without-signal.yml",
   ".harness/rules/no-io-in-db-transaction.yml",
+  ".harness/rules/no-dynamic-code-exec.yml",
+  ".harness/rules/no-global-process-escape.yml",
 ] as const;
 
 const L1_GOVERNANCE_FILES = [
@@ -53,6 +62,8 @@ const L1_GOVERNANCE_FILES = [
   ".harness/rules/no-unticketed-todo.yml",
   ".harness/rules/no-unsafe-double-cast.yml",
   ".harness/rules/no-fetch-without-signal.yml",
+  ".harness/rules/no-dynamic-code-exec.yml",
+  ".harness/rules/no-global-process-escape.yml",
 ] as const;
 
 const PROJECT_FILES = [
@@ -64,10 +75,8 @@ const PROJECT_FILES = [
   "DESIGN.md",
   "docs/PRD.md",
   "docs/wiki/index.md",
-  "docs/wiki/log.md",
   "docs/wiki/glossary/security-and-motion.md",
   ".harness/AGENT_STATE.md",
-  ".harness/memory/CURRENT_HANDOFF.md",
   ".harness/memory/DECISIONS.md",
   ".harness/memory/EXEMPLARS.md",
   ".harness/memory/lessons.jsonl",
@@ -86,12 +95,11 @@ const L1_PROJECT_FILES = [
   "DESIGN.md",
   "docs/PRD.md",
   ".harness/AGENT_STATE.md",
-  ".harness/memory/CURRENT_HANDOFF.md",
   ".harness/memory/lessons.jsonl",
   ".harness/memory/rules/ui.md",
 ] as const;
 
-export const DEPRECATED_GOVERNANCE_FILES = [".harness/rules/sgconfig.yml"] as const;
+const DEPRECATED_GOVERNANCE_FILES = [".harness/rules/sgconfig.yml"] as const;
 
 const OPERATIONAL_DIRS = [
   "docs/specs",
@@ -100,6 +108,9 @@ const OPERATIONAL_DIRS = [
   "docs/raw/public",
   "docs/raw/private",
   ".harness/memory/rules",
+  ".harness/memory/decisions",
+  ".harness/memory/lessons",
+  ".harness/memory/escalations",
   ".harness/rules",
   ".agents/design",
   ".agents/design-reports",
@@ -110,6 +121,9 @@ const OPERATIONAL_DIRS = [
 const L1_OPERATIONAL_DIRS = [
   "docs/raw/private",
   ".harness/memory/rules",
+  ".harness/memory/decisions",
+  ".harness/memory/lessons",
+  ".harness/memory/escalations",
   ".harness/rules",
   ".agents/design",
   ".agents/design-reports",
@@ -117,23 +131,81 @@ const L1_OPERATIONAL_DIRS = [
   ".agents/qa-reports",
 ] as const;
 
-export function getFilesForLevel(level: InstallLevel): {
-  governance: readonly string[];
-  project: readonly string[];
-  dirs: readonly string[];
-} {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readStringArray(obj: Record<string, unknown>, key: string): string[] | null {
+  const val = obj[key];
+  if (!Array.isArray(val)) return null;
+  return val.filter((item): item is string => typeof item === "string");
+}
+
+export function getFilesForLevel(level: InstallLevel): TemplateFileSet {
   if (level === "l1") {
     return {
       governance: L1_GOVERNANCE_FILES,
       project: L1_PROJECT_FILES,
       dirs: L1_OPERATIONAL_DIRS,
+      deprecated: DEPRECATED_GOVERNANCE_FILES,
     };
   }
   return {
     governance: GOVERNANCE_FILES,
     project: PROJECT_FILES,
     dirs: OPERATIONAL_DIRS,
+    deprecated: DEPRECATED_GOVERNANCE_FILES,
   };
+}
+
+async function filterPresent(templateDir: string, paths: readonly string[]): Promise<string[]> {
+  const present: string[] = [];
+  for (const rel of paths) {
+    if (await Bun.file(join(templateDir, rel)).exists()) present.push(rel);
+  }
+  return present;
+}
+
+function parseManifestJson(raw: unknown, level: InstallLevel): TemplateFileSet | null {
+  if (!isRecord(raw)) return null;
+  const gov = readStringArray(raw, level === "l1" ? "l1Governance" : "governance");
+  const proj = readStringArray(raw, level === "l1" ? "l1Project" : "project");
+  const dirs = readStringArray(raw, level === "l1" ? "l1Dirs" : "dirs");
+  if (!gov || !proj || !dirs) return null;
+  const deprecated = readStringArray(raw, "deprecated") ?? [...DEPRECATED_GOVERNANCE_FILES];
+  return { governance: gov, project: proj, dirs, deprecated };
+}
+
+export async function loadTemplateManifest(
+  templateDir: string,
+  level: InstallLevel,
+): Promise<TemplateFileSet> {
+  const manifestFile = Bun.file(join(templateDir, "manifest.json"));
+  if (await manifestFile.exists()) {
+    try {
+      const parsed = parseManifestJson(await manifestFile.json(), level);
+      if (parsed) return parsed;
+    } catch {
+      // Fall back to filtering bundled list against templateDir.
+    }
+  }
+  const fallback = getFilesForLevel(level);
+  return {
+    governance: await filterPresent(templateDir, fallback.governance),
+    project: await filterPresent(templateDir, fallback.project),
+    dirs: fallback.dirs,
+    deprecated: fallback.deprecated,
+  };
+}
+
+export async function resolveLocalBin(rootDir: string, binName: string): Promise<string | null> {
+  const candidates =
+    process.platform === "win32" ? [`${binName}.exe`, `${binName}.cmd`, binName] : [binName];
+  for (const candidate of candidates) {
+    const abs = join(rootDir, "node_modules/.bin", candidate);
+    if (await Bun.file(abs).exists()) return abs;
+  }
+  return null;
 }
 
 export const CHECKED_FRONTMATTER_KEYS = new Set([
@@ -158,6 +230,9 @@ export const OPTIONAL_RUNTIME_ARTIFACTS = new Set([
   "STACK_ADJUSTMENT.md",
   "repo_map.md",
   "inspector_report.md",
+  "decisions",
+  "lessons",
+  "escalations",
 ]);
 
 export const LINE_BUDGETS: Readonly<Record<string, number>> = {
@@ -180,10 +255,6 @@ export const WIKI_STALE_DAYS = 180;
 
 export const PACKAGE_ROOT = resolve(import.meta.dir, "../..");
 export const TEMPLATE_DIR = join(PACKAGE_ROOT, "template");
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 export async function readManifest(): Promise<{ version: string; repoUrl: string }> {
   const pkgFile = Bun.file(join(PACKAGE_ROOT, "package.json"));

@@ -18,8 +18,10 @@ import {
 } from "./debt.ts";
 import { readAgentStateMeta } from "./frontmatter.ts";
 import { pathExists } from "./fs-ops.ts";
+import { verifyGovernanceIntegrity } from "./lifecycle.ts";
 import { COLD_START_MAX_TOKENS, getFilesForLevel, type InstallLevel } from "./manifest.ts";
 import { checkGate2BFoundations } from "./scan-sql-secrets.ts";
+import { checkTransitiveLicenses } from "./supply-chain.ts";
 import { readGitChangedAndUntrackedFiles } from "./verify-diff.ts";
 
 export interface CheckOptions {
@@ -27,6 +29,7 @@ export interface CheckOptions {
   strict?: boolean;
   changed?: boolean;
   snapshotDebt?: boolean;
+  licenses?: boolean;
 }
 
 function reportSection(label: string, passMsg: string, issues: string[], failures: string[]): void {
@@ -94,11 +97,11 @@ async function runArchSection(params: {
   level: InstallLevel;
   multitenancy: boolean;
   options: CheckOptions;
+  changedList?: string[];
   failures: string[];
 }): Promise<void> {
-  const { targetRoot, level, multitenancy, options, failures } = params;
+  const { targetRoot, level, multitenancy, options, changedList, failures } = params;
   const changed = Boolean(options.changed);
-  const changedList = changed ? await readGitChangedAndUntrackedFiles(targetRoot) : undefined;
   const arch = await checkArchitectureBoundaries(targetRoot, {
     changedFiles: changedList ? new Set(changedList) : undefined,
     multitenancy,
@@ -161,41 +164,52 @@ async function runMemoryAndWikiChecks(
 async function runCoreIntegrityChecks(
   targetRoot: string,
   level: InstallLevel,
+  changedSet: Set<string> | undefined,
   failures: string[],
 ): Promise<void> {
   const fileSet = getFilesForLevel(level);
+  if (!changedSet) {
+    reportSection(
+      "Required files",
+      `${fileSet.governance.length} governance + ${fileSet.project.length} project/memory anchors`,
+      await checkRequiredFiles(targetRoot, level),
+      failures,
+    );
+  }
   reportSection(
-    "Required files",
-    `${fileSet.governance.length} governance + ${fileSet.project.length} project/memory anchors`,
-    await checkRequiredFiles(targetRoot, level),
+    "Governance SHA-256 integrity",
+    "manifest.lock.json checksums verified",
+    await verifyGovernanceIntegrity(targetRoot, changedSet),
     failures,
   );
-  const fm = await checkFrontmatterIntegrity(targetRoot, level);
+  const fm = await checkFrontmatterIntegrity(targetRoot, level, changedSet);
   reportSection(
     "Frontmatter path integrity",
     `${fm.verified} static references verified across ${fm.audited} files`,
     fm.issues,
     failures,
   );
-  const budgets = await checkTokenBudgets(targetRoot);
-  reportSection(
-    "Token & line budgets",
-    `cold-start ~${budgets.coldStartTokens}/${COLD_START_MAX_TOKENS} tokens`,
-    budgets.issues,
-    failures,
-  );
-  reportSection(
-    ".gitignore policy",
-    ".agents/, docs/raw/private/, .env ignored; .harness/ tracked",
-    await checkGitignorePolicy(targetRoot),
-    failures,
-  );
-  reportSection(
-    "Self-learning inbox (lessons.jsonl)",
-    "valid JSONL schema",
-    await checkLessonsInbox(targetRoot),
-    failures,
-  );
+  if (!changedSet) {
+    const budgets = await checkTokenBudgets(targetRoot);
+    reportSection(
+      "Token & line budgets",
+      `cold-start ~${budgets.coldStartTokens}/${COLD_START_MAX_TOKENS} tokens`,
+      budgets.issues,
+      failures,
+    );
+    reportSection(
+      ".gitignore policy",
+      ".agents/, docs/raw/private/, .env ignored; .harness/ tracked",
+      await checkGitignorePolicy(targetRoot),
+      failures,
+    );
+    reportSection(
+      "Self-learning inbox (lessons)",
+      "valid JSON/JSONL schema",
+      await checkLessonsInbox(targetRoot),
+      failures,
+    );
+  }
 }
 
 export async function runCheck(
@@ -205,17 +219,37 @@ export async function runCheck(
 ): Promise<number> {
   const meta = await readAgentStateMeta(targetRoot);
   const level = meta.installLevel;
+  const changedList = options.changed
+    ? await readGitChangedAndUntrackedFiles(targetRoot)
+    : undefined;
+  const changedSet = changedList ? new Set(changedList) : undefined;
   console.log(`Checking dev-harness v${version} (${level}) integrity in ${targetRoot}\n`);
   const failures: string[] = [];
 
-  await runCoreIntegrityChecks(targetRoot, level, failures);
-  await runMemoryAndWikiChecks(targetRoot, version, failures);
+  await runCoreIntegrityChecks(targetRoot, level, changedSet, failures);
+  if (!changedSet) await runMemoryAndWikiChecks(targetRoot, version, failures);
+  if (options.licenses) {
+    const lic = await checkTransitiveLicenses(targetRoot);
+    reportSection(
+      "Transitive OSS license policy",
+      `${lic.scanned} package(s) compliant`,
+      lic.issues,
+      failures,
+    );
+  }
 
   const hasModules =
     (await pathExists(join(targetRoot, "modules"))) ||
     (await pathExists(join(targetRoot, "internal/modules")));
   if (options.arch || hasModules || options.snapshotDebt) {
-    await runArchSection({ targetRoot, level, multitenancy: meta.multitenancy, options, failures });
+    await runArchSection({
+      targetRoot,
+      level,
+      multitenancy: meta.multitenancy,
+      options,
+      changedList,
+      failures,
+    });
   }
 
   if (failures.length > 0) {

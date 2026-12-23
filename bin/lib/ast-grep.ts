@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { runProcess } from "./exec.ts";
-import { PACKAGE_ROOT } from "./manifest.ts";
+import { PACKAGE_ROOT, resolveLocalBin } from "./manifest.ts";
 
 export interface AstGrepResult {
   status: "pass" | "fail" | "skipped";
@@ -23,13 +23,10 @@ async function isRealAstGrepBinary(binPath: string): Promise<boolean> {
 }
 
 export async function resolveAstGrepBinary(targetRoot: string): Promise<string | null> {
-  const localCandidates = [
-    join(targetRoot, "node_modules/.bin/ast-grep"),
-    join(PACKAGE_ROOT, "node_modules/.bin/ast-grep"),
-  ];
-  for (const candidate of localCandidates) {
-    if (await Bun.file(candidate).exists()) return candidate;
-  }
+  const targetLocal = await resolveLocalBin(targetRoot, "ast-grep");
+  if (targetLocal) return targetLocal;
+  const packageLocal = await resolveLocalBin(PACKAGE_ROOT, "ast-grep");
+  if (packageLocal) return packageLocal;
 
   const astGrepPath = Bun.which("ast-grep");
   if (astGrepPath) return astGrepPath;

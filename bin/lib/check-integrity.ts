@@ -77,6 +77,7 @@ async function verifyFileReferences(params: {
 export async function checkFrontmatterIntegrity(
   targetRoot: string,
   level: InstallLevel,
+  changedFiles?: Set<string>,
 ): Promise<{ issues: string[]; audited: number; verified: number }> {
   const filesToAudit = new Set<string>([
     "AGENTS.md",
@@ -84,7 +85,6 @@ export async function checkFrontmatterIntegrity(
     "docs/PRD.md",
     ".harness/AGENT.md",
     ".harness/AGENT_STATE.md",
-    ".harness/memory/CURRENT_HANDOFF.md",
   ]);
   for (const pattern of [
     ".harness/contracts/*.md",
@@ -98,6 +98,7 @@ export async function checkFrontmatterIntegrity(
   let audited = 0;
   let verified = 0;
   for (const relFile of [...filesToAudit].sort()) {
+    if (changedFiles && !changedFiles.has(relFile)) continue;
     const file = Bun.file(join(targetRoot, relFile));
     if (!(await file.exists())) continue;
     audited += 1;
@@ -178,10 +179,9 @@ export async function checkGitignorePolicy(targetRoot: string): Promise<string[]
   return issues;
 }
 
-export async function checkLessonsInbox(targetRoot: string): Promise<string[]> {
+async function checkJsonlLessonsFile(targetRoot: string, issues: string[]): Promise<void> {
   const inboxFile = Bun.file(join(targetRoot, ".harness/memory/lessons.jsonl"));
-  if (!(await inboxFile.exists())) return [];
-  const issues: string[] = [];
+  if (!(await inboxFile.exists())) return;
   const lines = (await inboxFile.text()).replace(/\r\n/g, "\n").split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const line = (lines[i] ?? "").trim();
@@ -195,6 +195,21 @@ export async function checkLessonsInbox(targetRoot: string): Promise<string[]> {
       }
     } catch {
       issues.push(`.harness/memory/lessons.jsonl:${i + 1}: malformed JSONL record`);
+    }
+  }
+}
+
+export async function checkLessonsInbox(targetRoot: string): Promise<string[]> {
+  const issues: string[] = [];
+  await checkJsonlLessonsFile(targetRoot, issues);
+  for (const relPath of await listSortedGlob(".harness/memory/lessons/*.json", targetRoot)) {
+    try {
+      const parsed: unknown = await Bun.file(join(targetRoot, relPath)).json();
+      if (!isRecord(parsed) || typeof parsed.id !== "string" || typeof parsed.count !== "number") {
+        issues.push(`${relPath}: missing required string 'id' or numeric 'count'`);
+      }
+    } catch {
+      issues.push(`${relPath}: malformed JSON lesson record`);
     }
   }
   return issues;
