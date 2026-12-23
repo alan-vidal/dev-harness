@@ -24,7 +24,7 @@ Commands:
   uninstall [dir] [--dry-run] [--include-memory]                      Remove tracked harness files safely via manifest.lock.json
   check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses]  Validate SHA-256 integrity, arch, AST & OSS licenses
   sbom [dir] [--out <path>]                                           Generate offline CycloneDX 1.5 SBOM JSON
-  map [dir] [--wiki]                                                  Generate .agents/repo_map.md (and auto-index docs/wiki/index.md)
+  map [dir] [--wiki] [--harness] [--self]                             Generate .agents/repo_map.md & L3 .agents/harness_map.md jump index
   doctor [dir] [--strict]                                             Zero-token environment preflight (Bun, git, linter, ast-grep)
   learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
   scaffold --gate2b [dir] [--force]                                   Generate Day-0 L2 foundations (ALS, errors, resilience, shutdown, SA2, k6)
@@ -158,7 +158,11 @@ async function dispatch(
     case "sbom":
       return runGenerateSbom(target, { outPath: getFlagValue(args, "--out") });
     case "map":
-      return runMap(target, { wiki: args.includes("--wiki") });
+      return runMap(target, {
+        wiki: args.includes("--wiki"),
+        harnessOnly: args.includes("--harness"),
+        selfMode: args.includes("--self"),
+      });
     case "doctor":
       return runDoctor(target, version, { strict: args.includes("--strict") });
     case "learn":
