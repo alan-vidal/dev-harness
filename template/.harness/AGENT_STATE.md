@@ -11,6 +11,7 @@ toolchain_profile: "[bun-biome | vite-plus]"
 hosting_provider: "[pending-gate-2]"
 i18n_enabled: false
 i18n_languages: ["en"]
+multitenancy: false
 gates:
   gate_1_prd: pending
   gate_2_stack_hosting: pending

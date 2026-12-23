@@ -26,7 +26,7 @@ supported_levels:
 
 # Official Technology Stack & Engineering Contract (`.harness/contracts/STACK.md`)
 
-Single Source of Truth (SSOT) for **software engineering, runtime, security, quality budgets, and CI/CD**. Never edit this file directly; record human-approved exceptions in `./docs/STACK_ADJUSTMENT.md` (documenting: exempted rule, replacement, exact scope, and CI/skill impact).
+Single Source of Truth (SSOT) for **software engineering, runtime, security, quality budgets, and CI/CD**. Never edit this file directly; record human-approved exceptions in `./docs/STACK_ADJUSTMENT.md` (documenting: exempted rule, replacement, exact scope, CI/skill impact, and mandatory `sunset_date: "YYYY-MM-DD"` verified by `dev-harness check`).
 
 ---
 

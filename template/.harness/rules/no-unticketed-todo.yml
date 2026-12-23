@@ -1,0 +1,18 @@
+id: no-unticketed-todo
+language: typescript
+severity: error
+message: "Unticketed TODO/FIXME detected. Link an issue ID, e.g. TODO(#123): or FIXME(PROJ-42):."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: comment
+  all:
+    - regex: "\\b(?:TODO|FIXME)\\b"
+    - not:
+        regex: "\\b(?:TODO|FIXME)\\((?:#\\d+|[A-Z]{2,10}-\\d+)\\)"

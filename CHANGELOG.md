@@ -5,6 +5,17 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-23
+
+### Added
+- >1-Year production sustainability & anti-technical-debt upgrades (Waves 1–3):
+  - **Zero-downtime SQL guardrails (`DT-01`):** `verify-diff` and `check --arch` now block `RENAME COLUMN/TABLE`, `ALTER COLUMN ... TYPE`, `ADD COLUMN ... NOT NULL` without `DEFAULT`, and `CREATE INDEX` without `CONCURRENTLY` (unless `--approved-escalation`).
+  - **Debt ratchet & hard ceilings (`DT-02`):** `.harness/debt-budget.json` (`check --arch --snapshot-debt`) prevents legacy debt from growing, plus hard LOC ceilings (`>650` service, `>500` `.svelte`, `>300` `shared/`).
+  - **Code hygiene & anti-suppression (`DT-03`):** Added `no-unjustified-suppression.yml` (`@ts-ignore`, `@ts-nocheck`, unjustified `biome-ignore`), `no-unticketed-todo.yml` (`TODO(#123):`), and `knip` + `jscpd <= 5%` in `template/.github/workflows/ci.yml`.
+  - **Anti-context-rot & version pin sync (`DT-04`, `DT-06`, `DT-07`):** `check` now validates live file paths in `EXEMPLARS.md`, enforces `sunset_date` expiration on `STACK_ADJUSTMENT.md`, `DESIGN_BRIEF.md` and `shared/flags/registry.json`, detects `lefthook.yml`/`ci.yml` version drift, and advises on stale wiki (>180d) or `DECISIONS.md` (>400 lines); `update` automatically syncs `dev-harness#vX.Y.Z` pins; `learn --prune` archives promoted lessons.
+  - **`REFACTOR_PATH` & multi-module splits (`DT-08`):** Added `REFACTOR_PATH` lane in `AGENTS.md`/`AGENT.md` and `--modules a,b` support in `verify-diff`.
+  - **Production debugging, multi-tenancy & automation (`DT-05`, `DT-09`, `DT-10`, `DT-11`):** Upgraded `scaffold --gate2b` with `Error.cause`, `AsyncLocalStorage` `requestId` logger correlation, `shared/flags/registry.json`, and monthly range-partitioned `0000_audit_logs_partitioned.sql`; added `.github/dependabot.yml` (repo & template), versioned `shared/events/` check, `multitenancy: true` `tenant_id` check, and automatic route prefix grouping in `dev-harness map` (>40 routes).
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

@@ -140,6 +140,24 @@ async function ensureOperationalDirs(targetRoot: string, dirs: readonly string[]
   }
 }
 
+async function syncHarnessVersionPins(targetRoot: string, version: string): Promise<number> {
+  let updated = 0;
+  const expectedTag = `dev-harness#v${version}`;
+  for (const relPath of VERSION_STAMPED_FILES) {
+    const absPath = join(targetRoot, relPath);
+    const file = Bun.file(absPath);
+    if (!(await file.exists())) continue;
+    const text = await file.text();
+    const next = text.replace(/dev-harness#v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/g, expectedTag);
+    if (next !== text) {
+      await Bun.write(absPath, next);
+      updated += 1;
+      console.log(`  [~] ${relPath} (synced pin -> ${expectedTag})`);
+    }
+  }
+  return updated;
+}
+
 async function removeDeprecatedGovernanceFiles(targetRoot: string): Promise<number> {
   let removed = 0;
   for (const relPath of DEPRECATED_GOVERNANCE_FILES) {
@@ -289,6 +307,7 @@ export async function runUpdate(
       }
     }
     const removedCount = await removeDeprecatedGovernanceFiles(targetRoot);
+    const syncedPins = await syncHarnessVersionPins(targetRoot, version);
 
     for (const file of set.project) {
       const status = await copyFromTemplate(templateDir, file, targetRoot, false, version);
@@ -303,7 +322,7 @@ export async function runUpdate(
 
     await ensureOperationalDirs(targetRoot, set.dirs);
     console.log(
-      `\nDone: ${updatedCount} updated, ${createdCount} created/restored, ${removedCount} removed, ${preservedCount} preserved.`,
+      `\nDone: ${updatedCount + syncedPins} updated, ${createdCount} created/restored, ${removedCount} removed, ${preservedCount} preserved.`,
     );
   } finally {
     await cleanup();

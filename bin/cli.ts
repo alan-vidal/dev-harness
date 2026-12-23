@@ -18,13 +18,13 @@ Usage:
 
 Commands:
   install [--level l1|full]              Install governance engine (lightweight l1 or full L2/L3)
-  update [--local] [--ref <tag|sha>]     Refresh governance files & prune deprecated rules
-  check [dir] [--arch] [--strict] [--changed]  Validate integrity, budgets, boundaries & AST rules
+  update [--local] [--ref <tag|sha>]     Refresh governance files, sync hook/CI pins & prune deprecated rules
+  check [dir] [--arch] [--strict] [--changed] [--snapshot-debt]  Validate integrity, anti-rot, ratchet & AST
   map [dir]                              Generate compact .agents/repo_map.md (facades, routes, DAG)
   doctor [dir] [--strict]                Zero-token environment preflight (Bun, git, linter, ast-grep)
-  learn [dir]                            Analyze .harness/memory/lessons.jsonl for promotion candidates
-  scaffold --gate2b [dir] [--force]      Generate Day-0 L2 foundations (env, logger, errors, auth, hooks)
-  verify-diff [dir] --agent <ID> [--module <m>] [--approved-escalation]  Enforce write scope & SQL safety
+  learn [dir] [--prune]                  Analyze lessons.jsonl & archive promoted lessons
+  scaffold --gate2b [dir] [--force]      Generate Day-0 L2 foundations (ALS logger, Error.cause, flags, audit SQL)
+  verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation]  Enforce scope & zero-downtime SQL
   --version, -v                          Show CLI version
   --help, -h                             Show this help message
 `);
@@ -45,8 +45,19 @@ function parseLevel(raw: string | undefined): InstallLevel | undefined {
   throw new Error(`Invalid --level '${raw}'. Expected l1, l2, l3, or full.`);
 }
 
+function parseModulesFlag(args: string[]): string[] | undefined {
+  const multi = getFlagValue(args, "--modules");
+  const single = getFlagValue(args, "--module");
+  const raw = multi ?? single;
+  if (!raw) return undefined;
+  return raw
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0);
+}
+
 function resolveTargetDir(args: string[], command: string): string {
-  const valueFlags = new Set(["--ref", "--agent", "--files", "--module", "--level"]);
+  const valueFlags = new Set(["--ref", "--agent", "--files", "--module", "--modules", "--level"]);
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? "";
     if (arg === command) continue;
@@ -83,6 +94,7 @@ async function dispatch(
         arch: args.includes("--arch"),
         strict: args.includes("--strict"),
         changed: args.includes("--changed"),
+        snapshotDebt: args.includes("--snapshot-debt"),
       });
     case "map":
       return runMap(resolveTargetDir(args, "map"));
@@ -91,7 +103,7 @@ async function dispatch(
         strict: args.includes("--strict"),
       });
     case "learn":
-      return runLearn(resolveTargetDir(args, "learn"));
+      return runLearn(resolveTargetDir(args, "learn"), { prune: args.includes("--prune") });
     case "scaffold":
       if (!args.includes("--gate2b")) {
         console.error("Error: scaffold currently supports `--gate2b`");
@@ -109,7 +121,7 @@ async function dispatch(
       const filesRaw = getFlagValue(args, "--files");
       return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
         agent,
-        module: getFlagValue(args, "--module"),
+        modules: parseModulesFlag(args),
         files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
         approvedEscalation: args.includes("--approved-escalation"),
       });

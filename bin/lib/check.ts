@@ -6,6 +6,13 @@ import {
   scanSecretsInFiles,
 } from "./arch-scan.ts";
 import { runAstGrepScan } from "./ast-grep.ts";
+import {
+  checkExemplarsIntegrity,
+  checkHarnessVersionDrift,
+  checkMemoryFreshness,
+  checkSunsetDates,
+  evaluateDebtRatchet,
+} from "./debt.ts";
 import { detectInstalledLevel, evaluateGitignoreDirectoryStatus, pathExists } from "./fs-ops.ts";
 import {
   CHECKED_FRONTMATTER_KEYS,
@@ -28,6 +35,7 @@ export interface CheckOptions {
   arch: boolean;
   strict?: boolean;
   changed?: boolean;
+  snapshotDebt?: boolean;
 }
 
 const L1_OPTIONAL_OMITTED_REFS = new Set([
@@ -120,6 +128,12 @@ function shouldSkipReference(rawPath: string, level: InstallLevel): boolean {
   const base = basename(candidate);
   if (OPTIONAL_RUNTIME_ARTIFACTS.has(base)) return true;
   return level === "l1" && L1_OPTIONAL_OMITTED_REFS.has(base);
+}
+
+async function isMultitenancyEnabled(targetRoot: string): Promise<boolean> {
+  const stateFile = Bun.file(join(targetRoot, ".harness/AGENT_STATE.md"));
+  if (!(await stateFile.exists())) return false;
+  return /^multitenancy:\s*true\b/m.test(await stateFile.text());
 }
 
 async function checkRequiredFiles(targetRoot: string, level: InstallLevel): Promise<string[]> {
@@ -322,28 +336,51 @@ function reportSection(label: string, passMsg: string, issues: string[], failure
 async function runArchSection(
   targetRoot: string,
   level: InstallLevel,
-  strict: boolean,
-  changed: boolean,
+  options: CheckOptions,
   failures: string[],
 ): Promise<void> {
+  const changed = Boolean(options.changed);
   const changedList = changed ? await readGitChangedAndUntrackedFiles(targetRoot) : undefined;
   const changedSet = changedList ? new Set(changedList) : undefined;
-  const arch = await checkArchitectureBoundaries(targetRoot, { changedFiles: changedSet });
-  const label = changed
-    ? "Architecture boundaries (--arch --changed)"
-    : "Architecture boundaries (--arch)";
-  reportSection(
-    label,
-    `${arch.scannedFiles} source file(s) verified, DAG acyclic`,
-    arch.issues,
-    failures,
-  );
+  const multitenancy = await isMultitenancyEnabled(targetRoot);
 
+  const arch = await checkArchitectureBoundaries(targetRoot, {
+    changedFiles: changedSet,
+    multitenancy,
+  });
   const gate2bWarnings =
     level === "full" && (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists())
       ? await checkGate2BFoundations(targetRoot)
       : [];
   const allWarnings = [...arch.warnings, ...gate2bWarnings];
+
+  const ratchet = await evaluateDebtRatchet(
+    targetRoot,
+    { archIssues: arch.issues.length, softWarnings: allWarnings.length },
+    Boolean(options.snapshotDebt),
+  );
+
+  // When a debt-budget ratchet exists (or is snapshotted), enforce ceiling instead of raw legacy count.
+  const hasBudgetFile = await Bun.file(join(targetRoot, ".harness/debt-budget.json")).exists();
+  const label = changed
+    ? "Architecture boundaries (--arch --changed)"
+    : "Architecture boundaries (--arch)";
+  if (hasBudgetFile && !changed) {
+    reportSection(
+      "Debt ratchet (.harness/debt-budget.json)",
+      ratchet.message ?? "active",
+      ratchet.issues,
+      failures,
+    );
+  } else {
+    reportSection(
+      label,
+      `${arch.scannedFiles} source file(s) verified, DAG acyclic`,
+      arch.issues,
+      failures,
+    );
+  }
+
   if (allWarnings.length > 0) {
     console.log(
       `  [WARN] Soft architecture, Gate 2B & caching warnings (${allWarnings.length} item(s))`,
@@ -351,7 +388,7 @@ async function runArchSection(
     for (const warn of allWarnings) console.log(`         - ${warn}`);
   }
 
-  const sgResult = await runAstGrepScan(targetRoot, strict, changedList);
+  const sgResult = await runAstGrepScan(targetRoot, Boolean(options.strict), changedList);
   if (sgResult.status === "pass") {
     console.log("  [PASS] ast-grep YAML rules (.harness/sgconfig.yml)");
   } else if (sgResult.status === "fail") {
@@ -404,6 +441,26 @@ export async function runCheck(
     failures,
   );
 
+  const antiRotIssues = [
+    ...(await checkExemplarsIntegrity(targetRoot)),
+    ...(await checkSunsetDates(targetRoot)),
+    ...(await checkHarnessVersionDrift(targetRoot, version)),
+  ];
+  reportSection(
+    "Anti-context-rot, sunset dates & version drift",
+    "EXEMPLARS valid, 0 expired exceptions/flags, pins aligned",
+    antiRotIssues,
+    failures,
+  );
+
+  const freshnessWarnings = await checkMemoryFreshness(targetRoot);
+  if (freshnessWarnings.length > 0) {
+    console.log(
+      `  [WARN] Memory freshness & archive advisories (${freshnessWarnings.length} item(s))`,
+    );
+    for (const warn of freshnessWarnings) console.log(`         - ${warn}`);
+  }
+
   if (await pathExists(join(targetRoot, "docs/wiki"))) {
     const wiki = await checkWikiIntegrity(targetRoot);
     reportSection(
@@ -417,14 +474,8 @@ export async function runCheck(
   const hasModules =
     (await pathExists(join(targetRoot, "modules"))) ||
     (await pathExists(join(targetRoot, "internal/modules")));
-  if (options.arch || hasModules) {
-    await runArchSection(
-      targetRoot,
-      level,
-      Boolean(options.strict),
-      Boolean(options.changed),
-      failures,
-    );
+  if (options.arch || hasModules || options.snapshotDebt) {
+    await runArchSection(targetRoot, level, options, failures);
   }
 
   if (failures.length > 0) {

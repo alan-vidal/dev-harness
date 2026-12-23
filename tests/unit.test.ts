@@ -11,6 +11,13 @@ import {
 } from "../bin/lib/arch-scan.ts";
 import { resolveAstGrepBinary, runAstGrepScan } from "../bin/lib/ast-grep.ts";
 import { extractFrontmatterReferences, runCheck } from "../bin/lib/check.ts";
+import {
+  checkExemplarsIntegrity,
+  checkHarnessVersionDrift,
+  checkMemoryFreshness,
+  checkSunsetDates,
+  evaluateDebtRatchet,
+} from "../bin/lib/debt.ts";
 import { runDoctor } from "../bin/lib/doctor.ts";
 import {
   ensureMandatoryGitignoreEntries,
@@ -370,7 +377,7 @@ describe("dev-harness in-process unit & security verification", () => {
     expect(
       await runVerifyDiff(l2Dir, {
         agent: "SA_BUILDER",
-        module: "tags",
+        modules: ["tags"],
         files: ["modules/billing/service.ts"],
         diffText: "",
       }),
@@ -378,7 +385,7 @@ describe("dev-harness in-process unit & security verification", () => {
     expect(
       await runVerifyDiff(l2Dir, {
         agent: "SA_BUILDER",
-        module: "tags",
+        modules: ["tags"],
         files: ["modules/tags/service.ts", "package.json", "drizzle.config.ts"],
         diffText: "",
       }),
@@ -414,5 +421,120 @@ describe("dev-harness in-process unit & security verification", () => {
     await runUpdate(upDir, "0.2.0", "https://example.invalid/repo.git", { forceLocal: true });
     expect(await Bun.file(join(upDir, ".harness/rules/sgconfig.yml")).exists()).toBe(false);
     expect(await runCheck(upDir, "0.2.0", { arch: true, strict: true })).toBe(0);
+  });
+
+  test("Anti-debt Waves 1-3 (SR-01..SR-05): zero-downtime SQL, hard ceilings, ratchet, EXEMPLARS, sunset_date, version sync, REFACTOR_PATH --modules, learn --prune, and ALS/Error.cause scaffold", async () => {
+    const dir = await createTempDir("anti-debt-sr");
+    await runInstall(dir, "0.3.0");
+    await runScaffoldGate2B(dir);
+
+    // SR-05: scaffold includes AsyncLocalStorage, Error.cause, flags registry, partitioned audit_logs, and dependabot.yml
+    expect(await Bun.file(join(dir, ".github/dependabot.yml")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, "shared/logger/index.ts")).text()).toContain(
+      "AsyncLocalStorage",
+    );
+    expect(await Bun.file(join(dir, "shared/errors/app-error.ts")).text()).toContain(
+      "cause?: unknown",
+    );
+    expect(
+      await Bun.file(
+        join(dir, "shared/database/migrations/0000_audit_logs_partitioned.sql"),
+      ).exists(),
+    ).toBe(true);
+
+    // SR-01: Zero-downtime SQL check (RENAME COLUMN + ADD COLUMN NOT NULL without DEFAULT)
+    await Bun.write(
+      join(dir, "shared/database/migrations/0010_bad.sql"),
+      "ALTER TABLE orders RENAME COLUMN a TO b;\nALTER TABLE orders ADD COLUMN tax numeric NOT NULL;\n",
+    );
+    expect(
+      await runVerifyDiff(dir, {
+        agent: "SA_BUILDER",
+        modules: ["orders"],
+        files: ["shared/database/migrations/0010_bad.sql"],
+        diffText: "+ALTER TABLE orders RENAME COLUMN a TO b;",
+      }),
+    ).toBe(1);
+
+    // SR-04: Cross-module split passes with --modules billing,invoicing
+    expect(
+      await runVerifyDiff(dir, {
+        agent: "SA_BUILDER",
+        modules: ["billing", "invoicing"],
+        files: ["modules/billing/index.ts", "modules/invoicing/index.ts"],
+        diffText: "+export const split = 1;",
+      }),
+    ).toBe(0);
+
+    // SR-02: Hard ceilings, @ts-ignore, unticketed TODO, unversioned event, multitenancy tenant_id, and debt ratchet
+    await mkdir(join(dir, "modules/billing/application"), { recursive: true });
+    await mkdir(join(dir, "modules/billing/infrastructure"), { recursive: true });
+    await mkdir(join(dir, "shared/events"), { recursive: true });
+    await mkdir(join(dir, "shared/utils"), { recursive: true });
+    await Bun.write(
+      join(dir, "modules/billing/application/god.ts"),
+      `// @ts-ignore quick\n// TODO: fix someday\n${"// pad\n".repeat(660)}`,
+    );
+    await Bun.write(join(dir, "shared/utils/big.ts"), "// util\n".repeat(310));
+    await Bun.write(
+      join(dir, "shared/events/order.ts"),
+      "export interface OrderCreated { id: string; }\n",
+    );
+    await Bun.write(
+      join(dir, "modules/billing/infrastructure/schema.ts"),
+      "export const t = { created_at: 1, updated_at: 1 };\n",
+    );
+    const arch = await checkArchitectureBoundaries(dir, { multitenancy: true });
+    const text = arch.issues.join("\n");
+    expect(text).toContain("RENAME COLUMN/TABLE");
+    expect(text).toContain("ADD COLUMN ... NOT NULL without DEFAULT");
+    expect(text).toContain("@ts-ignore/@ts-nocheck");
+    expect(text).toContain("unticketed TODO/FIXME");
+    expect(text).toContain("exceeds hard service ceiling (650 LOC)");
+    expect(text).toContain("exceeds hard shared/ ceiling (300 LOC)");
+    expect(text).toContain("must declare a 'version' field");
+    expect(text).toContain("multi-tenant project requires 'tenant_id'");
+
+    const snap = await evaluateDebtRatchet(dir, { archIssues: 5, softWarnings: 2 }, true);
+    expect(snap.issues).toEqual([]);
+    const regressed = await evaluateDebtRatchet(dir, { archIssues: 6, softWarnings: 2 }, false);
+    expect(regressed.issues[0]).toContain("Debt ratchet violated");
+
+    // SR-03: Broken EXEMPLARS, expired sunset_date, version drift & update pin sync, learn --prune
+    await Bun.write(
+      join(dir, ".harness/memory/EXEMPLARS.md"),
+      "---\nname: ex\n---\n| Domain | `modules/deleted/domain/x.ts` | old |\n",
+    );
+    expect((await checkExemplarsIntegrity(dir))[0]).toContain("stale golden pointer");
+
+    await Bun.write(join(dir, "docs/STACK_ADJUSTMENT.md"), '---\nsunset_date: "2024-01-01"\n---\n');
+    await Bun.write(
+      join(dir, "shared/flags/registry.json"),
+      JSON.stringify({ flags: [{ name: "old_flag", owner: "eng", sunset_date: "2024-06-01" }] }),
+    );
+    const expired = await checkSunsetDates(dir, "2026-12-23");
+    expect(expired.length).toBe(2);
+
+    await Bun.write(
+      join(dir, "lefthook.yml"),
+      "run: bunx github:alan-vidal/dev-harness#v0.1.0 check\n",
+    );
+    expect((await checkHarnessVersionDrift(dir, "0.3.0"))[0]).toContain(
+      "drifts from installed harness",
+    );
+    await runUpdate(dir, "0.3.0", "https://example.invalid/repo.git", { forceLocal: true });
+    expect(await checkHarnessVersionDrift(dir, "0.3.0")).toEqual([]);
+
+    await Bun.write(
+      join(dir, ".harness/memory/DECISIONS.md"),
+      `---\nname: d\n---\n${"line\n".repeat(420)}`,
+    );
+    await Bun.write(
+      join(dir, ".harness/memory/lessons.jsonl"),
+      `${Array.from({ length: 12 }, (_, i) => JSON.stringify({ id: `P-${i}`, layer: "ui", trigger: "t", anti_pattern: "a", pattern: "p", count: 3, status: "promoted", promotion_target: "ast-grep" })).join("\n")}\n`,
+    );
+    expect((await checkMemoryFreshness(dir, "2026-12-23")).length).toBeGreaterThanOrEqual(2);
+    expect(await runLearn(dir, { prune: true })).toBe(0);
+    expect(await Bun.file(join(dir, ".harness/memory/lessons.archive.jsonl")).exists()).toBe(true);
   });
 });
