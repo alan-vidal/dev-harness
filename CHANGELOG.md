@@ -5,6 +5,26 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-23
+
+### Added
+- **3 new `ast-grep` static code-quality rules (`Q-06`):**
+  - `.harness/rules/no-unsafe-double-cast.yml` (blocks `as unknown as` / `as any as` type escapes).
+  - `.harness/rules/no-fetch-without-signal.yml` (requires explicit `AbortSignal`/timeout options on `fetch()`).
+  - `.harness/rules/no-io-in-db-transaction.yml` (blocks external `fetch()` calls inside `db.transaction(...)`).
+- **Canonical Gate 2B HTTP/action wrappers (`Q-06`):** `dev-harness scaffold --gate2b` now scaffolds `shared/errors/wrappers.ts` (`runAction`, `runApiHandler`, `guarded`) and `checkGate2BFoundations` verifies its presence; `shared/errors/pg-error.ts` now uses safe runtime field narrowing instead of `as PgLikeError`.
+- **Dead-code & unused-export enforcement (`Q-05`):** Added `knip` (`knip.json`, `bun run knip`) to local scripts, `.github/workflows/ci.yml`, and `.github/workflows/release.yml`, and updated `tsconfig.json` `types` from unlisted `bun-types` to `bun`.
+- **Bounded subprocess runner (`Q-01`):** Added `bin/lib/exec.ts` (`runProcess` with default `15s` timeout + `proc.kill()` cleanup) used by all CLI subprocess invocations (`ast-grep.ts`, `git-ref.ts`, `verify-diff.ts`).
+
+### Changed
+- **Modularized CLI internals (`Q-02`, `Q-03`, `Q-04`):**
+  - Split `arch-scan.ts` (597 LOC) into focused `<= 276 LOC` modules (`arch-scan.ts`, `scan-ts.ts`, `scan-ts-hygiene.ts`, `scan-go.ts`, `scan-sql-secrets.ts`), split `check.ts` (`check.ts` + `check-integrity.ts`), extracted `git-ref.ts` from `fs-ops.ts`, and extracted `scaffold-templates.ts` from `scaffold.ts`.
+  - Unified YAML frontmatter and `AGENT_STATE.md` metadata parsing in `bin/lib/frontmatter.ts` across `check.ts`, `verify-diff.ts`, `doctor.ts`, and `fs-ops.ts`.
+  - Replaced all unvalidated JSON `as ...` casts in `bin/lib/` (`manifest.ts`, `debt.ts`, `learn.ts`, `check-integrity.ts`) with runtime type guards, eliminated boolean flag parameters in favor of typed options objects, and injected deterministic dates (`now?: Date` / `todayIso?: string`) in `map.ts` and `debt.ts`.
+  - Migrated `biome.json` to Biome 2.6 schema (0 `DEPRECATED` infos).
+- **Hardened error visibility (`Q-01`):** `verify-diff` now fails explicitly when Git is unavailable/corrupt instead of silently returning `[]` -> `PASS` (while properly handling unborn `HEAD` repositories); `pathExists` only suppresses `ENOENT` and rethrows permission/filesystem errors; `git-ref.ts` executes remote git commands from `tmpdir()` to avoid broken parent worktree `.git` interference.
+- **Atomic unit tests & >94% coverage (`Q-05`):** Split monolithic tests into focused `<= 40 LOC` test blocks across `tests/unit.test.ts` and `tests/unit-governance.test.ts` (35/35 passing, 94.42% line coverage in `bin/lib/`).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

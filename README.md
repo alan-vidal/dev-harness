@@ -34,7 +34,7 @@
 bunx github:alan-vidal/dev-harness install [--level l1|full]
 
 # Refresh governance files & ast-grep rules from latest SemVer tag or pinned --ref <tag|sha>
-bunx github:alan-vidal/dev-harness update [--ref v0.2.0]
+bunx github:alan-vidal/dev-harness update [--ref v0.4.0]
 
 # Validate integrity, anti-rot (EXEMPLARS/sunset_date/drift), debt ratchet, and architecture/AST
 # Add `--changed` for brownfield PRs or `--snapshot-debt` to lock .harness/debt-budget.json ceiling
@@ -49,7 +49,7 @@ bunx github:alan-vidal/dev-harness doctor --strict
 # Inspect .harness/memory/lessons.jsonl for promotion candidates and archive promoted lessons
 bunx github:alan-vidal/dev-harness learn [--prune]
 
-# Scaffold minimal Day-0 Gate 2B foundations (ALS logger, Error.cause, auth context, flags registry, partitioned audit SQL)
+# Scaffold minimal Day-0 Gate 2B foundations (ALS logger, Error.cause, runAction/runApiHandler/guarded wrappers, auth context, flags registry, partitioned audit SQL)
 bunx github:alan-vidal/dev-harness scaffold --gate2b
 
 # Enforce sub-agent write_permissions (incl. untracked files & --modules a,b) and zero-downtime SQL guardrails
@@ -71,7 +71,7 @@ bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <mod
 │   ├── contracts/                   # [OVERWRITTEN] ARCHITECTURE, STACK, DESIGN_CURATOR, PRD_MODULO, PRD_TASKS, WIKI_MEMORY
 │   ├── prompts/                     # [OVERWRITTEN] SA1_DESIGN, SA2_DESIGN, SA3_DESIGN, SA_BUILDER, SA_QA, SA_AUDITOR
 │   ├── memory/                      # [PRESERVED] CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/
-│   └── rules/                       # [OVERWRITTEN] 9 ast-grep YAML rules (empty-catch, raw-env, deep-import, console, rbac, svelte-barrel, unsafe-html, sql-interp, cache-keys)
+│   └── rules/                       # [OVERWRITTEN] 15 ast-grep YAML rules (security, boundaries, timeouts, tx I/O, double-cast, anti-suppression, debt)
 └── .agents/                         # [HIDDEN | .gitignore] repo_map.md, skills/, design/, screenshots/, qa-reports/
 ```
 
@@ -80,5 +80,5 @@ bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <mod
 ## Local Development & Tests
 
 ```bash
-bun test
+bun run lint && bun run typecheck && bun run knip && bun test --coverage
 ```
