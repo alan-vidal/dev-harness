@@ -20,7 +20,12 @@ import {
   pickHighestSemverTag,
   resolveUpdateTemplateDir,
 } from "../bin/lib/git-ref.ts";
-import { readManifest } from "../bin/lib/manifest.ts";
+import { generateHarnessMap } from "../bin/lib/harness-map.ts";
+import {
+  extractMarkdownSectionRanges,
+  parseAstGrepRuleSummary,
+} from "../bin/lib/harness-map-parse.ts";
+import { PACKAGE_ROOT, readManifest } from "../bin/lib/manifest.ts";
 import { extractGoImports } from "../bin/lib/scan-go.ts";
 import { extractTsImports } from "../bin/lib/scan-ts.ts";
 import { hasUnsanitizedSvelteHtml } from "../bin/lib/scan-ts-hygiene.ts";
@@ -322,5 +327,70 @@ describe("dev-harness core runtime, AST rules & security unit tests", () => {
     );
     expect(lists.writePermissions).toEqual(["./src/**"]);
     expect(lists.forbiddenWrites).toEqual(["./.harness/**"]);
+  });
+
+  test("harness-map: extracts real Markdown section ranges (ignoring fences) & AST rule metadata", async () => {
+    const sample = [
+      "# Top",
+      "## 1. Real Section",
+      "```md",
+      "## Fake Heading Inside Fence",
+      "```",
+      "### 1.1 Subtopic",
+      "body",
+      "## 2. Second",
+      "end",
+    ].join("\n");
+    const ranges = extractMarkdownSectionRanges(sample);
+    expect(ranges.map((r) => [r.startLine, r.endLine])).toEqual([
+      [2, 7],
+      [6, 7],
+      [8, 9],
+    ]);
+    for (const r of ranges) expect(r.startLine).toBeLessThanOrEqual(r.endLine);
+
+    const rule = parseAstGrepRuleSummary(
+      "id: no-demo\nlanguage: typescript\nfiles:\n  - src/**/*.ts\nrule:\n  kind: call\n",
+    );
+    expect(rule).toEqual({ id: "no-demo", language: "ts", files: ["src/**/*.ts"] });
+  });
+
+  test("harness-map: generates compact <=700-token map with verified line ranges & --self graph", async () => {
+    const dir = await createTempDir("harness-map");
+    await runInstall(dir, "1.0.0");
+
+    const res = await generateHarnessMap(dir, { now: new Date("2026-12-23T00:00:00Z") });
+    expect(res.tokens).toBeLessThanOrEqual(700);
+    expect(res.subagents).toBe(6);
+    expect(res.rules).toBe(17);
+
+    const mapText = await Bun.file(res.outputPath).text();
+    expect(mapText).toContain("L3 on-demand");
+    expect(mapText).toContain("SA_BUILDER");
+    const archLines = (await Bun.file(join(dir, ".harness/contracts/ARCHITECTURE.md")).text())
+      .replace(/\r\n/g, "\n")
+      .split("\n");
+    const archRow = mapText.split("\n").find((l) => l.startsWith("|c/ARCHITECTURE.md|")) ?? "";
+    for (const match of archRow.matchAll(/:(\d+)-(\d+)/g)) {
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      expect(start).toBeLessThanOrEqual(end);
+      expect(archLines[start - 1]).toMatch(/^#{2,3}\s+/);
+    }
+
+    const selfDir = await createTempDir("harness-map-self");
+    await mkdir(join(selfDir, "bin/lib"), { recursive: true });
+    await Bun.write(
+      join(selfDir, "bin/lib/manifest.ts"),
+      'export const p = ".harness/AGENT.md";\n',
+    );
+    await runInstall(join(selfDir, "template"), "1.0.0");
+    const selfRes = await generateHarnessMap(selfDir, {
+      now: new Date("2026-12-23T00:00:00Z"),
+      selfMode: true,
+    });
+    expect(selfRes.selfMode).toBe(true);
+    expect(await Bun.file(selfRes.outputPath).text()).toContain("Meta-Repo CLI Graph");
+    expect(PACKAGE_ROOT.length).toBeGreaterThan(0);
   });
 });
