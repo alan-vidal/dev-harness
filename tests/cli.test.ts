@@ -455,4 +455,28 @@ describe("dev-harness CLI", () => {
       "Circular module dependency: go:billing -> go:orders -> go:billing",
     );
   });
+
+  test("map --harness generates compact .agents/harness_map.md (<=700 tokens) without breaking cold-start budget", async () => {
+    const dir = await createTempDir("harness-map-cli");
+    await runCli(["install"], dir);
+
+    const mapRes = await runCli(["map", "--harness"], dir);
+    expect(mapRes.exitCode).toBe(0);
+    expect(mapRes.stdout).toContain("Generated .agents/harness_map.md");
+
+    const mapFile = Bun.file(join(dir, ".agents/harness_map.md"));
+    expect(await mapFile.exists()).toBe(true);
+    const content = await mapFile.text();
+    expect(Math.ceil(content.length / 4)).toBeLessThanOrEqual(700);
+    expect(content).toContain("c/ARCHITECTURE.md");
+    expect(content).toContain("SA_BUILDER");
+    expect(content).toContain("17 ast-grep");
+
+    const agentsLines = (await Bun.file(join(dir, "AGENTS.md")).text()).split("\n").length;
+    expect(agentsLines).toBeLessThanOrEqual(60);
+
+    const checkRes = await runCli(["check", "--arch", "--strict"], dir);
+    expect(checkRes.exitCode).toBe(0);
+    expect(checkRes.stdout).toContain("Result: PASS");
+  });
 });
