@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { checkArchitectureBoundaries, detectModuleCycles } from "../bin/lib/arch-scan.ts";
 import { resolveAstGrepBinary, runAstGrepScan } from "../bin/lib/ast-grep.ts";
 import { runCheck } from "../bin/lib/check.ts";
@@ -94,7 +95,7 @@ describe("dev-harness core runtime, AST rules & security unit tests", () => {
     expect(committed.exitCode).toBe(0);
     await runProcess(["git", "tag", "v0.4.0"], { cwd: repo });
     const sha = (await runProcess(["git", "rev-parse", "HEAD"], { cwd: repo })).stdout.trim();
-    const repoUrl = `file://${repo}`;
+    const repoUrl = pathToFileURL(repo).href;
 
     const byTag = await resolveUpdateTemplateDir(repoUrl, { forceLocal: false });
     expect(byTag.sourceLabel).toContain("v0.4.0");
@@ -264,9 +265,21 @@ describe("dev-harness core runtime, AST rules & security unit tests", () => {
         agent: "SA_BUILDER",
         files: ["shared/auth/context.ts"],
         diffText: "+export const x = 1;",
-        approvedEscalation: true,
+        approvedEscalation: "INC-101",
+        reason: "Emergency session token hotfix",
       }),
     ).toBe(0);
+    expect(await Bun.file(join(dir, ".harness/memory/escalations/INC-101.json")).exists()).toBe(
+      true,
+    );
+    expect(
+      await runVerifyDiff(dir, {
+        agent: "SA_BUILDER",
+        files: ["shared/auth/context.ts"],
+        diffText: "+export const x = 1;",
+        approvedEscalation: "not-a-ticket",
+      }),
+    ).toBe(1);
   });
 
   test("Q-01: verify-diff handles unborn HEAD git repository cleanly", async () => {

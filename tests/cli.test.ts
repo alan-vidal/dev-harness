@@ -49,7 +49,8 @@ describe("dev-harness CLI", () => {
     expect(await Bun.file(join(dir, ".harness/AGENT_STATE.md")).exists()).toBe(true);
     expect(await Bun.file(join(dir, ".harness/prompts/SA_BUILDER.md")).exists()).toBe(true);
     expect(await Bun.file(join(dir, ".harness/prompts/SA_AUDITOR.md")).exists()).toBe(true);
-    expect(await Bun.file(join(dir, ".harness/memory/CURRENT_HANDOFF.md")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".harness/manifest.lock.json")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, "CLAUDE.md")).exists()).toBe(true);
     expect(await Bun.file(join(dir, ".harness/sgconfig.yml")).exists()).toBe(true);
     expect(await Bun.file(join(dir, "lefthook.yml")).exists()).toBe(true);
     expect(await Bun.file(join(dir, ".github/workflows/ci.yml")).exists()).toBe(true);
@@ -75,9 +76,7 @@ describe("dev-harness CLI", () => {
     expect(await Bun.file(join(dir, ".harness/memory/DECISIONS.md")).text()).toBe(
       "# Kept Decision\n",
     );
-    expect(await Bun.file(join(dir, "AGENTS.md")).text()).toContain(
-      "Three-Lane Layer-Aware Triage Gate",
-    );
+    expect(await Bun.file(join(dir, "AGENTS.md")).text()).toContain("Layer-Aware Triage Gate");
   });
 
   test("check fails on line budget overflow and forbidden .gitignore rule", async () => {
