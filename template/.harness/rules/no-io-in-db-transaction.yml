@@ -1,0 +1,18 @@
+id: no-io-in-db-transaction
+language: typescript
+severity: error
+message: "Never perform external HTTP fetch() inside db.transaction(...). Emit a domain event or run I/O outside the DB lock."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: call_expression
+  regex: "\\.transaction\\s*\\("
+  has:
+    stopBy: end
+    kind: call_expression
+    pattern: fetch($$$ARGS)
