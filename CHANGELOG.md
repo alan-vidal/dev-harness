@@ -5,6 +5,30 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-23
+
+First General Availability (GA) release graduating `dev-harness` from solo-dev `v0.x` pre-release to a multi-team, multi-IDE, multi-OS, enterprise-hardened engineering governance platform (Waves 1–3 of the 10-Dimension Systemic Audit).
+
+### BREAKING CHANGES
+- **`verify-diff --approved-escalation <TICKET-ID>`:** Replaced bare boolean `--approved-escalation` with a required ticket ID (`INC-123`, `#42`, `SEC-9`, plus optional `--reason "..."`) that writes an immutable audit record under `.harness/memory/escalations/<ticket>.json`.
+- **Zero-Conflict Multi-Dev Memory Topology:** Ephemeral per-developer session handoffs moved from Git-tracked `.harness/memory/CURRENT_HANDOFF.md` to gitignored `.agents/handoff.md` (automatically migrated during `dev-harness update`), and `AGENT_STATE.md` no longer stores volatile per-session `active_work`/`last_commit` fields. ADRs and lessons now use append-by-file directories (`.harness/memory/decisions/`, `.harness/memory/lessons/`) for zero parallel-PR merge conflicts (legacy `DECISIONS.md` and `lessons.jsonl` remain readable for backward compatibility).
+- **SHA-256 Governance Integrity Lockfile:** `install` and `update` now generate `.harness/manifest.lock.json`; `dev-harness check` fails immediately on tampered `.harness/rules/**`, `.harness/contracts/**`, or `.harness/prompts/**`.
+
+### Added
+- **Wave 1 — Adversarial Hardening, Multi-IDE Shims & OS/Offline Portability:**
+  - 2 new `ast-grep` anti-injection/exfiltration rules: `no-dynamic-code-exec.yml` (`eval`/`new Function`) and `no-global-process-escape.yml` (`globalThis.process` / `globalThis["process"]`) — 17 total AST rules.
+  - Supply-chain `package.json` lifecycle script scanner (`preinstall`/`install`/`postinstall`/`prepare` shell download/RCE detection in `check --arch` and `verify-diff`), Untrusted Data Boundary policy in `AGENTS.md` and `WIKI_MEMORY.md`, and strictly pinned `@<TAG_OR_COMMIT_SHA>` skill commands in `DESIGN_CURATOR.md`.
+  - Multi-IDE discovery shims (`--ides claude,gemini,copilot|all|none`) generating thin pointers for `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules/dev-harness.mdc`, and `.windsurfrules`.
+  - Cross-platform Windows `.exe`/`.cmd` binary resolution (`resolveLocalBin`), portable Bun-based hooks in `template/lefthook.yml` and `template/.github/workflows/ci.yml` (offline-first `node_modules/.bin`), and multi-OS CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`, `oven/bun:1-alpine`).
+- **Wave 2 — Multi-Dev Concurrency, `INCIDENT_PATH` & 0-Token Visual/CWV Sensor:**
+  - Break-glass **`INCIDENT_PATH`** lane in `AGENTS.md` and `.harness/AGENT.md` with mandatory 72h post-mortem ADR & regression test closure.
+  - `dev-harness map --wiki` to auto-generate `docs/wiki/index.md` deterministically (eliminating manual index/log merge conflicts), plus faster scoped `--changed` mode in `check`.
+  - Deterministic `0`-token `scripts/visual-audit.ts` Playwright/CWV (`LCP`, `INP`, `CLS`, `reducedMotion`) sensor wired into `scaffold --gate2b` and `SA2_DESIGN.md`.
+- **Wave 3 — Offline SBOM, OSS License Gate, Runtime Resilience & Versioned Lifecycle:**
+  - Built-in offline **CycloneDX 1.5 SBOM** generator (`dev-harness sbom`) and transitive **OSS license gate** (`dev-harness check --licenses`, blocking `GPL`/`AGPL`/`SSPL`/`BSL`/`RSAL`).
+  - Gate 2B runtime resilience & deep testing scaffolds: `shared/http/resilience.ts` (`fetchWithRetry` backoff+jitter + `CircuitBreaker`), `shared/http/shutdown.ts` (`SIGTERM`/`SIGINT` graceful shutdown), `tests/perf/smoke.k6.js` (`k6` SLO smoke gate), and PostgreSQL `BEFORE UPDATE OR DELETE` append-only trigger in `0000_audit_logs_partitioned.sql`.
+  - Versioned `template/manifest.json` + `dev-harness update --dry-run`, automatic backup of local governance customizations to `.agents/harness-backups/`, clean rollback with automatic orphan cleanup, `v0.x -> v1.0.0` migrator, and `dev-harness uninstall [--dry-run] [--include-memory]`.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added

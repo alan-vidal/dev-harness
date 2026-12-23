@@ -30,30 +30,35 @@
 ## CLI Commands (Bun-Exclusive)
 
 ```bash
-# Install into a target project (use `--level l1` for lightweight Astro/static sites)
-bunx github:alan-vidal/dev-harness install [--level l1|full]
+# Install into a target project (use `--level l1` for Astro/static; `--ides all|none|claude,gemini,copilot,cursor,windsurf`)
+bunx github:alan-vidal/dev-harness install [--level l1|full] [--ides claude,gemini,copilot]
 
-# Refresh governance files & ast-grep rules from latest SemVer tag or pinned --ref <tag|sha>
-bunx github:alan-vidal/dev-harness update [--ref v0.4.0]
+# Refresh governance files from SemVer tag/SHA (supports --dry-run, backs up local edits, cleans orphans, migrates)
+bunx github:alan-vidal/dev-harness update [--ref v1.0.0] [--dry-run]
 
-# Validate integrity, anti-rot (EXEMPLARS/sunset_date/drift), debt ratchet, and architecture/AST
-# Add `--changed` for brownfield PRs or `--snapshot-debt` to lock .harness/debt-budget.json ceiling
-bunx github:alan-vidal/dev-harness check --arch --strict [--changed] [--snapshot-debt]
+# Safely remove all harness-tracked files via .harness/manifest.lock.json without touching business code
+bunx github:alan-vidal/dev-harness uninstall [--dry-run] [--include-memory]
 
-# Generate compact .agents/repo_map.md (public facades, grouped routes, module DAG)
-bunx github:alan-vidal/dev-harness map
+# Validate SHA-256 governance integrity, anti-rot, debt ratchet, architecture, AST & transitive OSS licenses
+bunx github:alan-vidal/dev-harness check --arch --strict [--changed] [--snapshot-debt] [--licenses]
+
+# Generate offline CycloneDX 1.5 SBOM JSON (zero external calls)
+bunx github:alan-vidal/dev-harness sbom [--out .agents/sbom.cdx.json]
+
+# Generate compact .agents/repo_map.md (and auto-rebuild docs/wiki/index.md with --wiki)
+bunx github:alan-vidal/dev-harness map [--wiki]
 
 # Zero-token environment preflight (Bun, git, Biome, ast-grep, lefthook, Go L3, .env parity)
 bunx github:alan-vidal/dev-harness doctor --strict
 
-# Inspect .harness/memory/lessons.jsonl for promotion candidates and archive promoted lessons
+# Inspect .harness/memory/lessons/ & lessons.jsonl for promotion candidates and archive promoted lessons
 bunx github:alan-vidal/dev-harness learn [--prune]
 
-# Scaffold minimal Day-0 Gate 2B foundations (ALS logger, Error.cause, runAction/runApiHandler/guarded wrappers, auth context, flags registry, partitioned audit SQL)
+# Scaffold Day-0 Gate 2B foundations (ALS logger, Error.cause, wrappers, resilience/shutdown, SA2 visual-audit, k6, append-only audit SQL)
 bunx github:alan-vidal/dev-harness scaffold --gate2b
 
-# Enforce sub-agent write_permissions (incl. untracked files & --modules a,b) and zero-downtime SQL guardrails
-bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <modA,modB>
+# Enforce sub-agent write_permissions, zero-downtime SQL, package.json scripts & auditable escalations
+bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <modA,modB> [--approved-escalation INC-123 --reason "..."]
 ```
 
 ---
@@ -70,9 +75,10 @@ bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <mod
 │   ├── AGENT_STATE.md               # [PRESERVED] L1 Hot State (<= 120 lines)
 │   ├── contracts/                   # [OVERWRITTEN] ARCHITECTURE, STACK, DESIGN_CURATOR, PRD_MODULO, PRD_TASKS, WIKI_MEMORY
 │   ├── prompts/                     # [OVERWRITTEN] SA1_DESIGN, SA2_DESIGN, SA3_DESIGN, SA_BUILDER, SA_QA, SA_AUDITOR
-│   ├── memory/                      # [PRESERVED] CURRENT_HANDOFF.md, DECISIONS.md, EXEMPLARS.md, lessons.jsonl, rules/
-│   └── rules/                       # [OVERWRITTEN] 15 ast-grep YAML rules (security, boundaries, timeouts, tx I/O, double-cast, anti-suppression, debt)
-└── .agents/                         # [HIDDEN | .gitignore] repo_map.md, skills/, design/, screenshots/, qa-reports/
+│   ├── memory/                      # [PRESERVED] Append-by-file decisions/, lessons/, escalations/, EXEMPLARS.md, rules/ (0 merge conflicts)
+│   ├── manifest.lock.json           # [OVERWRITTEN] SHA-256 governance integrity manifest (for check, rollback & uninstall)
+│   └── rules/                       # [OVERWRITTEN] 17 ast-grep YAML rules (security, anti-injection, boundaries, timeouts, tx I/O, debt)
+└── .agents/                         # [HIDDEN | .gitignore] handoff.md (local), repo_map.md, sbom.cdx.json, harness-backups/, skills/, reports/
 ```
 
 ---
