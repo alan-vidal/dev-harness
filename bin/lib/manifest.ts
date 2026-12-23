@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 
 export type InstallLevel = "l1" | "full";
 
-export const GOVERNANCE_FILES = [
+const GOVERNANCE_FILES = [
   "AGENTS.md",
   ".harness/AGENT.md",
   ".harness/sgconfig.yml",
@@ -30,9 +30,12 @@ export const GOVERNANCE_FILES = [
   ".harness/rules/no-layout-thrash-animation.yml",
   ".harness/rules/no-unjustified-suppression.yml",
   ".harness/rules/no-unticketed-todo.yml",
+  ".harness/rules/no-unsafe-double-cast.yml",
+  ".harness/rules/no-fetch-without-signal.yml",
+  ".harness/rules/no-io-in-db-transaction.yml",
 ] as const;
 
-export const L1_GOVERNANCE_FILES = [
+const L1_GOVERNANCE_FILES = [
   "AGENTS.md",
   ".harness/AGENT.md",
   ".harness/sgconfig.yml",
@@ -48,9 +51,11 @@ export const L1_GOVERNANCE_FILES = [
   ".harness/rules/no-layout-thrash-animation.yml",
   ".harness/rules/no-unjustified-suppression.yml",
   ".harness/rules/no-unticketed-todo.yml",
+  ".harness/rules/no-unsafe-double-cast.yml",
+  ".harness/rules/no-fetch-without-signal.yml",
 ] as const;
 
-export const PROJECT_FILES = [
+const PROJECT_FILES = [
   ".gitignore",
   "lefthook.yml",
   ".github/workflows/ci.yml",
@@ -72,7 +77,7 @@ export const PROJECT_FILES = [
   ".harness/memory/rules/iam.md",
 ] as const;
 
-export const L1_PROJECT_FILES = [
+const L1_PROJECT_FILES = [
   ".gitignore",
   "lefthook.yml",
   ".github/workflows/ci.yml",
@@ -88,7 +93,7 @@ export const L1_PROJECT_FILES = [
 
 export const DEPRECATED_GOVERNANCE_FILES = [".harness/rules/sgconfig.yml"] as const;
 
-export const OPERATIONAL_DIRS = [
+const OPERATIONAL_DIRS = [
   "docs/specs",
   "docs/wiki",
   "docs/wiki/glossary",
@@ -102,7 +107,7 @@ export const OPERATIONAL_DIRS = [
   ".agents/qa-reports",
 ] as const;
 
-export const L1_OPERATIONAL_DIRS = [
+const L1_OPERATIONAL_DIRS = [
   "docs/raw/private",
   ".harness/memory/rules",
   ".harness/rules",
@@ -176,19 +181,21 @@ export const WIKI_STALE_DAYS = 180;
 export const PACKAGE_ROOT = resolve(import.meta.dir, "../..");
 export const TEMPLATE_DIR = join(PACKAGE_ROOT, "template");
 
-interface PackageManifest {
-  version?: string;
-  repository?: { url?: string } | string;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 export async function readManifest(): Promise<{ version: string; repoUrl: string }> {
   const pkgFile = Bun.file(join(PACKAGE_ROOT, "package.json"));
-  const pkg = (await pkgFile.json()) as PackageManifest;
-  const version = pkg.version ?? "0.0.0";
-  const rawRepo =
-    typeof pkg.repository === "string"
-      ? pkg.repository
-      : (pkg.repository?.url ?? "https://github.com/alan-vidal/dev-harness.git");
-  const repoUrl = rawRepo.replace(/^git\+/, "");
-  return { version, repoUrl };
+  const raw: unknown = await pkgFile.json();
+  const pkg = isRecord(raw) ? raw : {};
+  const version = typeof pkg.version === "string" ? pkg.version : "0.0.0";
+  const repo = pkg.repository;
+  let rawRepo = "https://github.com/alan-vidal/dev-harness.git";
+  if (typeof repo === "string") {
+    rawRepo = repo;
+  } else if (isRecord(repo) && typeof repo.url === "string") {
+    rawRepo = repo.url;
+  }
+  return { version, repoUrl: rawRepo.replace(/^git\+/, "") };
 }

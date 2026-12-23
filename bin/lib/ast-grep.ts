@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { runProcess } from "./exec.ts";
 import { PACKAGE_ROOT } from "./manifest.ts";
 
 export interface AstGrepResult {
@@ -7,15 +8,15 @@ export interface AstGrepResult {
   reason?: string;
 }
 
+export interface AstGrepScanOptions {
+  strict?: boolean;
+  changedFiles?: string[];
+}
+
 async function isRealAstGrepBinary(binPath: string): Promise<boolean> {
   try {
-    const proc = Bun.spawn([binPath, "--version"], { stdout: "pipe", stderr: "pipe" });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return exitCode === 0 && /ast-grep/i.test(`${stdout}\n${stderr}`);
+    const res = await runProcess([binPath, "--version"], { timeoutMs: 5_000 });
+    return res.exitCode === 0 && /ast-grep/i.test(`${res.stdout}\n${res.stderr}`);
   } catch {
     return false;
   }
@@ -49,8 +50,7 @@ async function filterExistingScanTargets(targetRoot: string, targets: string[]):
 
 export async function runAstGrepScan(
   targetRoot: string,
-  strict: boolean,
-  changedFiles?: string[],
+  options: AstGrepScanOptions = {},
 ): Promise<AstGrepResult> {
   const sgConfigRel = (await Bun.file(join(targetRoot, ".harness/sgconfig.yml")).exists())
     ? ".harness/sgconfig.yml"
@@ -63,36 +63,30 @@ export async function runAstGrepScan(
   const astGrepBin = await resolveAstGrepBinary(targetRoot);
   if (!astGrepBin) {
     const msg = "ast-grep binary not found (install @ast-grep/cli; never invoke Linux /usr/bin/sg)";
-    if (strict || process.env.CI === "true") return { status: "fail", issues: [msg] };
+    if (options.strict || process.env.CI === "true") return { status: "fail", issues: [msg] };
     return { status: "skipped", issues: [], reason: msg };
   }
 
-  const scanTargets = changedFiles
-    ? await filterExistingScanTargets(targetRoot, changedFiles)
+  const scanTargets = options.changedFiles
+    ? await filterExistingScanTargets(targetRoot, options.changedFiles)
     : ["."];
-  if (changedFiles && scanTargets.length === 0) {
+  if (options.changedFiles && scanTargets.length === 0) {
     return { status: "pass", issues: [] };
   }
 
-  const proc = Bun.spawn([astGrepBin, "scan", "--config", sgConfigRel, ...scanTargets], {
+  const res = await runProcess([astGrepBin, "scan", "--config", sgConfigRel, ...scanTargets], {
     cwd: targetRoot,
-    stdout: "pipe",
-    stderr: "pipe",
+    timeoutMs: 30_000,
   });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode === 0) return { status: "pass", issues: [] };
+  if (res.exitCode === 0) return { status: "pass", issues: [] };
 
-  const lines = `${stdout}\n${stderr}`
+  const lines = `${res.stdout}\n${res.stderr}`
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith("[warn]"))
     .slice(0, 40);
   return {
     status: "fail",
-    issues: lines.length > 0 ? lines : [`ast-grep exited with code ${exitCode}`],
+    issues: lines.length > 0 ? lines : [`ast-grep exited with code ${res.exitCode}`],
   };
 }

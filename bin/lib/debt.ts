@@ -2,10 +2,15 @@ import { join, relative, resolve } from "node:path";
 import { pathExists } from "./fs-ops.ts";
 import { DECISIONS_SOFT_MAX_LINES, WIKI_STALE_DAYS } from "./manifest.ts";
 
-export interface DebtBudgetSnapshot {
+interface DebtBudgetSnapshot {
   updatedAt: string;
   archIssues: number;
   softWarnings: number;
+}
+
+export interface DebtRatchetOptions {
+  snapshotDebt?: boolean;
+  todayIso?: string;
 }
 
 interface FlagEntry {
@@ -14,11 +19,36 @@ interface FlagEntry {
   sunset_date?: string;
 }
 
-interface FlagRegistry {
-  flags?: FlagEntry[];
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function isDebtBudgetSnapshot(value: unknown): value is DebtBudgetSnapshot {
+  return (
+    isRecord(value) &&
+    typeof value.updatedAt === "string" &&
+    typeof value.archIssues === "number" &&
+    Number.isFinite(value.archIssues) &&
+    typeof value.softWarnings === "number" &&
+    Number.isFinite(value.softWarnings)
+  );
+}
+
+function parseFlagEntries(raw: unknown): FlagEntry[] | null {
+  if (!isRecord(raw) || !Array.isArray(raw.flags)) return null;
+  const entries: FlagEntry[] = [];
+  for (const item of raw.flags) {
+    if (!isRecord(item) || typeof item.name !== "string") return null;
+    entries.push({
+      name: item.name,
+      owner: typeof item.owner === "string" ? item.owner : undefined,
+      sunset_date: typeof item.sunset_date === "string" ? item.sunset_date : undefined,
+    });
+  }
+  return entries;
+}
 
 function daysBetween(olderIso: string, newerIso: string): number {
   const t1 = Date.parse(`${olderIso}T00:00:00Z`);
@@ -37,8 +67,7 @@ export async function checkExemplarsIntegrity(targetRoot: string): Promise<strin
     if (!line.trim().startsWith("|")) continue;
     const cols = line.split("|").map((c) => c.trim());
     const refCell = cols[2] ?? "";
-    const match = refCell.match(/`([^`]+)`/);
-    const candidate = match?.[1]?.trim();
+    const candidate = refCell.match(/`([^`]+)`/)?.[1]?.trim();
     if (!candidate || candidate.startsWith("[") || candidate.includes("<")) continue;
     if (!candidate.includes("/") && !candidate.includes(".")) continue;
     const resolved = resolve(targetRoot, candidate);
@@ -78,8 +107,12 @@ async function checkFlagRegistrySunsets(
   const regFile = Bun.file(join(targetRoot, "shared/flags/registry.json"));
   if (!(await regFile.exists())) return;
   try {
-    const data = (await regFile.json()) as FlagRegistry;
-    for (const flag of data.flags ?? []) {
+    const flags = parseFlagEntries(await regFile.json());
+    if (!flags) {
+      issues.push("shared/flags/registry.json: invalid schema (expected { flags: [...] })");
+      return;
+    }
+    for (const flag of flags) {
       if (!flag.sunset_date || !ISO_DATE_RE.test(flag.sunset_date)) {
         issues.push(
           `shared/flags/registry.json: flag '${flag.name}' missing valid YYYY-MM-DD sunset_date`,
@@ -178,15 +211,40 @@ export async function checkMemoryFreshness(
   return warnings;
 }
 
+function compareDebtAgainstBudget(
+  current: { archIssues: number; softWarnings: number },
+  budget: DebtBudgetSnapshot,
+): { issues: string[]; message: string } {
+  const issues: string[] = [];
+  if (current.archIssues > budget.archIssues) {
+    issues.push(
+      `Debt ratchet violated: archIssues increased from ${budget.archIssues} to ${current.archIssues} (fix new debt or tighten .harness/debt-budget.json)`,
+    );
+  }
+  if (current.softWarnings > budget.softWarnings) {
+    issues.push(
+      `Debt ratchet violated: softWarnings increased from ${budget.softWarnings} to ${current.softWarnings}`,
+    );
+  }
+  const improved =
+    current.archIssues < budget.archIssues || current.softWarnings < budget.softWarnings;
+  return {
+    issues,
+    message: improved
+      ? `Debt reduced below budget (${current.archIssues}/${budget.archIssues} issues, ${current.softWarnings}/${budget.softWarnings} warnings) - run 'check --arch --snapshot-debt' to lock in gains`
+      : `within budget (${current.archIssues}/${budget.archIssues} issues, ${current.softWarnings}/${budget.softWarnings} warnings)`,
+  };
+}
+
 export async function evaluateDebtRatchet(
   targetRoot: string,
   current: { archIssues: number; softWarnings: number },
-  snapshotDebt: boolean,
+  options: DebtRatchetOptions = {},
 ): Promise<{ issues: string[]; message: string | null }> {
   const budgetPath = join(targetRoot, ".harness/debt-budget.json");
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = options.todayIso ?? new Date().toISOString().slice(0, 10);
 
-  if (snapshotDebt) {
+  if (options.snapshotDebt) {
     const snap: DebtBudgetSnapshot = {
       updatedAt: todayIso,
       archIssues: current.archIssues,
@@ -203,26 +261,11 @@ export async function evaluateDebtRatchet(
   if (!(await budgetFile.exists())) return { issues: [], message: null };
 
   try {
-    const budget = (await budgetFile.json()) as DebtBudgetSnapshot;
-    const issues: string[] = [];
-    if (current.archIssues > budget.archIssues) {
-      issues.push(
-        `Debt ratchet violated: archIssues increased from ${budget.archIssues} to ${current.archIssues} (fix new debt or tighten .harness/debt-budget.json)`,
-      );
+    const parsed: unknown = await budgetFile.json();
+    if (!isDebtBudgetSnapshot(parsed)) {
+      return { issues: [".harness/debt-budget.json: invalid budget schema"], message: null };
     }
-    if (current.softWarnings > budget.softWarnings) {
-      issues.push(
-        `Debt ratchet violated: softWarnings increased from ${budget.softWarnings} to ${current.softWarnings}`,
-      );
-    }
-    const improved =
-      current.archIssues < budget.archIssues || current.softWarnings < budget.softWarnings;
-    return {
-      issues,
-      message: improved
-        ? `Debt reduced below budget (${current.archIssues}/${budget.archIssues} issues, ${current.softWarnings}/${budget.softWarnings} warnings) - run 'check --arch --snapshot-debt' to lock in gains`
-        : `within budget (${current.archIssues}/${budget.archIssues} issues, ${current.softWarnings}/${budget.softWarnings} warnings)`,
-    };
+    return compareDebtAgainstBudget(current, parsed);
   } catch {
     return { issues: [".harness/debt-budget.json: invalid JSON"], message: null };
   }

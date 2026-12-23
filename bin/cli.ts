@@ -70,62 +70,60 @@ function resolveTargetDir(args: string[], command: string): string {
   return process.cwd();
 }
 
+async function dispatchVerifyDiff(args: string[]): Promise<number> {
+  const agent = getFlagValue(args, "--agent");
+  if (!agent) {
+    console.error("Error: verify-diff requires --agent <SA_BUILDER|SA3_DESIGN|SA_QA|...>");
+    return 1;
+  }
+  const filesRaw = getFlagValue(args, "--files");
+  return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
+    agent,
+    modules: parseModulesFlag(args),
+    files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
+    approvedEscalation: args.includes("--approved-escalation"),
+  });
+}
+
 async function dispatch(
   command: string,
   args: string[],
   version: string,
   repoUrl: string,
 ): Promise<number> {
+  const target = resolveTargetDir(args, command);
   switch (command) {
     case "install":
-      await runInstall(resolveTargetDir(args, "install"), version, {
-        level: parseLevel(getFlagValue(args, "--level")),
-      });
+      await runInstall(target, version, { level: parseLevel(getFlagValue(args, "--level")) });
       return 0;
     case "update":
-      await runUpdate(resolveTargetDir(args, "update"), version, repoUrl, {
+      await runUpdate(target, version, repoUrl, {
         forceLocal: args.includes("--local"),
         ref: getFlagValue(args, "--ref"),
         level: parseLevel(getFlagValue(args, "--level")),
       });
       return 0;
     case "check":
-      return runCheck(resolveTargetDir(args, "check"), version, {
+      return runCheck(target, version, {
         arch: args.includes("--arch"),
         strict: args.includes("--strict"),
         changed: args.includes("--changed"),
         snapshotDebt: args.includes("--snapshot-debt"),
       });
     case "map":
-      return runMap(resolveTargetDir(args, "map"));
+      return runMap(target);
     case "doctor":
-      return runDoctor(resolveTargetDir(args, "doctor"), version, {
-        strict: args.includes("--strict"),
-      });
+      return runDoctor(target, version, { strict: args.includes("--strict") });
     case "learn":
-      return runLearn(resolveTargetDir(args, "learn"), { prune: args.includes("--prune") });
+      return runLearn(target, { prune: args.includes("--prune") });
     case "scaffold":
       if (!args.includes("--gate2b")) {
         console.error("Error: scaffold currently supports `--gate2b`");
         return 1;
       }
-      return runScaffoldGate2B(resolveTargetDir(args, "scaffold"), {
-        force: args.includes("--force"),
-      });
-    case "verify-diff": {
-      const agent = getFlagValue(args, "--agent");
-      if (!agent) {
-        console.error("Error: verify-diff requires --agent <SA_BUILDER|SA3_DESIGN|SA_QA|...>");
-        return 1;
-      }
-      const filesRaw = getFlagValue(args, "--files");
-      return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
-        agent,
-        modules: parseModulesFlag(args),
-        files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
-        approvedEscalation: args.includes("--approved-escalation"),
-      });
-    }
+      return runScaffoldGate2B(target, { force: args.includes("--force") });
+    case "verify-diff":
+      return dispatchVerifyDiff(args);
     default:
       console.error(`Unknown command: ${command}\n`);
       printHelp(version);

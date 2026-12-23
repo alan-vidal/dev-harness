@@ -16,6 +16,25 @@ interface LessonRecord {
   promotion_target: string;
 }
 
+function hasStringField(obj: object, key: string): boolean {
+  return key in obj && typeof Reflect.get(obj, key) === "string";
+}
+
+function isLessonRecord(value: unknown): value is LessonRecord {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    hasStringField(value, "id") &&
+    hasStringField(value, "layer") &&
+    hasStringField(value, "trigger") &&
+    hasStringField(value, "anti_pattern") &&
+    hasStringField(value, "pattern") &&
+    "count" in value &&
+    typeof Reflect.get(value, "count") === "number" &&
+    hasStringField(value, "status") &&
+    hasStringField(value, "promotion_target")
+  );
+}
+
 function parseLessons(content: string): {
   active: LessonRecord[];
   promotedLines: string[];
@@ -31,7 +50,12 @@ function parseLessons(content: string): {
     const line = rawLine.trim();
     if (!line) continue;
     try {
-      const parsed = JSON.parse(line) as LessonRecord;
+      const parsed: unknown = JSON.parse(line);
+      if (!isLessonRecord(parsed)) {
+        parseErrors += 1;
+        keptLines.push(line);
+        continue;
+      }
       if (parsed.status === "promoted") {
         promotedLines.push(line);
       } else {
@@ -69,10 +93,25 @@ async function prunePromotedLessons(
   );
 }
 
-export async function runLearn(targetRoot: string, options: LearnOptions = {}): Promise<number> {
-  const inboxPath = join(targetRoot, ".harness/memory/lessons.jsonl");
-  const inboxFile = Bun.file(inboxPath);
+async function reportOversizedScopedRules(targetRoot: string): Promise<void> {
+  const oversized: string[] = [];
+  for await (const match of new Bun.Glob(".harness/memory/rules/*.md").scan({ cwd: targetRoot })) {
+    const rel = match.replace(/\\/g, "/");
+    const lines = (await Bun.file(join(targetRoot, rel)).text())
+      .replace(/\r\n/g, "\n")
+      .split("\n").length;
+    if (lines > SCOPED_RULE_MAX_LINES) {
+      oversized.push(`${rel} (${lines}/${SCOPED_RULE_MAX_LINES} lines)`);
+    }
+  }
+  if (oversized.length > 0) {
+    console.log("\n  [WARN] Scoped rules needing pruning/automation:");
+    for (const item of oversized) console.log(`    - ${item}`);
+  }
+}
 
+export async function runLearn(targetRoot: string, options: LearnOptions = {}): Promise<number> {
+  const inboxFile = Bun.file(join(targetRoot, ".harness/memory/lessons.jsonl"));
   if (!(await inboxFile.exists())) {
     console.error("Missing .harness/memory/lessons.jsonl (run `dev-harness install`).");
     return 1;
@@ -89,10 +128,7 @@ export async function runLearn(targetRoot: string, options: LearnOptions = {}): 
   if (parseErrors > 0) {
     console.log(`  [WARN] ${parseErrors} malformed JSONL line(s) skipped in lessons.jsonl`);
   }
-
-  if (options.prune) {
-    await prunePromotedLessons(targetRoot, keptLines, promotedLines);
-  }
+  if (options.prune) await prunePromotedLessons(targetRoot, keptLines, promotedLines);
 
   if (readyToPromote.length > 0) {
     console.log("\n  Promotion Candidates (require human approval):");
@@ -106,24 +142,9 @@ export async function runLearn(targetRoot: string, options: LearnOptions = {}): 
   } else {
     console.log("  No lessons ready for promotion yet (threshold: count >= 2).");
   }
-
   if (watching.length > 0) {
     console.log(`\n  Monitoring (${watching.length} single-occurrence lesson(s)).`);
   }
-
-  const oversizedRules: string[] = [];
-  for await (const match of new Bun.Glob(".harness/memory/rules/*.md").scan({ cwd: targetRoot })) {
-    const rel = match.replace(/\\/g, "/");
-    const lines = (await Bun.file(join(targetRoot, rel)).text())
-      .replace(/\r\n/g, "\n")
-      .split("\n").length;
-    if (lines > SCOPED_RULE_MAX_LINES) {
-      oversizedRules.push(`${rel} (${lines}/${SCOPED_RULE_MAX_LINES} lines)`);
-    }
-  }
-  if (oversizedRules.length > 0) {
-    console.log("\n  [WARN] Scoped rules needing pruning/automation:");
-    for (const item of oversizedRules) console.log(`    - ${item}`);
-  }
+  await reportOversizedScopedRules(targetRoot);
   return 0;
 }
