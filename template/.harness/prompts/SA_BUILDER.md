@@ -67,9 +67,9 @@ layer_impact_manifest:
     typed_error_taxonomy_used: true   # AppError + pg-error.ts + zero empty catch / console.*
 ```
 
-2. **Generate Tactical Tasks (`docs/specs/{{MODULE}}.tasks.md`):** Using `./.harness/contracts/PRD_TASKS.md`, break the module into layer-ordered micro-tasks (`Persistence -> Contracts/Domain -> Application/Barrels -> Delivery/Integration -> Convergence`). Check off each `T-XX` as you complete it and report `last_task_completed` back to the Orchestrator (which exclusively updates `./.harness/memory/CURRENT_HANDOFF.md`).
+2. **Generate Tactical Tasks (`docs/specs/{{MODULE}}.tasks.md`):** Using `./.harness/contracts/PRD_TASKS.md`, break the module into layer-ordered micro-tasks (`Persistence -> Contracts/Domain -> Application/Barrels -> Delivery/Integration -> Convergence`). Check off each `T-XX` as you complete it and report `last_task_completed` back to the Orchestrator (which records session checkpoints in local gitignored `./.agents/handoff.md`).
 
-If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with `ARCHITECTURE.md`, or requires destructive SQL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`) or edits to sensitive foundations (`shared/auth/**`, `modules/core/**`, `src/hooks.server.ts`, `Dockerfile`, `docker-compose.prod.yml`), HALT and emit `[ESCALATION_REQUIRED]`.
+If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with `ARCHITECTURE.md`, adds `preinstall`/`postinstall` lifecycle scripts in `package.json`, or requires destructive SQL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`) or edits to sensitive foundations (`shared/auth/**`, `modules/core/**`, `src/hooks.server.ts`, `Dockerfile`, `docker-compose.prod.yml`), HALT and emit `[ESCALATION_REQUIRED]` (authorized only via `--approved-escalation <TICKET-ID> --reason "<why>"`).
 
 ---
 

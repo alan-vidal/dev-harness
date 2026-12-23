@@ -44,26 +44,25 @@ Governs aesthetic direction, Bun-exclusive design skills, anti-slop quotas, and 
 
 ---
 
-## 2. Design Skills Allowlist (Bun-Exclusive)
+## 2. Design Skills Allowlist (Bun-Exclusive & Strictly Pinned)
 
-Verify in `.agents/skills/` during Phase 2; install exclusively via `bunx skills add` pinned to an immutable tag or commit SHA under `no-unverified-exec`:
+Verify in `.agents/skills/` during Phase 2; install exclusively via `bunx skills add` pinned to an **immutable release tag or 40-char commit SHA** (`@<TAG_OR_COMMIT_SHA>`) under `no-unverified-exec` (never install from unpinned floating branches or unverified third-party domains):
 
-| Skill ID | Authorized Repository | Install Command (`bunx`) |
+| Skill ID | Authorized Repository | Pinned Install Command (`bunx`) |
 | :--- | :--- | :--- |
-| `ui-ux-pro-max` | `nextlevelbuilder/ui-ux-pro-max-skill` | `bunx skills add https://github.com/nextlevelbuilder/ui-ux-pro-max-skill --skill ui-ux-pro-max` |
-| `frontend-design` | `anthropics/skills` | `bunx skills add https://github.com/anthropics/skills --skill frontend-design` |
-| `minimalist-ui` | `leonxlnx/taste-skill` | `bunx skills add https://github.com/leonxlnx/taste-skill --skill minimalist-ui` |
-| `ui-taste` | `uizze.sh` | `bunx skills add https://uizze.sh/` |
-| `distill` | `pbakaus/impeccable` | `bunx skills add https://github.com/pbakaus/impeccable --skill distill` |
-| `quieter` | `pbakaus/impeccable` | `bunx skills add https://github.com/pbakaus/impeccable --skill quieter` |
-| `emil-design-eng` | `emilkowalski/skills` | `bunx skills add https://github.com/emilkowalski/skills --skill emil-design-eng` |
+| `ui-ux-pro-max` | `nextlevelbuilder/ui-ux-pro-max-skill` | `bunx skills add https://github.com/nextlevelbuilder/ui-ux-pro-max-skill@<TAG_OR_COMMIT_SHA> --skill ui-ux-pro-max` |
+| `frontend-design` | `anthropics/skills` | `bunx skills add https://github.com/anthropics/skills@<TAG_OR_COMMIT_SHA> --skill frontend-design` |
+| `minimalist-ui` | `leonxlnx/taste-skill` | `bunx skills add https://github.com/leonxlnx/taste-skill@<TAG_OR_COMMIT_SHA> --skill minimalist-ui` |
+| `distill` | `pbakaus/impeccable` | `bunx skills add https://github.com/pbakaus/impeccable@<TAG_OR_COMMIT_SHA> --skill distill` |
+| `quieter` | `pbakaus/impeccable` | `bunx skills add https://github.com/pbakaus/impeccable@<TAG_OR_COMMIT_SHA> --skill quieter` |
+| `emil-design-eng` | `emilkowalski/skills` | `bunx skills add https://github.com/emilkowalski/skills@<TAG_OR_COMMIT_SHA> --skill emil-design-eng` |
 
 ---
 
 ## 3. Mutually Exclusive Skill Slots & Category Routing
 
 - `SLOT_DISCOVERY`: `ui-ux-pro-max` *(Phase 3 `BOOTSTRAP_PATH` only)*
-- `SLOT_COMPOSITION`: Exactly ONE (`frontend-design` **XOR** `minimalist-ui` **XOR** `ui-taste`)
+- `SLOT_COMPOSITION`: Exactly ONE (`frontend-design` **XOR** `minimalist-ui`)
 - `SLOT_PRUNE` / `SLOT_DAMPEN`: `distill` + conditional `quieter` *(if `SA2` sets `dampen_trigger: true`)*
 - `SLOT_CRAFT`: `emil-design-eng` *(Phase 5C on surviving UI components)*
 
@@ -71,7 +70,7 @@ Verify in `.agents/skills/` during Phase 2; install exclusively via `bunx skills
 | :--- | :--- | :--- | :--- | :--- |
 | **`persuade`** | Landings, product | `frontend-design` | If strident | Max 1 primary CTA/viewport; max 1 badge total; 0 decorative `font-mono` |
 | **`experience`** | Portfolios, editorial | `frontend-design` | Readability failure only | 0 badges/pills; intentional asymmetry; 0 3-card grids |
-| **`operate`** | SaaS, dashboards | `ui-taste` | If cluttered | `font-mono` only on `tabular-nums`; progressive disclosure |
+| **`operate`** | SaaS, dashboards | `minimalist-ui` | If cluttered | `font-mono` only on `tabular-nums`; progressive disclosure |
 | **`read`** | Docs, technical blogs | `minimalist-ui` | Recommended | 60–72ch width; `font-mono` only in code; 0 background decoration |
 | **`commerce`** | Stores, catalogs | `minimalist-ui` | If competing with product | Product dominates 60% viewport; max 1 tag/item |
 
