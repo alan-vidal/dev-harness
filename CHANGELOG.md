@@ -5,6 +5,17 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-23
+
+### Added
+- **Deterministic L3 Harness Map (`.agents/harness_map.md`):**
+  - Added `bin/lib/harness-map-parse.ts` and `bin/lib/harness-map.ts` integrated into `dev-harness map` (`--harness` for harness-only refresh, `--self` / auto-detected meta-repo CLI-to-template graph).
+  - Extracts exact 1-based `Start-End` contract section line ranges (ignoring fenced code blocks), sub-agent phase/tier/write/deny/contract graphs from `.harness/prompts/*.md`, and grouped `ast-grep` + scoped memory rule catalogs within a `<= 700`-token budget (`655` tokens on `template/`, saving **~89.7%–90.4%** tokens on targeted Day-2 contract lookups).
+  - Added explicit L3 on-demand **USE / SKIP** policies in `template/AGENTS.md` (51 lines `<= 60`), `template/.harness/AGENT.md`, and `template/.harness/AGENT_STATE.md` with `0` cold-start token overhead.
+
+### Changed
+- Upgraded pinned GitHub Actions across `.github/workflows/{ci,release}.yml` and `template/.github/workflows/ci.yml` to `actions/checkout` v7.0.1 (`3d3c42e...`) and `gitleaks/gitleaks-action` v3.0.0 (`e0c47f4...`) for native Node.js 24 compatibility.
+
 ## [1.0.0] - 2026-12-23
 
 First General Availability (GA) release graduating `dev-harness` from solo-dev `v0.x` pre-release to a multi-team, multi-IDE, multi-OS, enterprise-hardened engineering governance platform (Waves 1–3 of the 10-Dimension Systemic Audit).
