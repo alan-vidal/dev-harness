@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["tests/*.test.ts"],
+  "project": ["bin/**/*.ts", "tests/**/*.ts"],
+  "ignoreDependencies": ["@ast-grep/cli"]
+}

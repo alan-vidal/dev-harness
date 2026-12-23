@@ -34,6 +34,9 @@ jobs:
       - name: Strict TypeScript check
         run: bun run typecheck
 
+      - name: Check dead code and unused exports (knip)
+        run: bun run knip
+
       - name: Run CLI test suite with coverage
         run: bun test --coverage
 
