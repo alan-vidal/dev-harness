@@ -24,13 +24,14 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Lint, typecheck, knip, test, and verify template
+      - name: Lint, typecheck, knip, test, licenses, SBOM, and verify template
         run: |
           bun run lint
           bun run typecheck
           bun run knip
           bun test --coverage
-          bun bin/cli.ts check template --arch --strict
+          bun bin/cli.ts check template --arch --strict --licenses
+          bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
 
       - name: Scan Git history for secrets (gitleaks)
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
