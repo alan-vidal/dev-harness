@@ -1,0 +1,34 @@
+# 1. OS
+.DS_Store
+Thumbs.db
+
+# 2. IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 3. AI Agents (keep .harness/ tracked in Git)
+.agents/
+docs/raw/private/
+
+# 4. Runtimes / Languages
+node_modules/
+.bun/
+
+# 5. Frameworks / Build
+dist/
+build/
+.svelte-kit/
+.astro/
+
+# 6. Testing
+coverage/
+playwright-report/
+test-results/
+
+# 7. Secrets / Logs
+.env
+.env.*
+!.env.example
+*.log

@@ -1,12 +1,16 @@
 id: no-raw-process-env
 language: typescript
 severity: error
-message: "Do not read process.env directly outside shared/config/env.ts. Use validated Zod env config."
+message: "Do not read process.env or Bun.env directly outside shared/config/env.ts. Use validated Zod env config."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
+  - "shared/**/*.ts"
 ignores:
   - "shared/config/env.ts"
   - "**/*.test.ts"
+  - "**/*.spec.ts"
 rule:
-  pattern: process.env.$VAR
+  any:
+    - pattern: process.env.$VAR
+    - pattern: Bun.env.$VAR

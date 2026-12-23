@@ -5,6 +5,7 @@ message: "Direct console.* call in production code. Use the structured logger in
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
+  - "shared/**/*.ts"
 ignores:
   - "shared/logger/**"
   - "**/seed.ts"

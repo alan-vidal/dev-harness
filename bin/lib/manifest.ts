@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 export const GOVERNANCE_FILES = [
   "AGENTS.md",
   ".harness/AGENT.md",
+  ".harness/sgconfig.yml",
   ".harness/contracts/STACK.md",
   ".harness/contracts/ARCHITECTURE.md",
   ".harness/contracts/DESIGN_CURATOR.md",
@@ -15,7 +16,6 @@ export const GOVERNANCE_FILES = [
   ".harness/prompts/SA_BUILDER.md",
   ".harness/prompts/SA_QA.md",
   ".harness/prompts/SA_AUDITOR.md",
-  ".harness/rules/sgconfig.yml",
   ".harness/rules/no-empty-catch.yml",
   ".harness/rules/no-raw-env.yml",
   ".harness/rules/no-deep-module-import.yml",
@@ -25,9 +25,14 @@ export const GOVERNANCE_FILES = [
   ".harness/rules/no-unsafe-html.yml",
   ".harness/rules/no-sql-string-interp.yml",
   ".harness/rules/no-cache-keys-wildcard.yml",
+  ".harness/rules/no-layout-thrash-animation.yml",
 ] as const;
 
 export const PROJECT_FILES = [
+  ".gitignore",
+  "lefthook.yml",
+  ".github/workflows/ci.yml",
+  ".github/CODEOWNERS",
   "DESIGN.md",
   "docs/PRD.md",
   "docs/wiki/index.md",
@@ -71,6 +76,7 @@ export const CHECKED_FRONTMATTER_KEYS = new Set([
   "memory_artifacts",
   "state_artifact",
   "handoff_artifact",
+  "inputs_required",
 ]);
 
 export const OPTIONAL_RUNTIME_ARTIFACTS = new Set([
@@ -78,6 +84,7 @@ export const OPTIONAL_RUNTIME_ARTIFACTS = new Set([
   "DESIGN_BRIEF.md",
   "STACK_ADJUSTMENT.md",
   "repo_map.md",
+  "inspector_report.md",
 ]);
 
 export const LINE_BUDGETS: Readonly<Record<string, number>> = {
@@ -87,6 +94,7 @@ export const LINE_BUDGETS: Readonly<Record<string, number>> = {
 };
 
 export const SCOPED_RULE_MAX_LINES = 50;
+export const SCOPED_RULE_MAX_BULLETS = 15;
 export const COLD_START_MAX_TOKENS = 2000;
 export const SERVICE_MAX_LOC = 500;
 export const SVELTE_MAX_LOC = 400;

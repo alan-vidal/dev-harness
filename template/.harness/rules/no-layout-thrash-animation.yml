@@ -1,0 +1,10 @@
+id: no-layout-thrash-animation
+language: css
+severity: error
+message: "Avoid animating layout properties (top/left/width/height) or 'transition: all'. Animate GPU-composited transform and opacity only."
+files:
+  - "src/**/*.css"
+  - "modules/**/*.css"
+rule:
+  kind: declaration
+  regex: "(?:transition(?:-property)?\\s*:\\s*all\\b|transition-property\\s*:[^;]*\\b(?:top|left|right|bottom|width|height|margin)\\b)"

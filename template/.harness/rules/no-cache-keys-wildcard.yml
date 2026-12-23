@@ -10,4 +10,5 @@ ignores:
   - "**/*.test.ts"
   - "**/*.spec.ts"
 rule:
+  kind: call_expression
   regex: "\\.keys\\s*\\(\\s*[\"'][^\"']*\\*[^\"']*[\"']\\s*\\)|\\bKEYS\\s+\\*"

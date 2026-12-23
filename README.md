@@ -33,20 +33,23 @@
 # Install into a target project
 bunx github:alan-vidal/dev-harness install
 
-# Refresh governance files & ast-grep rules (preserves DESIGN.md, docs/*, AGENT_STATE.md, .harness/memory/*)
-bunx github:alan-vidal/dev-harness update
+# Refresh governance files & ast-grep rules from latest SemVer tag or pinned --ref <tag|sha>
+bunx github:alan-vidal/dev-harness update [--ref v0.1.0]
 
-# Validate file integrity, YAML frontmatter, token/line budgets, .gitignore, and architecture boundaries
-bunx github:alan-vidal/dev-harness check --arch
+# Validate file integrity, YAML frontmatter, token/bullet budgets, .gitignore, lessons.jsonl, and architecture/AST
+bunx github:alan-vidal/dev-harness check --arch --strict
 
 # Generate compact .agents/repo_map.md (public facades, routes, module DAG)
 bunx github:alan-vidal/dev-harness map
 
 # Zero-token environment preflight (Bun, git, Biome, ast-grep, Docker, .env parity)
-bunx github:alan-vidal/dev-harness doctor
+bunx github:alan-vidal/dev-harness doctor --strict
 
 # Inspect .harness/memory/lessons.jsonl for promotion candidates and rule pruning
 bunx github:alan-vidal/dev-harness learn
+
+# Enforce sub-agent write_permissions & block destructive SQL / auth foundation edits
+bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER
 ```
 
 ---

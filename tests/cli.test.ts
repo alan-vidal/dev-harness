@@ -50,7 +50,10 @@ describe("dev-harness CLI", () => {
     expect(await Bun.file(join(dir, ".harness/prompts/SA_BUILDER.md")).exists()).toBe(true);
     expect(await Bun.file(join(dir, ".harness/prompts/SA_AUDITOR.md")).exists()).toBe(true);
     expect(await Bun.file(join(dir, ".harness/memory/CURRENT_HANDOFF.md")).exists()).toBe(true);
-    expect(await Bun.file(join(dir, ".harness/rules/sgconfig.yml")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".harness/sgconfig.yml")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, "lefthook.yml")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".github/workflows/ci.yml")).exists()).toBe(true);
+    expect(await Bun.file(join(dir, ".github/CODEOWNERS")).exists()).toBe(true);
 
     const checkRes = await runCli(["check"], dir);
     expect(checkRes.exitCode).toBe(0);
@@ -69,15 +72,19 @@ describe("dev-harness CLI", () => {
     const updateRes = await runCli(["update", "--local"], dir);
     expect(updateRes.exitCode).toBe(0);
     expect(await Bun.file(join(dir, ".harness/AGENT_STATE.md")).text()).toBe(customState);
-    expect(await Bun.file(join(dir, ".harness/memory/DECISIONS.md")).text()).toBe("# Kept Decision\n");
-    expect(await Bun.file(join(dir, "AGENTS.md")).text()).toContain("Three-Lane Layer-Aware Triage Gate");
+    expect(await Bun.file(join(dir, ".harness/memory/DECISIONS.md")).text()).toBe(
+      "# Kept Decision\n",
+    );
+    expect(await Bun.file(join(dir, "AGENTS.md")).text()).toContain(
+      "Three-Lane Layer-Aware Triage Gate",
+    );
   });
 
   test("check fails on line budget overflow and forbidden .gitignore rule", async () => {
     const dir = await createTempDir("budget");
     await runCli(["install"], dir);
     await Bun.write(join(dir, ".gitignore"), ".harness/\n");
-    const bloatedAgents = "---\nname: test\n---\n" + "line\n".repeat(70);
+    const bloatedAgents = `---\nname: test\n---\n${"line\n".repeat(70)}`;
     await Bun.write(join(dir, "AGENTS.md"), bloatedAgents);
 
     const checkRes = await runCli(["check"], dir);
@@ -165,9 +172,13 @@ describe("dev-harness CLI", () => {
     expect(archRes.exitCode).toBe(1);
     expect(archRes.stdout).toContain("forbidden ORM import in src/");
     expect(archRes.stdout).toContain("forbidden deep import into module 'billing/infrastructure'");
-    expect(archRes.stdout).toContain("domain layer must not import infrastructure/ORM/src/framework");
-    expect(archRes.stdout).toContain("domain layer must not access process.env directly");
-    expect(archRes.stdout).toContain("client/UI layer must not import application or infrastructure");
+    expect(archRes.stdout).toContain(
+      "domain layer must not import infrastructure/ORM/src/framework",
+    );
+    expect(archRes.stdout).toContain("domain layer must not access process.env/Bun.env directly");
+    expect(archRes.stdout).toContain(
+      "client/UI layer must not import application or infrastructure",
+    );
     expect(archRes.stdout).toContain("empty catch block detected");
     expect(archRes.stdout).toContain("Circular module dependency");
   });
@@ -190,7 +201,7 @@ describe("dev-harness CLI", () => {
     );
     await Bun.write(
       join(dir, "shared/logger/index.ts"),
-      'export const logInfo = (msg: string) => console.log(msg);\n',
+      "export const logInfo = (msg: string) => console.log(msg);\n",
     );
 
     // Violations
@@ -210,7 +221,9 @@ describe("dev-harness CLI", () => {
 
     const archRes = await runCli(["check", "--arch"], dir);
     expect(archRes.exitCode).toBe(1);
-    expect(archRes.stdout).toContain("must import from '$modules/billing/client', not server barrel '$modules/billing'");
+    expect(archRes.stdout).toContain(
+      "must import from '$modules/billing/client', not server barrel '$modules/billing'",
+    );
     expect(archRes.stdout).toContain("direct console.* call in production code");
     expect(archRes.stdout).toContain("hardcoded role check detected");
     expect(archRes.stdout).toContain("hardcoded secret fallback detected");
@@ -227,7 +240,9 @@ describe("dev-harness CLI", () => {
 
     const doctorRes = await runCli(["doctor"], dir);
     expect(doctorRes.exitCode).toBe(0);
-    expect(doctorRes.stdout).toContain("tsconfig.json missing strict flags: noUncheckedIndexedAccess");
+    expect(doctorRes.stdout).toContain(
+      "tsconfig.json missing strict flags: noUncheckedIndexedAccess",
+    );
     expect(doctorRes.stdout).toContain("biome.json missing recommended rules: noExplicitAny");
   });
 
@@ -273,7 +288,7 @@ describe("dev-harness CLI", () => {
     const failRes = await runCli(["check"], dir);
     expect(failRes.exitCode).toBe(1);
     expect(failRes.stdout).toContain("broken wiki link './payroll/missing.md'");
-    expect(failRes.stdout).toContain("potential Postgres credential URI detected");
+    expect(failRes.stdout).toContain("potential literal Postgres credential URI detected");
     expect(failRes.stdout).toContain(".gitignore must exclude `docs/raw/private/`");
   });
 
@@ -286,22 +301,14 @@ describe("dev-harness CLI", () => {
     await mkdir(join(dir, "src/routes"), { recursive: true });
     await mkdir(join(dir, "modules/users/infrastructure"), { recursive: true });
 
-    await Bun.write(
-      join(dir, "src/routes/Safe.svelte"),
-      "<div>{@html sanitizeHtml(bio)}</div>\n",
-    );
-    await Bun.write(
-      join(dir, "src/routes/Unsafe.svelte"),
-      "<div>{@html userBio}</div>\n",
-    );
+    await Bun.write(join(dir, "src/routes/Safe.svelte"), "<div>{@html sanitizeHtml(bio)}</div>\n");
+    await Bun.write(join(dir, "src/routes/Unsafe.svelte"), "<div>{@html userBio}</div>\n");
     await Bun.write(
       join(dir, "modules/users/infrastructure/repository.ts"),
-      'export const q = (id: string) => sql.raw(`SELECT * FROM users WHERE id = ${id}`);\n',
+      `export const q = (id: string) => sql.raw(\`SELECT * FROM users WHERE id = \${"$"}{id}\`);\n`,
     );
-    await Bun.write(
-      join(dir, "src/routes/leak.ts"),
-      'export const apiKey = "sk-1234567890abcdefghijklmnop";\n',
-    );
+    const fakeKey = `${"sk"}-1234567890abcdefghijklmnop`;
+    await Bun.write(join(dir, "src/routes/leak.ts"), `export const apiKey = "${fakeKey}";\n`);
 
     const res = await runCli(["check", "--arch"], dir);
     expect(res.exitCode).toBe(1);
@@ -353,7 +360,7 @@ describe("dev-harness CLI", () => {
 
     await Bun.write(
       join(dir, ".harness/memory/lessons.jsonl"),
-      JSON.stringify({
+      `${JSON.stringify({
         id: "L-001",
         layer: "persistence",
         trigger: "missing-batch",
@@ -362,7 +369,7 @@ describe("dev-harness CLI", () => {
         count: 3,
         status: "active",
         promotion_target: "scoped-rule",
-      }) + "\n",
+      })}\n`,
     );
 
     const learnRes = await runCli(["learn"], dir);
@@ -440,9 +447,13 @@ describe("dev-harness CLI", () => {
     const archRes = await runCli(["check", "--arch"], dir);
     expect(archRes.exitCode).toBe(1);
     expect(archRes.stdout).toContain("forbidden DB driver import in internal/transport/");
-    expect(archRes.stdout).toContain("forbidden Go deep import into module 'billing/infrastructure'");
+    expect(archRes.stdout).toContain(
+      "forbidden Go deep import into module 'billing/infrastructure'",
+    );
     expect(archRes.stdout).toContain("Go domain layer must not import infrastructure/DB/transport");
     expect(archRes.stdout).toContain("Go domain layer must not call os.Getenv directly");
-    expect(archRes.stdout).toContain("Circular module dependency: go:billing -> go:orders -> go:billing");
+    expect(archRes.stdout).toContain(
+      "Circular module dependency: go:billing -> go:orders -> go:billing",
+    );
   });
 });

@@ -4,9 +4,9 @@ version: 1.2.0
 role: Immutable contract for aesthetic invariants, brand identity, accessibility, and visual prohibitions
 immutable_contract: true
 last_updated: "2026-12-13"
-status: "[Master Template / Draft | Approved — Immutable]"
+status: "[Master Template / Draft | Approved - Immutable]"
 project_name: "[Project Name]"
-authority: "Immutable once approved — Read-only for all sub-agents and skills"
+authority: "Immutable once approved - Read-only for all sub-agents and skills"
 orchestrator: ./.harness/AGENT.md
 curator: ./.harness/contracts/DESIGN_CURATOR.md
 output_artifact: none (read-only after approval)

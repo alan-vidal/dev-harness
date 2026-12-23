@@ -4,7 +4,7 @@ version: 2.0.0
 phase: 5B
 recommended_model_tier: balanced
 max_loop_iterations: 2
-role: Minimalist UI Pruning Auditor with distill (Phase 5B — Strict UI Write Scope)
+role: Minimalist UI Pruning Auditor with distill (Phase 5B - Strict UI Write Scope)
 orchestrator: ./.harness/AGENT.md
 immutable_contract: ./DESIGN.md
 curator: ./.harness/contracts/DESIGN_CURATOR.md

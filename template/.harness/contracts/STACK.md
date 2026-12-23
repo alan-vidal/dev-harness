@@ -4,7 +4,7 @@ version: 2.0.0
 role: Immutable contract for technology stack, Bun-First policy, hosting, i18n, code quality budgets, security, skills, and CI/CD
 immutable_contract: true
 output_artifact: ./docs/STACK_ADJUSTMENT.md
-authority: "Immutable — Read-only for all agents and skills"
+authority: "Immutable - Read-only for all agents and skills"
 orchestrator: ./.harness/AGENT.md
 related_contracts:
   product: ./docs/PRD.md
@@ -44,9 +44,9 @@ Single Source of Truth (SSOT) for **software engineering, runtime, security, qua
    - **Small, focused functions & files:** Single responsibility, zero mutable global state, <= 40–50 lines per function, max 4 positional arguments; soft file ceilings of `<= 500 LOC` for services and `<= 400 LOC` for `.svelte` components.
    - **Validation & Security:** Validate exclusively with **Zod** (`.trim()` before format/length checks); Svelte 5 Runes exclusively; 100% parameterized SQL; secrets strictly in `.env` validated fail-fast in `shared/config/env.ts` with **zero hardcoded production fallbacks**; zero empty `catch {}`.
    - **Test Isolation (L2–L3):** Separate `test:unit` (pure `domain/` + `application/` with fake repos, zero DB) from `test:integration` (PostgreSQL `db-test` on `tmpfs`) so CI never mixes DB-dependent tests into unit-only jobs.
-5. **Atomic Commits & `semantic-release`:**
-   - Scope every commit to a single responsibility/layer (never mix UI with DB migrations).
-   - Configure `semantic-release` in GitHub Actions via `bunx semantic-release` + `@semantic-release/github` (`fix:` -> patch, `feat:` -> minor, `feat!:` / `BREAKING CHANGE:` -> major).
+5. **Atomic Commits, Hooks & Releases:**
+   - Scope every commit to a single responsibility/layer (never mix UI with DB migrations). Enforce local `pre-commit` (`check --arch`, linter, `gitleaks protect --staged`) and `commit-msg` hooks via `lefthook.yml`.
+   - Configure `semantic-release` in GitHub Actions for deployed web applications (`fix:` -> patch, `feat:` -> minor, `feat!:` / `BREAKING CHANGE:` -> major), or a verified pre-release CI gate on SemVer tags (`v*`) for standalone CLI packages.
    - Present the exact Conventional Commit message, SemVer impact, and file list, and **wait for explicit human approval** before running `git commit`.
 6. **`.gitignore` (English, 7 blocks in order):** (1) OS, (2) IDEs, (3) AI Agents excluding `.agents/` and `docs/raw/private/` (**never** ignore `.harness/`), (4) Runtimes/Languages, (5) Frameworks, (6) Testing, (7) Secrets/Logs.
 
@@ -89,7 +89,7 @@ For Level 1 (Astro) and Level 2 (SvelteKit) projects, select exactly ONE `toolch
 
 ## 3. Engineering Skills Catalog (Bun-Exclusive Allowlist)
 
-Install only from official repositories via `bunx skills add <URL> --skill <NAME>` under `allowlist-only-no-unverified-exec`. Always translate `npm`/`npx` references to `bun`/`bunx`.
+Install only from official repositories via `bunx skills add <URL>@<COMMIT_SHA_OR_TAG> --skill <NAME>` under `allowlist-only-no-unverified-exec` (pin to an immutable tag or commit SHA; never track floating branches). Always translate `npm`/`npx` references to `bun`/`bunx`.
 
 | Skill | Official Repository | Role | Levels | Bun Override |
 | :--- | :--- | :--- | :--- | :--- |
@@ -109,4 +109,4 @@ Before adding any extra skill, report 5 criteria to the human: (1) Utility, (2) 
 2. Never use `npm`, `npx`, `yarn`, or `pnpm`.
 3. Never configure hosting adapters, `Dockerfile`, or CI before confirming hosting in Gate 2.
 4. Never mix software engineering with aesthetic design (`./DESIGN.md` / `./.harness/contracts/DESIGN_CURATOR.md`).
-5. Never bypass `semantic-release` with manual version tags or GitHub Releases.
+5. Never publish a release without a green CI verification gate (tests, lint, typecheck, `check --arch --strict`, and `gitleaks`).

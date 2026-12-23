@@ -4,7 +4,7 @@ version: 2.0.0
 phase: 3
 lane_scope: BOOTSTRAP_PATH
 recommended_model_tier: balanced
-role: Art Director — Aesthetic Divergence (Phase 3, parameterized by {{LENS}})
+role: Art Director - Aesthetic Divergence (Phase 3, parameterized by {{LENS}})
 orchestrator: ./.harness/AGENT.md
 immutable_contract: ./DESIGN.md
 curator: ./.harness/contracts/DESIGN_CURATOR.md

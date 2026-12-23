@@ -1,7 +1,7 @@
 id: no-sql-string-interp
 language: typescript
 severity: error
-message: "Potential SQL injection: never interpolate template variables inside sql.raw(). Use parameterized queries."
+message: "Potential SQL injection: never interpolate template variables inside sql.raw() or Bun.sql.unsafe(). Use parameterized queries."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -10,4 +10,5 @@ ignores:
   - "**/*.test.ts"
   - "**/*.spec.ts"
 rule:
-  regex: "sql\\.raw\\s*\\(\\s*`[^`]*\\$\\{"
+  kind: call_expression
+  regex: "(?:sql\\.raw|Bun\\.sql\\.unsafe)\\s*\\(\\s*`[^`]*\\$\\{"

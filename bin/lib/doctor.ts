@@ -1,12 +1,15 @@
 import { join } from "node:path";
+import { resolveAstGrepBinary } from "./ast-grep.ts";
+
+export interface DoctorOptions {
+  strict?: boolean;
+}
 
 function parseEnvKeys(content: string): string[] {
   const keys: string[] = [];
   for (const rawLine of content.replace(/\r\n/g, "\n").split("\n")) {
     const line = rawLine.trim();
-    if (!line || line.startsWith("#")) {
-      continue;
-    }
+    if (!line || line.startsWith("#")) continue;
     const eqIdx = line.indexOf("=");
     if (eqIdx > 0) {
       keys.push(line.slice(0, eqIdx).trim());
@@ -15,7 +18,9 @@ function parseEnvKeys(content: string): string[] {
   return keys;
 }
 
-async function checkEnvParity(targetRoot: string): Promise<{ status: "pass" | "warn" | "fail"; message: string }> {
+async function checkEnvParity(
+  targetRoot: string,
+): Promise<{ status: "pass" | "fail"; message: string }> {
   const exampleFile = Bun.file(join(targetRoot, ".env.example"));
   if (!(await exampleFile.exists())) {
     return { status: "pass", message: "no .env.example (skipped)" };
@@ -28,7 +33,10 @@ async function checkEnvParity(targetRoot: string): Promise<{ status: "pass" | "w
   const presentKeys = new Set(parseEnvKeys(await envFile.text()));
   const missing = requiredKeys.filter((k) => !presentKeys.has(k));
   if (missing.length > 0) {
-    return { status: "fail", message: `.env missing keys from .env.example: ${missing.join(", ")}` };
+    return {
+      status: "fail",
+      message: `.env missing keys from .env.example: ${missing.join(", ")}`,
+    };
   }
   return { status: "pass", message: `${requiredKeys.length} key(s) aligned with .env.example` };
 }
@@ -46,28 +54,29 @@ async function readToolchainProfile(targetRoot: string): Promise<"bun-biome" | "
 async function checkStrictConfigs(
   targetRoot: string,
   profile: "bun-biome" | "vite-plus",
+  strict: boolean,
 ): Promise<{ warnings: string[]; failures: string[] }> {
   const warnings: string[] = [];
   const failures: string[] = [];
+  const pushConfigIssue = (msg: string) => {
+    if (strict) failures.push(msg);
+    else warnings.push(msg);
+  };
 
   const tsconfigFile = Bun.file(join(targetRoot, "tsconfig.json"));
   if (await tsconfigFile.exists()) {
-    try {
-      const text = await tsconfigFile.text();
-      const requiredFlags = [
-        "strict",
-        "noUncheckedIndexedAccess",
-        "noImplicitReturns",
-        "noFallthroughCasesInSwitch",
-      ];
-      const missingFlags = requiredFlags.filter(
-        (flag) => !new RegExp(`"${flag}"\\s*:\\s*true`).test(text),
-      );
-      if (missingFlags.length > 0) {
-        warnings.push(`tsconfig.json missing strict flags: ${missingFlags.join(", ")}`);
-      }
-    } catch {
-      warnings.push("tsconfig.json could not be read");
+    const text = await tsconfigFile.text();
+    const requiredFlags = [
+      "strict",
+      "noUncheckedIndexedAccess",
+      "noImplicitReturns",
+      "noFallthroughCasesInSwitch",
+    ];
+    const missingFlags = requiredFlags.filter(
+      (flag) => !new RegExp(`"${flag}"\\s*:\\s*true`).test(text),
+    );
+    if (missingFlags.length > 0) {
+      pushConfigIssue(`tsconfig.json missing strict flags: ${missingFlags.join(", ")}`);
     }
   }
 
@@ -80,32 +89,77 @@ async function checkStrictConfigs(
         "toolchain_profile is 'vite-plus' but biome.json still exists (XOR rule: remove biome.json to avoid dual linters)",
       );
     }
-    const viteConfig = Bun.file(join(targetRoot, "vite.config.ts"));
-    if (!(await viteConfig.exists())) {
-      warnings.push("toolchain_profile is 'vite-plus' but vite.config.ts was not found");
+    if (!(await Bun.file(join(targetRoot, "vite.config.ts")).exists())) {
+      pushConfigIssue("toolchain_profile is 'vite-plus' but vite.config.ts was not found");
     }
   } else if (biomeExists) {
-    try {
-      const text = await biomeFile.text();
-      const requiredRules = ["noExplicitAny", "noExcessiveCognitiveComplexity", "noConsole"];
-      const missingRules = requiredRules.filter((rule) => !text.includes(`"${rule}"`));
-      if (missingRules.length > 0) {
-        warnings.push(`biome.json missing recommended rules: ${missingRules.join(", ")}`);
-      }
-    } catch {
-      warnings.push("biome.json could not be read");
+    const text = await biomeFile.text();
+    const requiredRules = ["noExplicitAny", "noExcessiveCognitiveComplexity", "noConsole"];
+    const missingRules = requiredRules.filter((rule) => !text.includes(`"${rule}"`));
+    if (missingRules.length > 0) {
+      pushConfigIssue(`biome.json missing recommended rules: ${missingRules.join(", ")}`);
     }
   }
 
   return { warnings, failures };
 }
 
-export async function runDoctor(targetRoot: string, version: string): Promise<number> {
+async function checkExternalTools(
+  targetRoot: string,
+  profile: "bun-biome" | "vite-plus",
+  strict: boolean,
+): Promise<number> {
+  let failures = 0;
+  const astGrepBin = await resolveAstGrepBinary(targetRoot);
+  if (astGrepBin) {
+    console.log(`  [PASS] ast-grep (${astGrepBin})`);
+  } else if (strict) {
+    console.log("  [FAIL] ast-grep not found (install @ast-grep/cli)");
+    failures += 1;
+  } else {
+    console.log("  [WARN] ast-grep not found (install @ast-grep/cli)");
+  }
+
+  const primaryLinter = profile === "vite-plus" ? "vp" : "biome";
+  const tools = [
+    {
+      name: primaryLinter,
+      hint: `install ${primaryLinter} for profile '${profile}'`,
+      reqStrict: true,
+    },
+    { name: "gitleaks", hint: "Git history secret scanner for Pre-Prod Gate", reqStrict: false },
+    {
+      name: "docker",
+      hint: "required for Level 2/3 local PostgreSQL & containers",
+      reqStrict: false,
+    },
+  ];
+
+  for (const tool of tools) {
+    const localBin = join(targetRoot, "node_modules/.bin", tool.name);
+    const found = (await Bun.file(localBin).exists()) ? localBin : Bun.which(tool.name);
+    if (found) {
+      console.log(`  [PASS] ${tool.name} (${found})`);
+    } else if (strict && tool.reqStrict) {
+      console.log(`  [FAIL] ${tool.name} not found (${tool.hint})`);
+      failures += 1;
+    } else {
+      console.log(`  [WARN] ${tool.name} not in PATH (${tool.hint})`);
+    }
+  }
+  return failures;
+}
+
+export async function runDoctor(
+  targetRoot: string,
+  version: string,
+  options: DoctorOptions = {},
+): Promise<number> {
   console.log(`Running dev-harness v${version} doctor in ${targetRoot}\n`);
+  const strict = Boolean(options.strict);
   let blockingFailures = 0;
 
   console.log(`  [PASS] Bun runtime (v${Bun.version})`);
-
   const gitPath = Bun.which("git");
   if (gitPath) {
     console.log(`  [PASS] git (${gitPath})`);
@@ -116,30 +170,7 @@ export async function runDoctor(targetRoot: string, version: string): Promise<nu
 
   const profile = await readToolchainProfile(targetRoot);
   console.log(`  [PASS] Active toolchain profile (${profile})`);
-
-  const optionalTools =
-    profile === "vite-plus"
-      ? [
-          { name: "vp", hint: "install vite-plus or run via `bunx vp`" },
-          { name: "sg", hint: "optional ast-grep CLI (`bunx @ast-grep/cli`)" },
-          { name: "gitleaks", hint: "optional Git history secret scanner for Pre-Prod Gate" },
-          { name: "docker", hint: "required for Level 2/3 local PostgreSQL & containers" },
-        ]
-      : [
-          { name: "biome", hint: "install via `bun add -d @biomejs/biome` or run `bunx biome`" },
-          { name: "sg", hint: "optional ast-grep CLI (`bunx @ast-grep/cli`)" },
-          { name: "gitleaks", hint: "optional Git history secret scanner for Pre-Prod Gate" },
-          { name: "docker", hint: "required for Level 2/3 local PostgreSQL & containers" },
-        ];
-
-  for (const tool of optionalTools) {
-    const found = Bun.which(tool.name);
-    if (found) {
-      console.log(`  [PASS] ${tool.name} (${found})`);
-    } else {
-      console.log(`  [WARN] ${tool.name} not in PATH (${tool.hint})`);
-    }
-  }
+  blockingFailures += await checkExternalTools(targetRoot, profile, strict);
 
   const envResult = await checkEnvParity(targetRoot);
   if (envResult.status === "pass") {
@@ -149,14 +180,13 @@ export async function runDoctor(targetRoot: string, version: string): Promise<nu
     blockingFailures += 1;
   }
 
-  const stateFile = Bun.file(join(targetRoot, ".harness/AGENT_STATE.md"));
-  if (await stateFile.exists()) {
+  if (await Bun.file(join(targetRoot, ".harness/AGENT_STATE.md")).exists()) {
     console.log("  [PASS] L1 hot state (.harness/AGENT_STATE.md present)");
   } else {
     console.log("  [WARN] .harness/AGENT_STATE.md missing (run `dev-harness install`)");
   }
 
-  const configAudit = await checkStrictConfigs(targetRoot, profile);
+  const configAudit = await checkStrictConfigs(targetRoot, profile, strict);
   for (const fail of configAudit.failures) {
     console.log(`  [FAIL] ${fail}`);
     blockingFailures += 1;
@@ -173,7 +203,6 @@ export async function runDoctor(targetRoot: string, version: string): Promise<nu
     console.error(`\nDoctor Result: FAIL (${blockingFailures} blocking environment issue(s)).`);
     return 1;
   }
-
   console.log("\nDoctor Result: PASS (environment ready).");
   return 0;
 }

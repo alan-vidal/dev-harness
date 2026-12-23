@@ -1,9 +1,13 @@
 id: no-unsafe-html
 language: html
 severity: error
-message: "Potential XSS via raw {@html}. Sanitize explicitly with DOMPurify/sanitizeHtml before rendering."
+message: "Potential XSS via raw {@html}. Sanitize explicitly with sanitizeHtml(...) or DOMPurify.sanitize(...) before rendering."
 files:
   - "src/**/*.svelte"
   - "modules/**/*.svelte"
 rule:
-  regex: "\\{@html\\s+(?![^}]*(?:sanitize|DOMPurify))"
+  kind: text
+  all:
+    - regex: "\\{@html\\s+"
+    - not:
+        regex: "\\{@html\\s+(?:DOMPurify\\.sanitize|sanitizeHtml)\\s*\\("

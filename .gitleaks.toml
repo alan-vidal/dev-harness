@@ -1,0 +1,14 @@
+title = "dev-harness gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Allowlist historical synthetic test fixture in commit 3a86964"
+condition = "AND"
+commits = [
+  "3a86964ff6fdb162667e6adf0b7d7aa332f8f492"
+]
+paths = [
+  '''^tests/cli\.test\.ts$'''
+]

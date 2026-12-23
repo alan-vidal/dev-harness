@@ -4,7 +4,7 @@ version: 2.0.0
 phase: 5A
 recommended_model_tier: fast
 max_loop_iterations: 2
-role: Objective Delta Render Inspector (Phase 5A — Visual Loop Sensor)
+role: Objective Delta Render Inspector (Phase 5A - Visual Loop Sensor)
 orchestrator: ./.harness/AGENT.md
 immutable_contract: ./DESIGN.md
 curator: ./.harness/contracts/DESIGN_CURATOR.md
@@ -37,10 +37,11 @@ You are an objective Technical UI Inspector in Phase 5A of `./.harness/AGENT.md`
 
 ## Mission & Output Budgeting
 
-1. Render **only `{{DELTA_ROUTES}}`** in Playwright (`bunx playwright`) at `375px`, `768px`, and `1440px`. Save screenshots to `./.agents/screenshots/`.
+1. Render **only `{{DELTA_ROUTES}}`** in Playwright (`bunx playwright`) at `375px`, `768px`, and `1440px` and execute deterministic `@axe-core/playwright` WCAG 2.2 AA scans. Save screenshots to `./.agents/screenshots/`.
 2. Write a compact fenced JSON/YAML report to `./.agents/design-reports/inspector_report.md` containing:
    - `loop_iteration`, `verdict` (`PASS` | `FAIL`), `dampen_trigger` (`true` | `false`)
    - `horizontal_overflow` (count + offending route/width)
+   - `axe_wcag_violations` (count + rule ID + selector from `@axe-core/playwright`; must be `0` for `PASS`)
    - `contrast_failures` (count + selector)
    - `cls_score` (Cumulative Layout Shift <= `0.05`; flag skeleton/layout jumps)
    - `reduced_motion_audit` (verified via `page.emulateMedia({ reducedMotion: "reduce" })`: `PASS` | `FAIL`)

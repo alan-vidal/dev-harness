@@ -1,0 +1,7 @@
+# Protect governance contracts, agent rules, and CI workflows
+# Replace @project-maintainers with your GitHub team or handle
+/AGENTS.md @project-maintainers
+/DESIGN.md @project-maintainers
+/.harness/ @project-maintainers
+/.github/ @project-maintainers
+/lefthook.yml @project-maintainers

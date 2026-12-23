@@ -1,12 +1,15 @@
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  GOVERNANCE_FILES,
-  OPERATIONAL_DIRS,
-  PROJECT_FILES,
-  TEMPLATE_DIR,
-} from "./manifest.ts";
+import { GOVERNANCE_FILES, OPERATIONAL_DIRS, PROJECT_FILES, TEMPLATE_DIR } from "./manifest.ts";
+
+const SEMVER_TAG_RE = /^v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/;
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+
+export interface UpdateOptions {
+  forceLocal: boolean;
+  ref?: string;
+}
 
 export async function pathExists(targetPath: string): Promise<boolean> {
   if (await Bun.file(targetPath).exists()) {
@@ -15,13 +18,64 @@ export async function pathExists(targetPath: string): Promise<boolean> {
   try {
     await stat(targetPath);
     return true;
-  } catch (err: unknown) {
-    // ENOENT is expected when checking non-existent paths.
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return false;
-    }
+  } catch {
     return false;
   }
+}
+
+export function isValidPinnedRef(ref: string): boolean {
+  return SEMVER_TAG_RE.test(ref) || COMMIT_SHA_RE.test(ref);
+}
+
+export function pickHighestSemverTag(tags: string[]): string | null {
+  const parsed = tags
+    .map((tag) => {
+      const m = tag.match(SEMVER_TAG_RE);
+      if (!m?.[1] || !m[2] || !m[3]) {
+        return null;
+      }
+      return {
+        tag,
+        major: Number(m[1]),
+        minor: Number(m[2]),
+        patch: Number(m[3]),
+        isPre: tag.includes("-"),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  if (parsed.length === 0) {
+    return null;
+  }
+
+  parsed.sort((a, b) => {
+    if (a.major !== b.major) return b.major - a.major;
+    if (a.minor !== b.minor) return b.minor - a.minor;
+    if (a.patch !== b.patch) return b.patch - a.patch;
+    if (a.isPre !== b.isPre) return a.isPre ? 1 : -1;
+    return b.tag.localeCompare(a.tag);
+  });
+
+  return parsed[0]?.tag ?? null;
+}
+
+async function resolveLatestRemoteTag(repoUrl: string): Promise<string | null> {
+  const proc = Bun.spawn(["git", "ls-remote", "--tags", "--refs", repoUrl, "v*"], {
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  if (exitCode !== 0) {
+    return null;
+  }
+  const tags: string[] = [];
+  for (const line of stdout.split("\n")) {
+    const match = line.match(/refs\/tags\/(v[^\s]+)$/);
+    if (match?.[1]) {
+      tags.push(match[1]);
+    }
+  }
+  return pickHighestSemverTag(tags);
 }
 
 async function copyFromTemplate(
@@ -48,45 +102,100 @@ async function copyFromTemplate(
   return destExists ? "updated" : "created";
 }
 
+export async function ensureMandatoryGitignoreEntries(targetRoot: string): Promise<boolean> {
+  const giPath = join(targetRoot, ".gitignore");
+  const giFile = Bun.file(giPath);
+  if (!(await giFile.exists())) {
+    return false;
+  }
+  const current = await giFile.text();
+  const missing: string[] = [];
+  if (!evaluateGitignoreDirectoryStatus(current, ".agents")) {
+    missing.push(".agents/");
+  }
+  if (!evaluateGitignoreDirectoryStatus(current, "docs/raw/private")) {
+    missing.push("docs/raw/private/");
+  }
+  if (!evaluateGitignoreDirectoryStatus(current, ".env")) {
+    missing.push(".env");
+  }
+  if (missing.length === 0) {
+    return false;
+  }
+  const separator = current.endsWith("\n") ? "\n" : "\n\n";
+  const block = `# dev-harness required ignores\n${missing.join("\n")}\n`;
+  await Bun.write(giPath, `${current}${separator}${block}`);
+  return true;
+}
+
 async function ensureOperationalDirs(targetRoot: string): Promise<void> {
   for (const dir of OPERATIONAL_DIRS) {
     await mkdir(join(targetRoot, dir), { recursive: true });
   }
 }
 
+async function clonePinnedRef(repoUrl: string, ref: string, destDir: string): Promise<boolean> {
+  if (COMMIT_SHA_RE.test(ref)) {
+    const init = Bun.spawn(["git", "init", "--quiet", destDir], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    if ((await init.exited) !== 0) return false;
+    const fetch = Bun.spawn(["git", "-C", destDir, "fetch", "--depth", "1", repoUrl, ref], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    if ((await fetch.exited) !== 0) return false;
+    const checkout = Bun.spawn(["git", "-C", destDir, "checkout", "--quiet", "FETCH_HEAD"], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    return (await checkout.exited) === 0;
+  }
+  const proc = Bun.spawn(
+    ["git", "clone", "--depth", "1", "--branch", ref, "--quiet", repoUrl, destDir],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  return (await proc.exited) === 0;
+}
+
 async function resolveUpdateTemplateDir(
   repoUrl: string,
-  forceLocal: boolean,
+  options: UpdateOptions,
 ): Promise<{ templateDir: string; cleanup: () => Promise<void>; sourceLabel: string }> {
-  if (forceLocal) {
+  if (options.forceLocal) {
     return {
       templateDir: TEMPLATE_DIR,
       cleanup: async () => {},
       sourceLabel: "local bundled template",
     };
   }
+  if (options.ref && !isValidPinnedRef(options.ref)) {
+    throw new Error(
+      `Ref '${options.ref}' rejected: update requires an immutable SemVer tag (vX.Y.Z) or 40-char commit SHA (never a floating branch).`,
+    );
+  }
+
+  const targetRef = options.ref ?? (await resolveLatestRemoteTag(repoUrl));
+  if (!targetRef) {
+    return {
+      templateDir: TEMPLATE_DIR,
+      cleanup: async () => {},
+      sourceLabel: "local bundled template (no remote SemVer tag available)",
+    };
+  }
 
   const tempCloneDir = await mkdtemp(join(tmpdir(), "dev-harness-update-"));
-  try {
-    const proc = Bun.spawn(
-      ["git", "clone", "--depth", "1", "--quiet", repoUrl, tempCloneDir],
-      { stdout: "ignore", stderr: "pipe" },
-    );
-    const exitCode = await proc.exited;
-    const clonedTemplateDir = join(tempCloneDir, "template");
-
-    if (exitCode === 0 && (await Bun.file(join(clonedTemplateDir, "AGENTS.md")).exists())) {
-      return {
-        templateDir: clonedTemplateDir,
-        cleanup: async () => {
-          await rm(tempCloneDir, { recursive: true, force: true });
-        },
-        sourceLabel: `remote latest (${repoUrl})`,
-      };
-    }
-  } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
-    console.warn(`  [WARN] Remote template fetch skipped (${reason}); using local bundle.`);
+  const ok = await clonePinnedRef(repoUrl, targetRef, tempCloneDir);
+  const clonedTemplateDir = join(tempCloneDir, "template");
+  if (ok && (await Bun.file(join(clonedTemplateDir, "AGENTS.md")).exists())) {
+    return {
+      templateDir: clonedTemplateDir,
+      cleanup: async () => {
+        await rm(tempCloneDir, { recursive: true, force: true });
+      },
+      sourceLabel: `remote pinned ref ${targetRef} (${repoUrl})`,
+    };
   }
 
   await rm(tempCloneDir, { recursive: true, force: true });
@@ -99,7 +208,6 @@ async function resolveUpdateTemplateDir(
 
 export async function runInstall(targetRoot: string, version: string): Promise<void> {
   console.log(`Installing dev-harness v${version} into ${targetRoot}\n`);
-
   let createdCount = 0;
   let skippedCount = 0;
 
@@ -114,6 +222,10 @@ export async function runInstall(targetRoot: string, version: string): Promise<v
     }
   }
 
+  if (await ensureMandatoryGitignoreEntries(targetRoot)) {
+    console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");
+  }
+
   await ensureOperationalDirs(targetRoot);
   for (const dir of OPERATIONAL_DIRS) {
     console.log(`  [d] ${dir}/`);
@@ -122,28 +234,21 @@ export async function runInstall(targetRoot: string, version: string): Promise<v
   console.log(`\nDone: ${createdCount} file(s) created, ${skippedCount} skipped.`);
   if (skippedCount > 0) {
     console.log(
-      "Tip: Run `update` to refresh governance files while preserving DESIGN.md, docs/*, AGENT_STATE.md, and .harness/memory/*.",
+      "Tip: Run `update` to refresh governance files while preserving project & memory files.",
     );
   }
-  console.log(
-    "Reminder: Exclude `.agents/` in `.gitignore` and keep `.harness/` tracked in Git.",
-  );
 }
 
 export async function runUpdate(
   targetRoot: string,
   version: string,
   repoUrl: string,
-  forceLocal: boolean,
+  options: UpdateOptions,
 ): Promise<void> {
-  const { templateDir, cleanup, sourceLabel } = await resolveUpdateTemplateDir(
-    repoUrl,
-    forceLocal,
-  );
+  const { templateDir, cleanup, sourceLabel } = await resolveUpdateTemplateDir(repoUrl, options);
 
   try {
     console.log(`Updating dev-harness v${version} in ${targetRoot}\nSource: ${sourceLabel}\n`);
-
     let updatedCount = 0;
     let createdCount = 0;
     let preservedCount = 0;

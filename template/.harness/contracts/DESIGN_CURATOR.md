@@ -46,7 +46,7 @@ Governs aesthetic direction, Bun-exclusive design skills, anti-slop quotas, and 
 
 ## 2. Design Skills Allowlist (Bun-Exclusive)
 
-Verify in `.agents/skills/` during Phase 2; install exclusively via `bunx skills add` under `no-unverified-exec`:
+Verify in `.agents/skills/` during Phase 2; install exclusively via `bunx skills add` pinned to an immutable tag or commit SHA under `no-unverified-exec`:
 
 | Skill ID | Authorized Repository | Install Command (`bunx`) |
 | :--- | :--- | :--- |
@@ -82,7 +82,7 @@ Verify in `.agents/skills/` during Phase 2; install exclusively via `bunx skills
 1. **Phase 3 (`BOOTSTRAP_PATH` only):** Run 3 parallel instances of `./.harness/prompts/SA1_DESIGN.md` (`Editorial`, `Structural`, `Material`) -> consolidate into `./docs/DESIGN_BRIEF.md`. **In `MODULE_PATH`**, reuse the locked `./docs/DESIGN_BRIEF.md` directly and skip `SA1_DESIGN`.
 2. **Phase 4 (Build):** Implement UI strictly under `DESIGN.md`, `DESIGN_BRIEF.md`, and `SLOT_COMPOSITION`.
 3. **Phase 5A–5B (Closed Visual Loop, `max_loop_iterations: 2`, Delta Routes Only):**
-   - Run `./.harness/prompts/SA2_DESIGN.md` **only on changed/new routes** (`375px`, `768px`, `1440px`) -> compact metrics in `./.agents/design-reports/inspector_report.md`.
+   - Run `./.harness/prompts/SA2_DESIGN.md` **only on changed/new routes** (`375px`, `768px`, `1440px`) with deterministic `@axe-core/playwright` WCAG 2.2 AA assertions -> compact metrics in `./.agents/design-reports/inspector_report.md`.
    - Run `./.harness/prompts/SA3_DESIGN.md` (scoped strictly to UI files) to prune 20%–35% visual noise (plus `quieter` if `dampen_trigger: true`).
    - **Close the loop:** Re-run `SA2_DESIGN.md` on pruned routes to confirm `horizontal_overflow: 0`, `contrast_failures: 0`, and zero regressions. If still failing after 2 cycles, emit `[ESCALATION_REQUIRED]`.
 4. **Phase 5C (Polish):** Apply `emil-design-eng` to surviving components and verify empty, loading, error, keyboard focus, and `prefers-reduced-motion` states.

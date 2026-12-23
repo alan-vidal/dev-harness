@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Governance audit remediation (Waves 1–3): pinned SHA-40 GitHub Actions + `permissions: contents: read` + pre-release verification gate in `release.yml`, pinned SemVer/SHA `dev-harness update --ref`, `.gitleaks.toml`, `SECURITY.md`, `CONTRIBUTING.md`, `tsconfig.json`, `biome.json`, and `bun.lock`.
+- Shift-left template deliverables deployed by `dev-harness install` (preserved on `update`): `.gitignore` (auto-merged if present), `lefthook.yml`, `.github/workflows/ci.yml`, and `.github/CODEOWNERS`.
+- New `dev-harness verify-diff --agent <ID>` command enforcing sub-agent `write_permissions`/`forbidden_writes` and blocking unapproved destructive SQL (`DROP`/`TRUNCATE`) and sensitive auth/infra edits (`--approved-escalation`).
+- Real `@ast-grep/cli` integration (resolving `ast-grep` safely without Linux `/usr/bin/sg` collision, `.harness/sgconfig.yml` with `*.svelte` `languageGlobs`, fixed Rust-compatible `no-unsafe-html.yml`, and 10th rule `no-layout-thrash-animation.yml`), plus anti-bypass checks for dynamic `import()`, `Bun.env`, `{@html}`, repo-wide secrets (including tests/fixtures/Go/specs), deterministic cycle sorting, `lessons.jsonl` validation, and `doctor --strict`.
 - Canonical 11-layer architecture mapping in `ARCHITECTURE.md` with Unified Split Barrels (`$modules/<d>` server-only vs. `$modules/<d>/client` client-safe), micro/macro dependency rules, atomic RBAC (`requirePermission`), repository DI for DB-free unit tests, PostgreSQL intra-module hygiene (B-Tree FK indexes, zero `db:push`, unified `audit_logs`, `pg-error.ts`, pool fan-out ceiling), async events/outbox, and AI isolation.
 - Blocking **Gate 2B — Day-0 Foundations** in `BOOTSTRAP_PATH` (L2–L3) and on-demand **Pre-Production Hardening Gate** in `AGENT.md`.
 - Three-lane layer-aware triage (`FAST_PATH`, `MODULE_PATH`, `BOOTSTRAP_PATH`) with lazy context loading and `recommended_model_tier` across all sub-agents.

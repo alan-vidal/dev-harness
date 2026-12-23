@@ -5,9 +5,14 @@ message: "Forbidden deep import into module internals. Import only from modules/
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
+  - "shared/**/*.ts"
 ignores:
   - "drizzle.config.ts"
   - "**/*.test.ts"
+  - "**/*.spec.ts"
 rule:
-  kind: import_statement
-  regex: "modules/[^/]+/(domain|application|infrastructure)/"
+  any:
+    - kind: import_statement
+      regex: "modules/[^/]+/(domain|application|infrastructure)/"
+    - kind: call_expression
+      regex: "(?:import|require)\\s*\\(\\s*[\"'][^\"']*modules/[^/]+/(domain|application|infrastructure)/"

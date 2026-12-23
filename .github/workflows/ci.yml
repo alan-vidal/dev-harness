@@ -9,19 +9,38 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Test & Template Integrity
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-      - name: Run CLI test suite
-        run: bun test
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
 
-      - name: Verify bundled template integrity
-        run: bun bin/cli.ts check template
+      - name: Lint and format check (Biome)
+        run: bun run lint
+
+      - name: Strict TypeScript check
+        run: bun run typecheck
+
+      - name: Run CLI test suite with coverage
+        run: bun test --coverage
+
+      - name: Verify bundled template integrity (strict + ast-grep)
+        run: bun bin/cli.ts check template --arch --strict
+
+      - name: Scan Git history for secrets (gitleaks)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

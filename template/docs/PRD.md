@@ -5,7 +5,7 @@ role: Single source of truth (SSOT) for functional definition, business rules, g
 last_updated: "2026-12-13"
 status: "Master Template / Draft"
 project_name: "[Project Name]"
-stack_level: "[Level 1 | Level 2 | Level 3 — Define per .harness/contracts/STACK.md]"
+stack_level: "[Level 1 | Level 2 | Level 3 - Define per .harness/contracts/STACK.md]"
 hosting_service: "[To be confirmed with user in Phase 2]"
 i18n_languages: "[e.g., en (default), es | en only]"
 orchestrator: ./.harness/AGENT.md

@@ -74,7 +74,7 @@ Load ONLY the contracts required by the active lane and affected layers:
 Block Phase 4 (first business module) until all 6 foundational primitives exist and `dev-harness doctor && dev-harness check --arch` exit `0`:
 1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + active `toolchain_profile` linter (`biome.json` for `bun-biome` **XOR** Oxlint/Oxfmt/Vitest in `vite.config.ts` for `vite-plus`, zero dual linter).
 2. **Fail-Fast Config:** `shared/config/env.ts` (Zod boot validation, zero hardcoded secret fallbacks in production) synced with `.env.example`.
-3. **Structured Logging:** `shared/logger/` (JSON, secret redaction, `requestId` generated in `src/hooks.server.ts`).
+3. **Structured Logging & Observability:** `shared/logger/` (JSON, PII/secret redaction, `requestId` generated in `src/hooks.server.ts`) and `shared/observability/` (OpenTelemetry OTLP metrics/traces + `/healthz`).
 4. **Global Error & Edge Security:** `shared/errors/{app-error,pg-error}.ts`, `runAction()` / `runApiHandler()` / `guarded()` wrappers, styled `src/routes/+error.svelte`, and `src/hooks.server.ts` enforcing the 4 security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`), explicit CORS allowlist, and rate-limiting on auth/public routes.
 5. **Core Module (`modules/core/`):** `Bun.password` (`argon2id`), hashed sessions with TTL/rotation, secure cookies (`HttpOnly`, `Secure`, `SameSite`), CSRF (`Origin`), atomic RBAC (`requirePermission`), and single unified `schema_core.audit_logs` (`jsonb`, `bigint`).
 6. **Test & DB Isolation:** `docker-compose.yml` with `db-test` (`tmpfs`), separated `test:unit` (no DB) and `test:integration` (Postgres) scripts, and initial migration `0000` (zero `db:push`).
@@ -104,8 +104,8 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
 Run once before initial production release (L2–L3):
 - **Infra & DB:** Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` PostgreSQL role, private network, `sslmode=require`, `NODE_ENV=production` (zero stack traces/debug), `.dockerignore` (excluding `.git`, `.env`, `*.sql`, `*.bak`), and injected secrets (zero defaults).
 - **HTTPS & Security Audits:** Confirm forced HTTPS + HSTS (`Strict-Transport-Security`), run `bun audit` (zero critical/high vulnerabilities), prune unused packages, scan full Git history with `gitleaks`, and verify compromised-key rotation runbook (revoke secret -> invalidate sessions -> redeploy -> inspect `audit_logs`).
-- **Backups & Observability:** Verify real `pg_dump -Fc` -> `pg_restore` on a clean DB; enable `pg_stat_statements`, `log_min_duration_statement`, and role timeouts (`statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`).
-- **UI & E2E:** Run full WCAG 2.2 AA visual/keyboard/`prefers-reduced-motion` audit and critical E2E Playwright flows.
+- **Backups, Rollback & Observability:** Verify real `pg_dump -Fc` -> `pg_restore` on a clean DB; verify application + reversible migration rollback runbook; enable OpenTelemetry OTLP metrics/traces/alerts, `pg_stat_statements`, `log_min_duration_statement`, and role timeouts (`statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`).
+- **UI & E2E:** Run full WCAG 2.2 AA (`@axe-core/playwright`) visual/keyboard/`prefers-reduced-motion` audit and critical E2E Playwright flows.
 
 ---
 
@@ -115,11 +115,11 @@ Run once before initial production release (L2–L3):
 | :--- | :--- | :---: | :--- | :--- |
 | **`Product`** | `PRD.md` / `PRD_MODULO.md` | `reasoning` | `./docs/PRD.md`, `./docs/specs/**` | Never touch code or `.harness/**`. |
 | **`SA1 — Art Director`** *(3x)* | `SA1_DESIGN.md` | `balanced` | `./.agents/design/proposal_{{LENS}}.md` | `BOOTSTRAP_PATH` only; read-only on code. |
-| **`SA_BUILDER`** | `SA_BUILDER.md` | `reasoning` | Assigned `modules/<m>/`, `src/` bridges, `shared/`, root configs | Must pass Inner Loop; never edit foreign modules. |
-| **`SA2 — Render Inspector`** | `SA2_DESIGN.md` | `fast` | `./.agents/screenshots/**`, `./.agents/design-reports/inspector_report.md` | Clean context; delta routes only; read-only on code. |
-| **`SA3 — UI Pruner`** | `SA3_DESIGN.md` | `balanced` | `./src/routes/**/*.svelte`, `./src/lib/components/**`, `./modules/*/ui/**` | Clean context; zero write access to server/domain/infra. |
+| **`SA_BUILDER`** | `SA_BUILDER.md` | `reasoning` | Assigned `modules/<m>/`, `src/` bridges, `shared/`, `internal/` (L3), `docs/specs/<m>.tasks.md`, root configs | Must pass Inner Loop + `verify-diff`; never edit foreign modules or `.harness/memory/**`. |
+| **`SA2 — Render Inspector`** | `SA2_DESIGN.md` | `fast` | `./.agents/screenshots/**`, `./.agents/design-reports/inspector_report.md` | Clean context; delta routes only; `@axe-core/playwright`; read-only on code. |
+| **`SA3 — UI Pruner`** | `SA3_DESIGN.md` | `balanced` | `./src/routes/**/*.svelte`, `./src/lib/components/**`, `./modules/*/client.ts`, `./modules/*/ui/**` | Clean context; zero write access to server/domain/infra (verified by `verify-diff`). |
 | **`SA_QA`** | `SA_QA.md` | `fast` | `./tests/e2e/**`, `./.agents/qa-reports/**` | Strict black-box; never read or edit `src/`/`modules/`. |
-| **`SA_AUDITOR`** | `SA_AUDITOR.md` | `reasoning` | **None (Read-only)** | Runs parallel with `SA_QA`; inspects `git diff` + `--arch`. |
+| **`SA_AUDITOR`** | `SA_AUDITOR.md` | `reasoning` | `./.agents/qa-reports/{{TARGET_SCOPE}}_audit_report.md` (Report only; read-only on code) | Runs parallel with `SA_QA`; inspects `git diff` + `--arch` + `verify-diff`. |
 
 ### Veto Power
 Veto and revert any output that edits immutable contracts/prompts/rules, uses `npm`/`npx`, violates `dev-harness check --arch`, exceeds `SA3` UI write boundaries, mixes layers in one commit, or ignores `[ESCALATION_REQUIRED]`.

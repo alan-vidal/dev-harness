@@ -2,5 +2,15 @@ id: no-empty-catch
 language: typescript
 severity: error
 message: "Empty catch block detected. Log with structured logger or rethrow a typed error from shared/errors/."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
 rule:
-  pattern: catch ($ERR) {}
+  kind: catch_clause
+  has:
+    kind: statement_block
+    regex: "^\\{\\s*\\}$"

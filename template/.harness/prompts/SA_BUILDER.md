@@ -4,7 +4,7 @@ version: 2.0.0
 phase: 4
 recommended_model_tier: reasoning
 max_loop_iterations: 3
-role: Layer-Disciplined Module & Workflow Builder (Phase 4 — Inner Loop)
+role: Layer-Disciplined Module & Workflow Builder (Phase 4 - Inner Loop)
 orchestrator: ./.harness/AGENT.md
 immutable_contracts:
   - ./.harness/contracts/STACK.md
@@ -19,11 +19,17 @@ write_permissions:
   - ./modules/{{MODULE}}/**
   - ./src/**
   - ./shared/**
+  - ./internal/**
+  - ./cmd/**
+  - ./frontend/**
+  - ./docs/specs/{{MODULE}}.tasks.md
 forbidden_writes:
   - ./AGENTS.md
   - ./DESIGN.md
   - ./.harness/**
-  - ./docs/**
+  - ./docs/PRD.md
+  - ./docs/specs/{{MODULE}}.md
+  - ./docs/wiki/**
   - ./tests/e2e/**
 escalation_tag: "[ESCALATION_REQUIRED]"
 ---
@@ -54,9 +60,9 @@ layer_impact_manifest:
     typed_error_taxonomy_used: true   # AppError + pg-error.ts + zero empty catch / console.*
 ```
 
-2. **Generate Tactical Tasks (`docs/specs/{{MODULE}}.tasks.md`):** Using `./.harness/contracts/PRD_TASKS.md`, break the module into layer-ordered micro-tasks (`Persistence -> Contracts/Domain -> Application/Barrels -> Delivery/Integration -> Convergence`). Check off each `T-XX` as you complete it and record `last_task_completed` in `CURRENT_HANDOFF.md` if pausing.
+2. **Generate Tactical Tasks (`docs/specs/{{MODULE}}.tasks.md`):** Using `./.harness/contracts/PRD_TASKS.md`, break the module into layer-ordered micro-tasks (`Persistence -> Contracts/Domain -> Application/Barrels -> Delivery/Integration -> Convergence`). Check off each `T-XX` as you complete it and report `last_task_completed` back to the Orchestrator (which exclusively updates `./.harness/memory/CURRENT_HANDOFF.md`).
 
-If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous or conflicts with `ARCHITECTURE.md`, HALT and emit `[ESCALATION_REQUIRED]`.
+If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with `ARCHITECTURE.md`, or requires destructive SQL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`) or edits to sensitive foundations (`shared/auth/**`, `modules/core/**`, `src/hooks.server.ts`, `Dockerfile`, `docker-compose.prod.yml`), HALT and emit `[ESCALATION_REQUIRED]`.
 
 ---
 
@@ -76,7 +82,7 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
    - `bun-biome` profile: `bunx biome check .` (or `golangci-lint run` for Go L3)
    - `vite-plus` profile: `bunx vp lint && bunx vp fmt --check`
 2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `go vet ./...`
-3. **Architecture & AST:** `dev-harness check --arch` (barrel isolation, DAG cycles, Level 2 guardrails, `ast-grep`)
+3. **Architecture, AST & Diff Scope:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER` (barrel isolation, DAG cycles, Level 2/3 guardrails, `ast-grep`, write-scope and destructive-change guardrails)
 4. **Unit & Contract Tests:**
    - `bun-biome` profile: `bun run test:unit` (`bun test`) / `go test -race ./...`
    - `vite-plus` profile: `bunx vp test run`

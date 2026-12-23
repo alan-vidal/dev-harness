@@ -3,7 +3,7 @@ name: modular-monolith-architecture-ssot
 version: 2.0.0
 role: Immutable contract for 11-layer topology, modular monolith boundaries, split barrels, IAM, errors, async events, AI isolation, and data isolation
 immutable_contract: true
-authority: "Immutable — Read-only for all agents and skills"
+authority: "Immutable - Read-only for all agents and skills"
 orchestrator: ./.harness/AGENT.md
 related_contracts:
   engineering: ./.harness/contracts/STACK.md
@@ -37,9 +37,9 @@ Every file MUST belong to exactly one layer and path. If a file spans two rows, 
 | 4 | **Domain (Business Core)** | `modules/<d>/domain/` | `internal/modules/<d>/domain/` | Pure entities, Value Objects, state machines, invariants, domain errors. | Imports from `infrastructure/`, `src/`, Svelte, HTTP, Drizzle/`pgx`, or `process.env`. |
 | 5 | **Integration & Async Events** | `shared/events/` (typed bus/outbox); `modules/<d>/infrastructure/adapters/`; `src/routes/api/webhooks/` | `internal/shared/events/`, `internal/workers/`, `internal/modules/<d>/infrastructure/adapters/` | External APIs (payments, email), webhooks (signature check -> command/event), async jobs, idempotency. | Blocking HTTP with slow I/O; raw SQL inside webhook routes. |
 | 6 | **Persistence (Data Access)** | `modules/<d>/infrastructure/{schema,repository}.ts`; `shared/database/{client,views}/` | `internal/modules/<d>/infrastructure/sqlc/` | Parameterized SQL, Drizzle/`sqlc` repos, local transactions, approved read-only views. | Cross-module `JOIN`s, cross-module `FOREIGN KEY`s, workflow orchestration. |
-| 7 | **Security & IAM** | `shared/auth/context.ts` (types/guards only); `modules/auth/` (identity persistence) | `internal/shared/auth/`, `internal/modules/auth/` | `ActorContext` contract, RBAC evaluation, session/token verification. | Passing raw HTTP `Request`/`Cookies` into `application/` or `domain/`. |
-| 8 | **Observability & Errors** | `shared/errors/`, `shared/observability/` | `internal/shared/errors/`, `internal/shared/observability/` | Typed error taxonomy, structured JSON logger with `requestId`, `/healthz`. | Empty `catch {}`; leaking stack traces to clients. |
-| 9 | **Cache & Performance** | `shared/cache/` (optional `CachePort`); batch facade queries (`getByIds`) | `internal/shared/cache/` | Explicit TTL cache, HTTP `Cache-Control`, N+1-free batch reads. | Implicit mutable globals; cross-module cache key collisions. |
+| 7 | **Security & IAM** | `shared/auth/context.ts` (types/guards only); `modules/core/` (identity, RBAC, `audit_logs`) | `internal/shared/auth/`, `internal/modules/core/` | `ActorContext` contract, RBAC evaluation, session/token verification, audit trail. | Passing raw HTTP `Request`/`Cookies` into `application/` or `domain/`. |
+| 8 | **Observability & Errors** | `shared/errors/`, `shared/logger/`, `shared/observability/` | `internal/shared/errors/`, `internal/shared/logger/`, `internal/shared/observability/` | Typed error taxonomy, structured JSON logger with `requestId` & PII redaction, OpenTelemetry (OTLP metrics/traces), `/healthz`. | Empty `catch {}`; leaking stack traces or PII to clients/logs. |
+| 9 | **Cache & Performance** | `shared/cache/` (optional `CachePort`); `shared/flags/` (optional `FeatureFlagPort`); batch facade queries (`getByIds`) | `internal/shared/cache/`, `internal/shared/flags/` | Explicit TTL cache, HTTP `Cache-Control`, N+1-free batch reads, safe feature flag evaluation. | Implicit mutable globals; cross-module cache key collisions. |
 | 10 | **Intelligence / AI** | `modules/ai/` (or `shared/ai/` port + versioned `prompts/`) | `internal/modules/ai/` | LLM adapter, prompt templates, Zod output validation, timeouts, fallback, token/cost logs. | Calling LLM SDKs from `domain/` or `src/routes/`; unvalidated LLM output mutating DB. |
 | 11 | **Infrastructure & DevOps** | `shared/config/env.ts` (Zod env boot check), `Dockerfile`, `docker-compose.yml`, `.github/workflows/` | Same + `cmd/api/main.go` | Startup env validation, containers, CI/CD, migrations, `semantic-release`. | Reading `process.env` outside `shared/config/env.ts`. |
 
@@ -50,7 +50,8 @@ Every file MUST belong to exactly one layer and path. If a file spans two rows, 
 ```text
 modules/<domain>/
 ├── index.ts                 # [PUBLIC — SERVER ONLY] Commands, Queries, Batch Queries, server DTOs
-├── client.ts                # [PUBLIC — CLIENT SAFE] DTOs, Zod schemas, constants, pure helpers, optional UI
+├── client.ts                # [PUBLIC — CLIENT SAFE] DTOs, Zod schemas, constants, pure helpers, re-exported UI
+├── ui/                      # [PRIVATE — OPTIONAL] Module-local .svelte components (exported only via client.ts)
 ├── contracts/schemas.ts     # [PUBLIC] Plain DTOs, Event payloads, and Zod schemas (.trim() before format checks)
 ├── domain/model.ts          # [PRIVATE] Pure entities, Value Objects, invariants
 ├── application/             # [PRIVATE] Module use cases (accepts ActorContext + optional repo DI)
@@ -112,9 +113,9 @@ modules/<domain>/
 ## 4. PostgreSQL Data Isolation & Schema Hygiene (Level 2 & Level 3)
 
 1. **Exclusive ownership & single convention:** One language across all schemas; exclusive `pgSchema("schema_<domain>")`; zero cross-module `JOIN`s or `FOREIGN KEY`s (reference foreign entities as scalar IDs).
-2. **Migrations only (zero `db:push`):** Every table, index, SQL view, and `EXCLUDE` constraint MUST live in `shared/database/migrations/` via `db:generate` + `db:migrate`. Register every new DB constraint message in `shared/errors/pg-error.ts`.
-3. **Mandatory columns & indexes:** Every transactional table MUST define `created_at`, `updated_at`, explicit lifecycle (`deleted_at` or `is_active` + partial unique index), and a **B-Tree index on every internal `FOREIGN KEY`**. Use `jsonb` (never `text`) for JSON and `bigint` for append-only tables (`audit_logs`, logs).
-4. **Unified Audit Trail:** Record all critical mutations in the single `schema_core.audit_logs` table inside the local transaction (never create parallel per-module audit tables).
+2. **Migrations only & reversibility (zero `db:push`):** Every table, index, SQL view, and `EXCLUDE` constraint MUST live in `shared/database/migrations/` via `db:generate` + `db:migrate`. Use *expand-and-contract* for breaking schema changes with a verified rollback (`down`) plan; never emit `DROP TABLE`, `DROP COLUMN`, or `TRUNCATE` without explicit human `[ESCALATION_REQUIRED]` approval. Register every new DB constraint message in `shared/errors/pg-error.ts`.
+3. **Mandatory columns, multi-tenancy RLS & indexes:** Every transactional table MUST define `created_at`, `updated_at`, explicit lifecycle (`deleted_at` or `is_active` + partial unique index), and a **B-Tree index on every internal `FOREIGN KEY`**. Multi-tenant tables MUST include `tenant_id` (`NOT NULL`, indexed) enforced via PostgreSQL Row-Level Security (RLS) or mandatory scoped repository predicates from `ActorContext.tenantId`. Use `jsonb` (never `text`) for JSON and `bigint` for append-only tables (`audit_logs`, logs).
+4. **Unified Audit Trail & Data Privacy:** Record all critical mutations in the single `schema_core.audit_logs` table inside the local transaction (never create parallel per-module audit tables). Redact secrets and sensitive PII before writing `audit_logs.metadata` (`jsonb`), and declare retention/TTL policies per module in `docs/specs/<module>.md`.
 5. **Local transactions & pool safety:** Scope `db.transaction` to a single module. Never fire more concurrent DB queries in one request than `Math.floor(pool.max / 2)`.
 6. **Dedicated read-only SQL Views:** Allowed only when in-memory batch composition hits measured latency/pagination limits; must be read-only, formally migrated, and approved in `./docs/STACK_ADJUSTMENT.md`.
 

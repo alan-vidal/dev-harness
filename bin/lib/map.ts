@@ -14,16 +14,24 @@ interface GoModuleSummary {
   dependsOn: string[];
 }
 
-function extractTsExportNames(source: string): string[] {
+export function extractTsExportNames(source: string): string[] {
   const names = new Set<string>();
-  const declRegex = /export\s+(?:async\s+)?(?:function|const|let|class|type|interface|enum)\s+([A-Za-z0-9_]+)/g;
+  const declRegex =
+    /export\s+(?:async\s+)?(?:function|const|let|class|type|interface|enum)\s+([A-Za-z0-9_]+)/g;
   for (const match of source.matchAll(declRegex)) {
-    names.add(match[1]);
+    if (match[1]) {
+      names.add(match[1]);
+    }
   }
   const namedRegex = /export\s+(?:type\s+)?\{([^}]+)\}/g;
   for (const match of source.matchAll(namedRegex)) {
-    for (const part of match[1].split(",")) {
-      const cleaned = part.trim().split(/\s+as\s+/i).pop()?.trim();
+    const body = match[1] ?? "";
+    for (const part of body.split(",")) {
+      const cleaned = part
+        .trim()
+        .split(/\s+as\s+/i)
+        .pop()
+        ?.trim();
       if (cleaned && /^[A-Za-z0-9_]+$/.test(cleaned)) {
         names.add(cleaned);
       }
@@ -32,124 +40,110 @@ function extractTsExportNames(source: string): string[] {
   return [...names].sort();
 }
 
-function extractTsModuleDeps(source: string, ownSlug: string): string[] {
+export function extractTsModuleDeps(source: string, ownSlug: string): string[] {
   const deps = new Set<string>();
   const regex = /from\s+["'](?:\$modules|\.\.\/\.\.)\/([^/'"]+)/g;
   for (const match of source.matchAll(regex)) {
-    if (match[1] !== ownSlug) {
+    if (match[1] && match[1] !== ownSlug) {
       deps.add(match[1]);
     }
   }
   return [...deps].sort();
 }
 
-function extractGoExportedSymbols(source: string): string[] {
+export function extractGoExportedSymbols(source: string): string[] {
   const symbols = new Set<string>();
   const regex = /^(?:func|type|var|const)\s+([A-Z][A-Za-z0-9_]*)\b/gm;
   for (const match of source.matchAll(regex)) {
-    symbols.add(match[1]);
+    if (match[1]) {
+      symbols.add(match[1]);
+    }
   }
   return [...symbols].sort();
 }
 
-function extractGoModuleDeps(source: string, ownSlug: string): string[] {
+export function extractGoModuleDeps(source: string, ownSlug: string): string[] {
   const deps = new Set<string>();
   const regex = /"[^"]*internal\/modules\/([^/"']+)(?:\/[^"']*)?"/g;
   for (const match of source.matchAll(regex)) {
-    if (match[1] !== ownSlug) {
+    if (match[1] && match[1] !== ownSlug) {
       deps.add(match[1]);
     }
   }
   return [...deps].sort();
+}
+
+async function readClientSource(targetRoot: string, slug: string): Promise<string> {
+  const clientFile = Bun.file(join(targetRoot, `modules/${slug}/client.ts`));
+  if (await clientFile.exists()) return clientFile.text();
+  const legacyUiFile = Bun.file(join(targetRoot, `modules/${slug}/ui/index.ts`));
+  return (await legacyUiFile.exists()) ? legacyUiFile.text() : "";
+}
+
+async function scanSingleTsModule(targetRoot: string, slug: string): Promise<ModuleSummary> {
+  const serverFile = Bun.file(join(targetRoot, `modules/${slug}/index.ts`));
+  const serverSource = (await serverFile.exists()) ? await serverFile.text() : "";
+  const clientSource = await readClientSource(targetRoot, slug);
+  const depSet = new Set<string>();
+  for await (const f of new Bun.Glob(`modules/${slug}/**/*.{ts,js,svelte}`).scan({
+    cwd: targetRoot,
+  })) {
+    const text = await Bun.file(join(targetRoot, f)).text();
+    for (const dep of extractTsModuleDeps(text, slug)) depSet.add(dep);
+  }
+  return {
+    slug,
+    serverExports: extractTsExportNames(serverSource),
+    clientExports: extractTsExportNames(clientSource),
+    dependsOn: [...depSet].sort(),
+  };
 }
 
 async function scanTsModules(targetRoot: string): Promise<ModuleSummary[]> {
   const slugs = new Set<string>();
   for await (const match of new Bun.Glob("modules/*/index.ts").scan({ cwd: targetRoot })) {
     const slug = match.replace(/\\/g, "/").split("/")[1];
-    if (slug) {
-      slugs.add(slug);
-    }
+    if (slug) slugs.add(slug);
   }
-
   const summaries: ModuleSummary[] = [];
   for (const slug of [...slugs].sort()) {
-    const serverFile = Bun.file(join(targetRoot, `modules/${slug}/index.ts`));
-    const clientFile = Bun.file(join(targetRoot, `modules/${slug}/client.ts`));
-    const legacyUiFile = Bun.file(join(targetRoot, `modules/${slug}/ui/index.ts`));
-    const serverSource = (await serverFile.exists()) ? await serverFile.text() : "";
-    const clientSource = (await clientFile.exists())
-      ? await clientFile.text()
-      : (await legacyUiFile.exists())
-        ? await legacyUiFile.text()
-        : "";
-
-    const depSet = new Set<string>();
-    for await (const f of new Bun.Glob(`modules/${slug}/**/*.{ts,js,svelte}`).scan({
-      cwd: targetRoot,
-    })) {
-      const text = await Bun.file(join(targetRoot, f)).text();
-      for (const dep of extractTsModuleDeps(text, slug)) {
-        depSet.add(dep);
-      }
-    }
-
-    summaries.push({
-      slug,
-      serverExports: extractTsExportNames(serverSource),
-      clientExports: extractTsExportNames(clientSource),
-      dependsOn: [...depSet].sort(),
-    });
+    summaries.push(await scanSingleTsModule(targetRoot, slug));
   }
-
   return summaries;
+}
+
+async function scanSingleGoModule(targetRoot: string, slug: string): Promise<GoModuleSummary> {
+  const symbolSet = new Set<string>();
+  const depSet = new Set<string>();
+  for await (const f of new Bun.Glob(`internal/modules/${slug}/*.go`).scan({ cwd: targetRoot })) {
+    if (f.endsWith("_test.go")) continue;
+    for (const sym of extractGoExportedSymbols(await Bun.file(join(targetRoot, f)).text())) {
+      symbolSet.add(sym);
+    }
+  }
+  for await (const f of new Bun.Glob(`internal/modules/${slug}/**/*.go`).scan({
+    cwd: targetRoot,
+  })) {
+    if (f.endsWith("_test.go")) continue;
+    for (const dep of extractGoModuleDeps(await Bun.file(join(targetRoot, f)).text(), slug)) {
+      depSet.add(dep);
+    }
+  }
+  return { slug, exportedSymbols: [...symbolSet].sort(), dependsOn: [...depSet].sort() };
 }
 
 async function scanGoModules(targetRoot: string): Promise<GoModuleSummary[]> {
   const slugs = new Set<string>();
   for await (const match of new Bun.Glob("internal/modules/*/*.go").scan({ cwd: targetRoot })) {
     const rel = match.replace(/\\/g, "/");
-    if (rel.endsWith("_test.go")) {
-      continue;
-    }
+    if (rel.endsWith("_test.go")) continue;
     const slug = rel.split("/")[2];
-    if (slug) {
-      slugs.add(slug);
-    }
+    if (slug) slugs.add(slug);
   }
-
   const summaries: GoModuleSummary[] = [];
   for (const slug of [...slugs].sort()) {
-    const symbolSet = new Set<string>();
-    const depSet = new Set<string>();
-
-    for await (const f of new Bun.Glob(`internal/modules/${slug}/*.go`).scan({ cwd: targetRoot })) {
-      if (f.endsWith("_test.go")) {
-        continue;
-      }
-      const text = await Bun.file(join(targetRoot, f)).text();
-      for (const sym of extractGoExportedSymbols(text)) {
-        symbolSet.add(sym);
-      }
-    }
-
-    for await (const f of new Bun.Glob(`internal/modules/${slug}/**/*.go`).scan({ cwd: targetRoot })) {
-      if (f.endsWith("_test.go")) {
-        continue;
-      }
-      const text = await Bun.file(join(targetRoot, f)).text();
-      for (const dep of extractGoModuleDeps(text, slug)) {
-        depSet.add(dep);
-      }
-    }
-
-    summaries.push({
-      slug,
-      exportedSymbols: [...symbolSet].sort(),
-      dependsOn: [...depSet].sort(),
-    });
+    summaries.push(await scanSingleGoModule(targetRoot, slug));
   }
-
   return summaries;
 }
 
@@ -166,12 +160,28 @@ async function scanRoutes(targetRoot: string): Promise<string[]> {
   return routes.sort();
 }
 
-export async function runMap(targetRoot: string): Promise<number> {
-  const tsModules = await scanTsModules(targetRoot);
-  const goModules = await scanGoModules(targetRoot);
-  const routes = await scanRoutes(targetRoot);
-  const outputPath = join(targetRoot, ".agents/repo_map.md");
+function renderGoModulesSection(goModules: GoModuleSummary[]): string[] {
+  if (goModules.length === 0) return [];
+  const rows = [
+    "",
+    "## Go Modules (Level 3 - `internal/modules/`)",
+    "",
+    "| Go Module | Exported Facade Symbols | Depends On |",
+    "| :--- | :--- | :--- |",
+  ];
+  for (const mod of goModules) {
+    rows.push(
+      `| \`${mod.slug}\` | \`${mod.exportedSymbols.join(", ") || "-"}\` | ${mod.dependsOn.join(", ") || "none"} |`,
+    );
+  }
+  return rows;
+}
 
+function renderRepoMapMarkdown(
+  tsModules: ModuleSummary[],
+  goModules: GoModuleSummary[],
+  routes: string[],
+): string {
   const lines: string[] = [
     "# Auto-Generated Repo Map (`.agents/repo_map.md`)",
     "",
@@ -182,50 +192,35 @@ export async function runMap(targetRoot: string): Promise<number> {
     "| Module | Server Exports (`index.ts`) | Client Exports (`client.ts`) | Depends On |",
     "| :--- | :--- | :--- | :--- |",
   ];
-
   if (tsModules.length === 0) {
     lines.push("| *(none detected)* | - | - | - |");
   } else {
     for (const mod of tsModules) {
-      const srv = mod.serverExports.length > 0 ? mod.serverExports.join(", ") : "-";
-      const client = mod.clientExports.length > 0 ? mod.clientExports.join(", ") : "-";
-      const deps = mod.dependsOn.length > 0 ? mod.dependsOn.join(", ") : "none";
+      const srv = mod.serverExports.join(", ") || "-";
+      const client = mod.clientExports.join(", ") || "-";
+      const deps = mod.dependsOn.join(", ") || "none";
       lines.push(`| \`${mod.slug}\` | \`${srv}\` | \`${client}\` | ${deps} |`);
     }
   }
-
-  if (goModules.length > 0) {
-    lines.push(
-      "",
-      "## Go Modules (Level 3 - `internal/modules/`)",
-      "",
-      "| Go Module | Exported Facade Symbols | Depends On |",
-      "| :--- | :--- | :--- |",
-    );
-    for (const mod of goModules) {
-      const syms = mod.exportedSymbols.length > 0 ? mod.exportedSymbols.join(", ") : "-";
-      const deps = mod.dependsOn.length > 0 ? mod.dependsOn.join(", ") : "none";
-      lines.push(`| \`${mod.slug}\` | \`${syms}\` | ${deps} |`);
-    }
-  }
-
-  lines.push("", "## Routes & Transport Entrypoints");
-  if (routes.length === 0) {
-    lines.push("", "- *(none detected)*");
-  } else {
-    lines.push("");
-    for (const route of routes) {
-      lines.push(`- \`${route}\``);
-    }
-  }
+  lines.push(...renderGoModulesSection(goModules));
+  lines.push("", "## Routes & Transport Entrypoints", "");
+  if (routes.length === 0) lines.push("- *(none detected)*");
+  else for (const route of routes) lines.push(`- \`${route}\``);
   lines.push("");
+  return lines.join("\n");
+}
+
+export async function runMap(targetRoot: string): Promise<number> {
+  const tsModules = await scanTsModules(targetRoot);
+  const goModules = await scanGoModules(targetRoot);
+  const routes = await scanRoutes(targetRoot);
+  const outputPath = join(targetRoot, ".agents/repo_map.md");
 
   await mkdir(dirname(outputPath), { recursive: true });
-  await Bun.write(outputPath, lines.join("\n"));
+  await Bun.write(outputPath, renderRepoMapMarkdown(tsModules, goModules, routes));
 
-  const totalModules = tsModules.length + goModules.length;
   console.log(
-    `Generated .agents/repo_map.md (${totalModules} module(s), ${routes.length} route(s)).`,
+    `Generated .agents/repo_map.md (${tsModules.length + goModules.length} module(s), ${routes.length} route(s)).`,
   );
   return 0;
 }

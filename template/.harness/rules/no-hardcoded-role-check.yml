@@ -5,12 +5,16 @@ message: "Hardcoded role name check detected. Use requirePermission(actor, '<mod
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
+  - "shared/**/*.ts"
 ignores:
   - "modules/core/domain/rbac.ts"
   - "**/*.test.ts"
   - "**/*.spec.ts"
 rule:
-  pattern: $ROLES.includes($ROLE)
-  constraints:
-    ROLE:
-      regex: "^[\"'](admin|super_admin|superadmin|root)[\"']$"
+  any:
+    - pattern: $ROLES.includes($ROLE)
+    - pattern: $SUBJECT === $ROLE
+    - pattern: $SUBJECT == $ROLE
+constraints:
+  ROLE:
+    regex: "^[\"'](admin|super_admin|superadmin|root)[\"']$"

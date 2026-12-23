@@ -48,7 +48,9 @@ export async function runLearn(targetRoot: string): Promise<number> {
   const watching = lessons.filter((item) => item.count < 2);
 
   console.log(`Self-Learning Inbox Analysis (${targetRoot})\n`);
-  console.log(`  Active lessons: ${lessons.length} | Ready to promote (count >= 2): ${readyToPromote.length}`);
+  console.log(
+    `  Active lessons: ${lessons.length} | Ready to promote (count >= 2): ${readyToPromote.length}`,
+  );
 
   if (parseErrors > 0) {
     console.log(`  [WARN] ${parseErrors} malformed JSONL line(s) skipped in lessons.jsonl`);
@@ -74,7 +76,9 @@ export async function runLearn(targetRoot: string): Promise<number> {
   const oversizedRules: string[] = [];
   for await (const match of new Bun.Glob(".harness/memory/rules/*.md").scan({ cwd: targetRoot })) {
     const rel = match.replace(/\\/g, "/");
-    const lines = (await Bun.file(join(targetRoot, rel)).text()).replace(/\r\n/g, "\n").split("\n").length;
+    const lines = (await Bun.file(join(targetRoot, rel)).text())
+      .replace(/\r\n/g, "\n")
+      .split("\n").length;
     if (lines > SCOPED_RULE_MAX_LINES) {
       oversizedRules.push(`${rel} (${lines}/${SCOPED_RULE_MAX_LINES} lines)`);
     }

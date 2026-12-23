@@ -53,6 +53,7 @@ For each requirement, specify: **Actor**, **Inputs/Outputs (Zod)**, **Main Flow*
 
 ## 6. Non-Functional Constraints, Cache, Integrations & AI Guardrails
 
+- **Data Classification, Multi-Tenancy & Privacy Retention:** `[Classification: Public | Internal | Confidential | PII] | [Tenant-scoped RLS: Yes/No] | [Retention/TTL & deletion policy] | [PII fields redacted from audit_logs]`
 - **Performance / Cache:** `[Cacheable: No | Cache-Aside | Materialized View] | [TTL + Invalidation trigger] | [Tenant/Private-scoped: Yes/No] | [Latency target or "Inherits docs/PRD.md"]`
 - **External Integrations / Webhooks:** `[Retry, timeout, idempotency key, fallback]` *(or "None")*
 - **AI / LLM Guardrails (if applicable):** `[Model port, Zod output schema, fallback, token budget]` *(or "Not applicable")*
@@ -62,4 +63,5 @@ For each requirement, specify: **Actor**, **Inputs/Outputs (Zod)**, **Main Flow*
 - [ ] Registered in `./docs/PRD.md` Module Map.
 - [ ] Clean boundaries (sync queries vs. async events) and DAG verified.
 - [ ] IAM rules (`ActorContext`), state transitions, error modes, and *Given/When/Then* criteria complete.
+- [ ] Data classification, tenant RLS scope, PII retention/redaction, and reversible migration plan documented.
 - [ ] Zero stack or aesthetic leakage.
