@@ -41,8 +41,11 @@ Routed from `./AGENTS.md` for `MODULE_PATH` and `BOOTSTRAP_PATH`. Never duplicat
 
 ### Lazy-Loading Rule (Token Economy)
 Load ONLY the contracts required by the active lane and affected layers:
-- **Always load:** `./.harness/AGENT_STATE.md` (L1) + local `./.agents/handoff.md` (L2, if present) + `./.agents/repo_map.md` (run `dev-harness map` if missing). **Never** load `./docs/wiki/` at cold-start (query `./docs/wiki/index.md` on demand only).
-- **Backend / Data / IAM / Events / AI tasks:** Load `STACK.md` + `ARCHITECTURE.md` (L2–L3) + matching `.harness/memory/rules/{domain,persistence,iam}.md`. **Do NOT load `DESIGN.md` or `DESIGN_CURATOR.md`.**
+- **Always load (Cold-Start):** `./.harness/AGENT_STATE.md` (L1) + local `./.agents/handoff.md` (L2, if present) + `./.agents/repo_map.md` (run `dev-harness map` if missing). **Never** load `./docs/wiki/` or `./.agents/harness_map.md` at cold-start.
+- **Surgical Contract Jump (`./.agents/harness_map.md`, L3 On-Demand):**
+  - **USE** in `FAST_PATH` / `MODULE_PATH` to jump directly to exact contract line ranges (`L<start>-L<end>`, e.g., `CachePort`, `RBAC`, `pg-error.ts`, migrations, `i18n`, `prefers-reduced-motion`, `SA3` permissions), to triage active `ast-grep` / scoped rules before editing, or when maintaining the harness itself.
+  - **DO NOT USE** at cold-start, as a replacement for `./.agents/repo_map.md` (business modules/facades/routes), during `BOOTSTRAP_PATH` Gates 1–3 (read foundational contracts in full once), or when the exact file and section are already known.
+- **Backend / Data / IAM / Events / AI tasks:** Load only needed `STACK.md` / `ARCHITECTURE.md` ranges (or full in `BOOTSTRAP_PATH`) + matching `.harness/memory/rules/{domain,persistence,iam}.md`. **Do NOT load `DESIGN.md` or `DESIGN_CURATOR.md`.**
 - **Presentation (UI) tasks:** Load `DESIGN.md` + `DESIGN_CURATOR.md` + `DESIGN_BRIEF.md` + `.harness/memory/rules/ui.md`. **Do NOT load DB/SQL sections.**
 
 ### Conflict Precedence
