@@ -1,5 +1,13 @@
 import { join } from "node:path";
-import { COMPACT_SERVICE_MAX_LOC, SERVICE_MAX_LOC, SVELTE_MAX_LOC } from "./manifest.ts";
+import {
+  COMPACT_SERVICE_MAX_LOC,
+  HARD_SERVICE_MAX_LOC,
+  HARD_SHARED_MAX_LOC,
+  HARD_SVELTE_MAX_LOC,
+  SERVICE_MAX_LOC,
+  SVELTE_MAX_LOC,
+} from "./manifest.ts";
+import { detectUnsafeSqlInText } from "./verify-diff.ts";
 
 export interface TsImportRef {
   spec: string;
@@ -8,6 +16,7 @@ export interface TsImportRef {
 
 export interface ArchScanOptions {
   changedFiles?: Set<string>;
+  multitenancy?: boolean;
 }
 
 export const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
@@ -93,9 +102,7 @@ export function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
 export function hasUnsanitizedSvelteHtml(content: string): boolean {
   for (const match of content.matchAll(/\{@html\s+([^}]+)\}/g)) {
     const expr = (match[1] ?? "").trim();
-    if (!/^(?:DOMPurify\.sanitize|sanitizeHtml)\s*\(/.test(expr)) {
-      return true;
-    }
+    if (!/^(?:DOMPurify\.sanitize|sanitizeHtml)\s*\(/.test(expr)) return true;
   }
   return false;
 }
@@ -222,23 +229,81 @@ function checkTsWebAndCache(
   }
 }
 
+function checkTsDebtAndHygiene(relPath: string, content: string, issues: string[]): void {
+  if (/\/\/\s*(?:@ts-ignore|@ts-nocheck)\b/.test(content)) {
+    issues.push(`${relPath}: forbidden @ts-ignore/@ts-nocheck suppression detected`);
+  }
+  for (const line of content.replace(/\r\n/g, "\n").split("\n")) {
+    if (/\/\/\s*biome-ignore\s+/.test(line) && !/biome-ignore\s+[^:\n]+:\s*\S+/.test(line)) {
+      issues.push(`${relPath}: unjustified biome-ignore without ': <reason>' explanation`);
+      break;
+    }
+    if (
+      /\/\/.*\b(?:TODO|FIXME)\b/.test(line) &&
+      !/\b(?:TODO|FIXME)\((?:#\d+|[A-Z]{2,10}-\d+)\)/.test(line)
+    ) {
+      issues.push(`${relPath}: unticketed TODO/FIXME detected (use TODO(#123): format)`);
+      break;
+    }
+  }
+  if (
+    relPath.startsWith("shared/events/") &&
+    relPath.endsWith(".ts") &&
+    /export\s+(?:interface|type)\s+[A-Z]/.test(content) &&
+    !/\bversion\s*\??\s*:/.test(content)
+  ) {
+    issues.push(
+      `${relPath}: exported event contract in shared/events/ must declare a 'version' field`,
+    );
+  }
+}
+
+function checkSchemaHygiene(
+  relPath: string,
+  content: string,
+  ownerModule: string | null,
+  multitenancy: boolean,
+  issues: string[],
+  warnings: string[],
+): void {
+  const isSchema = Boolean(
+    ownerModule &&
+      (relPath === `modules/${ownerModule}/schema.ts` ||
+        relPath === `modules/${ownerModule}/infrastructure/schema.ts`),
+  );
+  if (!isSchema) return;
+  if (!content.includes("created_at") || !content.includes("updated_at")) {
+    warnings.push(`${relPath}: schema missing standard created_at/updated_at lifecycle columns`);
+  }
+  if (multitenancy && ownerModule !== "core" && !content.includes("tenant_id")) {
+    issues.push(`${relPath}: multi-tenant project requires 'tenant_id' column in module schema`);
+  }
+}
+
 function checkTsLocAndSchema(
   relPath: string,
   content: string,
   lineCount: number,
   ownerModule: string | null,
+  multitenancy: boolean,
+  issues: string[],
   warnings: string[],
 ): void {
-  if (
+  const isAppService = Boolean(
     ownerModule &&
-    relPath.startsWith(`modules/${ownerModule}/application/`) &&
-    relPath.endsWith(".ts") &&
-    lineCount > SERVICE_MAX_LOC
-  ) {
+      relPath.startsWith(`modules/${ownerModule}/application/`) &&
+      relPath.endsWith(".ts"),
+  );
+  if (isAppService && lineCount > HARD_SERVICE_MAX_LOC) {
+    issues.push(
+      `${relPath}: ${lineCount} LOC exceeds hard service ceiling (${HARD_SERVICE_MAX_LOC} LOC)`,
+    );
+  } else if (isAppService && lineCount > SERVICE_MAX_LOC) {
     warnings.push(
       `${relPath}: ${lineCount} LOC exceeds soft service ceiling (${SERVICE_MAX_LOC} LOC)`,
     );
   }
+
   if (
     ownerModule &&
     relPath === `modules/${ownerModule}/service.ts` &&
@@ -248,19 +313,21 @@ function checkTsLocAndSchema(
       `${relPath}: ${lineCount} LOC exceeds compact module ceiling (${COMPACT_SERVICE_MAX_LOC} LOC; promote to domain/application/infrastructure)`,
     );
   }
-  if (relPath.endsWith(".svelte") && lineCount > SVELTE_MAX_LOC) {
+  if (relPath.endsWith(".svelte") && lineCount > HARD_SVELTE_MAX_LOC) {
+    issues.push(
+      `${relPath}: ${lineCount} LOC exceeds hard Svelte ceiling (${HARD_SVELTE_MAX_LOC} LOC)`,
+    );
+  } else if (relPath.endsWith(".svelte") && lineCount > SVELTE_MAX_LOC) {
     warnings.push(
       `${relPath}: ${lineCount} LOC exceeds soft Svelte ceiling (${SVELTE_MAX_LOC} LOC)`,
     );
   }
-  if (
-    ownerModule &&
-    (relPath === `modules/${ownerModule}/schema.ts` ||
-      relPath === `modules/${ownerModule}/infrastructure/schema.ts`) &&
-    (!content.includes("created_at") || !content.includes("updated_at"))
-  ) {
-    warnings.push(`${relPath}: schema missing standard created_at/updated_at lifecycle columns`);
+  if (relPath.startsWith("shared/") && relPath.endsWith(".ts") && lineCount > HARD_SHARED_MAX_LOC) {
+    issues.push(
+      `${relPath}: ${lineCount} LOC exceeds hard shared/ ceiling (${HARD_SHARED_MAX_LOC} LOC)`,
+    );
   }
+  checkSchemaHygiene(relPath, content, ownerModule, multitenancy, issues, warnings);
 }
 
 function checkSecretsInContent(relPath: string, content: string, issues: string[]): void {
@@ -284,9 +351,7 @@ export async function scanSecretsInFiles(
       if (changedFiles && !changedFiles.has(relPath)) continue;
       seen.add(relPath);
       const file = Bun.file(join(targetRoot, relPath));
-      if (await file.exists()) {
-        checkSecretsInContent(relPath, await file.text(), issues);
-      }
+      if (await file.exists()) checkSecretsInContent(relPath, await file.text(), issues);
     }
   }
   return seen.size;
@@ -295,6 +360,7 @@ export async function scanSecretsInFiles(
 async function auditTsFile(
   targetRoot: string,
   relPath: string,
+  multitenancy: boolean,
   issues: string[],
   warnings: string[],
   graph: Map<string, Set<string>>,
@@ -308,23 +374,22 @@ async function auditTsFile(
       (relPath === `modules/${ownerModule}/client.ts` ||
         relPath.startsWith(`modules/${ownerModule}/ui/`)));
 
-  if (ownerModule && !graph.has(ownerModule)) {
-    graph.set(ownerModule, new Set());
-  }
+  if (ownerModule && !graph.has(ownerModule)) graph.set(ownerModule, new Set());
   for (const ref of extractTsImportRefs(content)) {
     checkTsImportRef(relPath, ref, ownerModule, isClientFile, graph, issues);
   }
   checkTsAuthAndEnv(relPath, content, ownerModule, issues);
   checkTsWebAndCache(relPath, content, issues, warnings);
-  checkTsLocAndSchema(relPath, content, lineCount, ownerModule, warnings);
+  checkTsDebtAndHygiene(relPath, content, issues);
+  checkTsLocAndSchema(relPath, content, lineCount, ownerModule, multitenancy, issues, warnings);
 }
 
 async function scanTypeScriptBoundaries(
   targetRoot: string,
+  options: ArchScanOptions,
   issues: string[],
   warnings: string[],
   graph: Map<string, Set<string>>,
-  changedFiles?: Set<string>,
 ): Promise<number> {
   let scanned = 0;
   const patterns = [
@@ -336,9 +401,16 @@ async function scanTypeScriptBoundaries(
   for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, targetRoot)) {
       if (relPath.endsWith(".test.ts") || relPath.endsWith(".spec.ts")) continue;
-      if (changedFiles && !changedFiles.has(relPath)) continue;
+      if (options.changedFiles && !options.changedFiles.has(relPath)) continue;
       scanned += 1;
-      await auditTsFile(targetRoot, relPath, issues, warnings, graph);
+      await auditTsFile(
+        targetRoot,
+        relPath,
+        Boolean(options.multitenancy),
+        issues,
+        warnings,
+        graph,
+      );
     }
   }
   return scanned;
@@ -392,9 +464,7 @@ async function auditGoFile(
   const content = await Bun.file(join(targetRoot, relPath)).text();
   const ownerModule = relPath.match(/^internal\/modules\/([^/]+)\//)?.[1] ?? null;
   const graphKey = ownerModule ? `go:${ownerModule}` : null;
-  if (graphKey && !graph.has(graphKey)) {
-    graph.set(graphKey, new Set());
-  }
+  if (graphKey && !graph.has(graphKey)) graph.set(graphKey, new Set());
   for (const spec of extractGoImports(content)) {
     checkGoImportSpec(relPath, spec, ownerModule, graphKey, graph, issues);
   }
@@ -433,6 +503,23 @@ async function scanGoBoundaries(
       if (changedFiles && !changedFiles.has(relPath)) continue;
       scanned += 1;
       await auditGoFile(targetRoot, relPath, issues, graph);
+    }
+  }
+  return scanned;
+}
+
+async function scanSqlMigrations(
+  targetRoot: string,
+  issues: string[],
+  changedFiles?: Set<string>,
+): Promise<number> {
+  let scanned = 0;
+  for (const relPath of await listSortedGlob("shared/database/migrations/**/*.sql", targetRoot)) {
+    if (changedFiles && !changedFiles.has(relPath)) continue;
+    scanned += 1;
+    const text = await Bun.file(join(targetRoot, relPath)).text();
+    for (const finding of detectUnsafeSqlInText(text)) {
+      issues.push(`${relPath}: unsafe non-zero-downtime migration: ${finding}`);
     }
   }
   return scanned;
@@ -479,12 +566,13 @@ export async function checkArchitectureBoundaries(
 
   const tsCount = await scanTypeScriptBoundaries(
     targetRoot,
+    options,
     issues,
     warnings,
     moduleGraph,
-    options.changedFiles,
   );
   const goCount = await scanGoBoundaries(targetRoot, issues, moduleGraph, options.changedFiles);
+  const sqlCount = await scanSqlMigrations(targetRoot, issues, options.changedFiles);
   await scanSecretsInFiles(
     targetRoot,
     [
@@ -505,5 +593,5 @@ export async function checkArchitectureBoundaries(
   );
   issues.push(...detectModuleCycles(moduleGraph));
 
-  return { issues, warnings, scannedFiles: tsCount + goCount };
+  return { issues, warnings, scannedFiles: tsCount + goCount + sqlCount };
 }

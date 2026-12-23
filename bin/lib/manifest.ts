@@ -28,6 +28,8 @@ export const GOVERNANCE_FILES = [
   ".harness/rules/no-sql-string-interp.yml",
   ".harness/rules/no-cache-keys-wildcard.yml",
   ".harness/rules/no-layout-thrash-animation.yml",
+  ".harness/rules/no-unjustified-suppression.yml",
+  ".harness/rules/no-unticketed-todo.yml",
 ] as const;
 
 export const L1_GOVERNANCE_FILES = [
@@ -44,6 +46,8 @@ export const L1_GOVERNANCE_FILES = [
   ".harness/rules/no-console-prod.yml",
   ".harness/rules/no-unsafe-html.yml",
   ".harness/rules/no-layout-thrash-animation.yml",
+  ".harness/rules/no-unjustified-suppression.yml",
+  ".harness/rules/no-unticketed-todo.yml",
 ] as const;
 
 export const PROJECT_FILES = [
@@ -51,6 +55,7 @@ export const PROJECT_FILES = [
   "lefthook.yml",
   ".github/workflows/ci.yml",
   ".github/CODEOWNERS",
+  ".github/dependabot.yml",
   "DESIGN.md",
   "docs/PRD.md",
   "docs/wiki/index.md",
@@ -72,6 +77,7 @@ export const L1_PROJECT_FILES = [
   "lefthook.yml",
   ".github/workflows/ci.yml",
   ".github/CODEOWNERS",
+  ".github/dependabot.yml",
   "DESIGN.md",
   "docs/PRD.md",
   ".harness/AGENT_STATE.md",
@@ -159,8 +165,13 @@ export const SCOPED_RULE_MAX_LINES = 50;
 export const SCOPED_RULE_MAX_BULLETS = 15;
 export const COLD_START_MAX_TOKENS = 2000;
 export const SERVICE_MAX_LOC = 500;
+export const HARD_SERVICE_MAX_LOC = 650;
 export const COMPACT_SERVICE_MAX_LOC = 250;
 export const SVELTE_MAX_LOC = 400;
+export const HARD_SVELTE_MAX_LOC = 500;
+export const HARD_SHARED_MAX_LOC = 300;
+export const DECISIONS_SOFT_MAX_LINES = 400;
+export const WIKI_STALE_DAYS = 180;
 
 export const PACKAGE_ROOT = resolve(import.meta.dir, "../..");
 export const TEMPLATE_DIR = join(PACKAGE_ROOT, "template");

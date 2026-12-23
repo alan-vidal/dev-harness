@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   verify:
-    name: Harness, Security & Tests
+    name: Harness, Security & Anti-Debt CI
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,13 +27,19 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Verify harness architecture & AST rules
+      - name: Verify harness architecture, debt ratchet & AST rules
         run: |
           if [ -x ./node_modules/.bin/dev-harness ]; then
             ./node_modules/.bin/dev-harness check --arch --strict
           else
             bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} check --arch --strict
           fi
+
+      - name: Detect unused files, exports & dependencies (knip)
+        run: bunx knip --no-progress
+
+      - name: Check copy-paste code duplication (jscpd <= 5%)
+        run: bunx jscpd src modules shared --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts"
 
       - name: Audit dependencies
         run: bun audit --audit-level=high

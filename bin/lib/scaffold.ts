@@ -22,8 +22,21 @@ export const env = {
   SESSION_SECRET: requireEnv("SESSION_SECRET"),
 } as const;
 `,
-  "shared/logger/index.ts": `// Structured JSON logger with automatic secret/PII redaction (Gate 2B).
+  "shared/logger/index.ts": `import { AsyncLocalStorage } from "node:async_hooks";
+
+// Structured JSON logger with AsyncLocalStorage request correlation and PII redaction (Gate 2B).
+export interface LogContext {
+  requestId: string;
+  tenantId?: string;
+  actorId?: string;
+}
+
 const REDACTED_KEYS = new Set(["password", "token", "secret", "authorization", "cookie", "email"]);
+const logContextStore = new AsyncLocalStorage<LogContext>();
+
+export function runWithLogContext<T>(ctx: LogContext, fn: () => T): T {
+  return logContextStore.run(ctx, fn);
+}
 
 function sanitize(meta: Record<string, unknown>): Record<string, unknown> {
   const clean: Record<string, unknown> = {};
@@ -34,7 +47,14 @@ function sanitize(meta: Record<string, unknown>): Record<string, unknown> {
 }
 
 function writeLog(level: "info" | "warn" | "error", msg: string, meta: Record<string, unknown> = {}): void {
-  const payload = JSON.stringify({ ts: new Date().toISOString(), level, msg, ...sanitize(meta) });
+  const ctx = logContextStore.getStore();
+  const payload = JSON.stringify({
+    ts: new Date().toISOString(),
+    level,
+    msg,
+    ...(ctx ? { requestId: ctx.requestId, tenantId: ctx.tenantId, actorId: ctx.actorId } : {}),
+    ...sanitize(meta),
+  });
   if (level === "error") console.error(payload);
   else if (level === "warn") console.warn(payload);
   else console.log(payload);
@@ -46,45 +66,46 @@ export const logger = {
   error: (msg: string, meta?: Record<string, unknown>) => writeLog("error", msg, meta),
 };
 `,
-  "shared/errors/app-error.ts": `// Canonical typed error hierarchy (Gate 2B).
+  "shared/errors/app-error.ts": `// Canonical typed error hierarchy preserving Error.cause for production debugging (Gate 2B).
 export class AppError extends Error {
   constructor(
     public readonly code: string,
     public readonly status: number,
     message: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
     this.name = new.target.name;
   }
 }
 
 export class ValidationError extends AppError {
-  constructor(message: string, code = "VALIDATION_ERROR") {
-    super(code, 400, message);
+  constructor(message: string, code = "VALIDATION_ERROR", cause?: unknown) {
+    super(code, 400, message, { cause });
   }
 }
 
 export class UnauthorizedError extends AppError {
-  constructor(message = "Authentication required") {
-    super("UNAUTHORIZED", 401, message);
+  constructor(message = "Authentication required", cause?: unknown) {
+    super("UNAUTHORIZED", 401, message, { cause });
   }
 }
 
 export class ForbiddenError extends AppError {
-  constructor(message = "Insufficient permissions") {
-    super("FORBIDDEN", 403, message);
+  constructor(message = "Insufficient permissions", cause?: unknown) {
+    super("FORBIDDEN", 403, message, { cause });
   }
 }
 
 export class NotFoundError extends AppError {
-  constructor(message = "Resource not found") {
-    super("NOT_FOUND", 404, message);
+  constructor(message = "Resource not found", cause?: unknown) {
+    super("NOT_FOUND", 404, message, { cause });
   }
 }
 
 export class ConflictError extends AppError {
-  constructor(message: string, code = "CONFLICT") {
-    super(code, 409, message);
+  constructor(message: string, code = "CONFLICT", cause?: unknown) {
+    super(code, 409, message, { cause });
   }
 }
 `,
@@ -102,10 +123,10 @@ export function mapPgError(error: unknown): AppError | null {
   const pgErr = error as PgLikeError;
   if (pgErr.code === "23505") {
     const custom = pgErr.constraint ? CONSTRAINT_MESSAGES[pgErr.constraint] : undefined;
-    return new ConflictError(custom ?? "Record already exists");
+    return new ConflictError(custom ?? "Record already exists", "CONFLICT", error);
   }
   if (pgErr.code === "23503" || pgErr.code === "23514") {
-    return new ValidationError("Database integrity constraint violated");
+    return new ValidationError("Database integrity constraint violated", "DB_CONSTRAINT", error);
   }
   return null;
 }
@@ -131,7 +152,9 @@ export function requirePermission(actor: ActorContext | null | undefined, permis
   return actor;
 }
 `,
-  "src/hooks.server.ts": `// Edge middleware enforcing security headers and request correlation (Gate 2B).
+  "src/hooks.server.ts": `import { runWithLogContext } from "../shared/logger/index.ts";
+
+// Edge middleware enforcing security headers and AsyncLocalStorage request correlation (Gate 2B).
 interface HandleEvent {
   locals: Record<string, unknown>;
 }
@@ -152,13 +175,35 @@ export async function handle({
 }): Promise<Response> {
   const requestId = crypto.randomUUID();
   event.locals.requestId = requestId;
-  const response = await resolve(event);
-  for (const [header, value] of Object.entries(SECURITY_HEADERS)) {
-    response.headers.set(header, value);
-  }
-  response.headers.set("X-Request-Id", requestId);
-  return response;
+  return runWithLogContext({ requestId }, async () => {
+    const response = await resolve(event);
+    for (const [header, value] of Object.entries(SECURITY_HEADERS)) {
+      response.headers.set(header, value);
+    }
+    response.headers.set("X-Request-Id", requestId);
+    return response;
+  });
 }
+`,
+  "shared/flags/registry.json": `{
+  "flags": []
+}
+`,
+  "shared/database/migrations/0000_audit_logs_partitioned.sql": `-- Monthly range-partitioned unified audit log table (Gate 2B).
+-- Schedule quarterly partition creation and drop partitions older than retention TTL (e.g. 12-24 months).
+CREATE SCHEMA IF NOT EXISTS schema_core;
+
+CREATE TABLE IF NOT EXISTS schema_core.audit_logs (
+  id BIGINT GENERATED ALWAYS AS IDENTITY,
+  tenant_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (id, created_at)
+) PARTITION BY RANGE (created_at);
 `,
 };
 

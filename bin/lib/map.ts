@@ -181,6 +181,22 @@ function renderGoModulesSection(goModules: GoModuleSummary[]): string[] {
   return rows;
 }
 
+function formatRoutesSection(routes: string[]): string[] {
+  if (routes.length === 0) return ["- *(none detected)*"];
+  if (routes.length <= 40) return routes.map((route) => `- \`${route}\``);
+
+  // Compress large route lists by 3-segment prefix so repo_map.md stays compact at 60-150+ modules.
+  const groups = new Map<string, number>();
+  for (const route of routes) {
+    const parts = route.split("/");
+    const prefix = parts.length >= 3 ? `${parts.slice(0, 3).join("/")}/*` : route;
+    groups.set(prefix, (groups.get(prefix) ?? 0) + 1);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([prefix, count]) => `- \`${prefix}\` (${count} file${count === 1 ? "" : "s"})`);
+}
+
 function renderRepoMapMarkdown(
   tsModules: ModuleSummary[],
   goModules: GoModuleSummary[],
@@ -207,10 +223,8 @@ function renderRepoMapMarkdown(
     }
   }
   lines.push(...renderGoModulesSection(goModules));
-  lines.push("", "## Routes & Transport Entrypoints", "");
-  if (routes.length === 0) lines.push("- *(none detected)*");
-  else for (const route of routes) lines.push(`- \`${route}\``);
-  lines.push("");
+  lines.push("", `## Routes & Transport Entrypoints (${routes.length} total)`, "");
+  lines.push(...formatRoutesSection(routes), "");
   return lines.join("\n");
 }
 

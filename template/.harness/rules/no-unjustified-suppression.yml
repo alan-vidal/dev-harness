@@ -1,0 +1,20 @@
+id: no-unjustified-suppression
+language: typescript
+severity: error
+message: "Avoid @ts-ignore/@ts-nocheck or unjustified biome-ignore. Fix the root cause or use @ts-expect-error / biome-ignore with a concrete reason."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: comment
+  any:
+    - regex: "@ts-ignore\\b|@ts-nocheck\\b"
+    - all:
+        - regex: "biome-ignore\\s+"
+        - not:
+            regex: "biome-ignore\\s+[^:\\n]+:\\s*\\S+"

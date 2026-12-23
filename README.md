@@ -36,24 +36,24 @@ bunx github:alan-vidal/dev-harness install [--level l1|full]
 # Refresh governance files & ast-grep rules from latest SemVer tag or pinned --ref <tag|sha>
 bunx github:alan-vidal/dev-harness update [--ref v0.2.0]
 
-# Validate file integrity, YAML frontmatter, token/bullet budgets, .gitignore, lessons.jsonl, and architecture/AST
-# Add `--changed` for incremental brownfield adoption or fast pre-commit checks
-bunx github:alan-vidal/dev-harness check --arch --strict [--changed]
+# Validate integrity, anti-rot (EXEMPLARS/sunset_date/drift), debt ratchet, and architecture/AST
+# Add `--changed` for brownfield PRs or `--snapshot-debt` to lock .harness/debt-budget.json ceiling
+bunx github:alan-vidal/dev-harness check --arch --strict [--changed] [--snapshot-debt]
 
-# Generate compact .agents/repo_map.md (public facades, routes, module DAG)
+# Generate compact .agents/repo_map.md (public facades, grouped routes, module DAG)
 bunx github:alan-vidal/dev-harness map
 
 # Zero-token environment preflight (Bun, git, Biome, ast-grep, lefthook, Go L3, .env parity)
 bunx github:alan-vidal/dev-harness doctor --strict
 
-# Inspect .harness/memory/lessons.jsonl for promotion candidates and rule pruning
-bunx github:alan-vidal/dev-harness learn
+# Inspect .harness/memory/lessons.jsonl for promotion candidates and archive promoted lessons
+bunx github:alan-vidal/dev-harness learn [--prune]
 
-# Scaffold minimal Day-0 Gate 2B foundations (env, logger, errors, auth context, security hooks)
+# Scaffold minimal Day-0 Gate 2B foundations (ALS logger, Error.cause, auth context, flags registry, partitioned audit SQL)
 bunx github:alan-vidal/dev-harness scaffold --gate2b
 
-# Enforce sub-agent write_permissions (including untracked files & --module scope) and block destructive SQL/auth edits
-bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --module <slug>
+# Enforce sub-agent write_permissions (incl. untracked files & --modules a,b) and zero-downtime SQL guardrails
+bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <modA,modB>
 ```
 
 ---

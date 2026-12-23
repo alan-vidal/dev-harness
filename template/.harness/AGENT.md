@@ -100,6 +100,13 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
    - Run `dev-harness learn` if recurring patterns (`count >= 2`) exist in `lessons.jsonl` to propose deterministic promotions (Biome / `ast-grep` / scoped rule) for human approval.
    - Present per-layer atomic Conventional Commits (`semantic-release`) and wait for explicit human approval. Recommend compacting/starting a fresh session at this clean boundary.
 
+### `REFACTOR_PATH` (Behavior-Preserving Debt Paydown & Module Splits)
+Use when splitting a module (>500 LOC service or >250 LOC compact service), removing expired feature flags, or paying down `.harness/debt-budget.json`:
+1. Confirm characterization tests pass on existing behavior **before** refactoring.
+2. Skip `SA1`–`SA3` visual divergence/pruning unless UI layout changes.
+3. Run `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --modules <modA,modB>` (update `.harness/debt-budget.json` via `--snapshot-debt` once debt shrinks).
+4. Quarterly hygiene: run `dev-harness learn --prune`, archive old ADRs when `DECISIONS.md > 400` lines, and refresh wiki articles older than 180 days.
+
 ### Pre-Production Hardening Gate (On-Demand — Before First Production Cutover)
 Run once before initial production release (L2–L3):
 - **Infra & DB:** Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` PostgreSQL role, private network, `sslmode=require`, `NODE_ENV=production` (zero stack traces/debug), `.dockerignore` (excluding `.git`, `.env`, `*.sql`, `*.bak`), and injected secrets (zero defaults).

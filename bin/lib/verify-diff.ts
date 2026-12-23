@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 export interface VerifyDiffOptions {
   agent: string;
-  module?: string;
+  modules?: string[];
   files?: string[];
   diffText?: string;
   approvedEscalation?: boolean;
@@ -16,19 +16,43 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   "docker-compose.prod.yml",
 ] as const;
 
-const DESTRUCTIVE_SQL_RE = /\b(?:DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE(?:\s+TABLE)?)\b/i;
+export const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  {
+    label: "DROP TABLE/COLUMN or TRUNCATE",
+    regex: /\b(?:DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE(?:\s+TABLE)?)\b/i,
+  },
+  { label: "RENAME COLUMN/TABLE (breaks zero-downtime)", regex: /\bRENAME\s+(?:COLUMN|TO)\b/i },
+  {
+    label: "ALTER COLUMN ... TYPE (locks table)",
+    regex: /\bALTER\s+COLUMN\s+[\w."]+\s+(?:SET\s+DATA\s+)?TYPE\b/i,
+  },
+  {
+    label: "ADD COLUMN ... NOT NULL without DEFAULT",
+    regex: /\bADD\s+(?:COLUMN\s+)?[\w."]+\s+[^;]*\bNOT\s+NULL\b(?![^;]*\bDEFAULT\b)/i,
+  },
+  {
+    label: "CREATE INDEX without CONCURRENTLY",
+    regex: /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)/i,
+  },
+];
 
 function normalizeRelPath(input: string): string {
   return input.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-function globMatches(pattern: string, relPath: string, moduleSlug?: string): boolean {
-  let cleanPattern = normalizeRelPath(pattern);
-  if (moduleSlug) {
-    cleanPattern = cleanPattern.replaceAll("{{MODULE}}", moduleSlug);
+function globMatches(pattern: string, relPath: string, modules?: string[]): boolean {
+  const normalizedPattern = normalizeRelPath(pattern);
+  const target = normalizeRelPath(relPath);
+  if (modules && modules.length > 0 && normalizedPattern.includes("{{MODULE}}")) {
+    return modules.some((mod) => {
+      const expanded = normalizedPattern
+        .replaceAll("{{MODULE}}", mod)
+        .replace(/\{\{[A-Z0-9_]+\}\}/g, "*");
+      return new Bun.Glob(expanded).match(target);
+    });
   }
-  cleanPattern = cleanPattern.replace(/\{\{[A-Z0-9_]+\}\}/g, "*");
-  return new Bun.Glob(cleanPattern).match(normalizeRelPath(relPath));
+  const cleanPattern = normalizedPattern.replace(/\{\{[A-Z0-9_]+\}\}/g, "*");
+  return new Bun.Glob(cleanPattern).match(target);
 }
 
 function detectListSection(
@@ -97,7 +121,6 @@ async function readGitCombinedDiffText(targetRoot: string, files: string[]): Pro
   const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   const parts = [exitCode === 0 ? stdout : ""];
 
-  // Also inspect full contents of untracked SQL files so new destructive migrations cannot bypass verify-diff.
   const untracked = new Set(
     await runGitLines(["ls-files", "--others", "--exclude-standard"], targetRoot),
   );
@@ -112,6 +135,18 @@ async function readGitCombinedDiffText(targetRoot: string, files: string[]): Pro
   return parts.join("\n");
 }
 
+export function detectUnsafeSqlInText(sqlText: string): string[] {
+  const findings: string[] = [];
+  for (const rule of UNSAFE_SQL_MIGRATION_PATTERNS) {
+    const match = sqlText.match(rule.regex);
+    if (match?.[0]) {
+      const snippet = match[0].replace(/\s+/g, " ").trim();
+      findings.push(`${rule.label} ('${snippet}')`);
+    }
+  }
+  return findings;
+}
+
 function collectDiffViolations(
   changedFiles: string[],
   diffText: string,
@@ -121,8 +156,8 @@ function collectDiffViolations(
 ): string[] {
   const violations: string[] = [];
   for (const file of changedFiles) {
-    const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.module));
-    const isAllowed = writePermissions.some((pat) => globMatches(pat, file, options.module));
+    const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.modules));
+    const isAllowed = writePermissions.some((pat) => globMatches(pat, file, options.modules));
     if (isForbidden || !isAllowed) {
       violations.push(
         `${file}: outside write_permissions or inside forbidden_writes for ${options.agent}`,
@@ -144,11 +179,9 @@ function collectDiffViolations(
       .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
       .map((line) => line.slice(1))
       .join("\n");
-    const match = addedBody.match(DESTRUCTIVE_SQL_RE);
-    if (match?.[0]) {
-      const compactSnippet = match[0].replace(/\s+/g, " ").trim();
+    for (const finding of detectUnsafeSqlInText(addedBody)) {
       violations.push(
-        `Destructive SQL detected in diff ('${compactSnippet}') without --approved-escalation ([ESCALATION_REQUIRED])`,
+        `Unsafe/destructive SQL detected in diff: ${finding} without --approved-escalation ([ESCALATION_REQUIRED])`,
       );
     }
   }
