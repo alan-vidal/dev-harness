@@ -30,26 +30,30 @@
 ## CLI Commands (Bun-Exclusive)
 
 ```bash
-# Install into a target project
-bunx github:alan-vidal/dev-harness install
+# Install into a target project (use `--level l1` for lightweight Astro/static sites)
+bunx github:alan-vidal/dev-harness install [--level l1|full]
 
 # Refresh governance files & ast-grep rules from latest SemVer tag or pinned --ref <tag|sha>
-bunx github:alan-vidal/dev-harness update [--ref v0.1.0]
+bunx github:alan-vidal/dev-harness update [--ref v0.2.0]
 
 # Validate file integrity, YAML frontmatter, token/bullet budgets, .gitignore, lessons.jsonl, and architecture/AST
-bunx github:alan-vidal/dev-harness check --arch --strict
+# Add `--changed` for incremental brownfield adoption or fast pre-commit checks
+bunx github:alan-vidal/dev-harness check --arch --strict [--changed]
 
 # Generate compact .agents/repo_map.md (public facades, routes, module DAG)
 bunx github:alan-vidal/dev-harness map
 
-# Zero-token environment preflight (Bun, git, Biome, ast-grep, Docker, .env parity)
+# Zero-token environment preflight (Bun, git, Biome, ast-grep, lefthook, Go L3, .env parity)
 bunx github:alan-vidal/dev-harness doctor --strict
 
 # Inspect .harness/memory/lessons.jsonl for promotion candidates and rule pruning
 bunx github:alan-vidal/dev-harness learn
 
-# Enforce sub-agent write_permissions & block destructive SQL / auth foundation edits
-bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER
+# Scaffold minimal Day-0 Gate 2B foundations (env, logger, errors, auth context, security hooks)
+bunx github:alan-vidal/dev-harness scaffold --gate2b
+
+# Enforce sub-agent write_permissions (including untracked files & --module scope) and block destructive SQL/auth edits
+bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --module <slug>
 ```
 
 ---

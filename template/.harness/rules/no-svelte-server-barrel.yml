@@ -1,21 +1,25 @@
 id: no-svelte-server-barrel
 language: typescript
 severity: error
-message: "Client/UI TypeScript must import from $modules/<domain>/client, never from the server barrel $modules/<domain>."
+message: "Client/UI TypeScript must import runtime values from $modules/<domain>/client, never from the server barrel $modules/<domain>."
 files:
   - "modules/**/client.ts"
   - "modules/**/ui/**/*.ts"
 rule:
   kind: import_statement
-  regex: "from\\s+[\"']\\$modules/[^/\"']+[\"']"
+  all:
+    - regex: "from\\s+[\"']\\$modules/[^/\"']+[\"']"
+    - not:
+        regex: "^import\\s+type\\b"
 ---
 id: no-svelte-server-barrel-markup
 language: html
 severity: error
-message: "Svelte UI files must import from $modules/<domain>/client, never from the server barrel $modules/<domain>."
+message: "Svelte UI files must import runtime values from $modules/<domain>/client, never from the server barrel $modules/<domain>."
 files:
   - "src/**/*.svelte"
   - "modules/**/*.svelte"
+  - "frontend/src/**/*.svelte"
 rule:
   kind: raw_text
-  regex: "from\\s+[\"']\\$modules/[^/\"']+[\"']"
+  regex: "import\\s+(?:\\{|\\*|[A-Za-z_$][A-Za-z0-9_$]*\\s*(?:,|from\\b))[^;\\n]*from\\s+[\"']\\$modules/[^/\"']+[\"']"

@@ -1,17 +1,23 @@
 import { basename, join, relative, resolve } from "node:path";
-import { checkArchitectureBoundaries, listSortedGlob, scanSecretsInFiles } from "./arch-scan.ts";
+import {
+  checkArchitectureBoundaries,
+  checkGate2BFoundations,
+  listSortedGlob,
+  scanSecretsInFiles,
+} from "./arch-scan.ts";
 import { runAstGrepScan } from "./ast-grep.ts";
-import { evaluateGitignoreDirectoryStatus, pathExists } from "./fs-ops.ts";
+import { detectInstalledLevel, evaluateGitignoreDirectoryStatus, pathExists } from "./fs-ops.ts";
 import {
   CHECKED_FRONTMATTER_KEYS,
   COLD_START_MAX_TOKENS,
-  GOVERNANCE_FILES,
+  getFilesForLevel,
+  type InstallLevel,
   LINE_BUDGETS,
   OPTIONAL_RUNTIME_ARTIFACTS,
-  PROJECT_FILES,
   SCOPED_RULE_MAX_BULLETS,
   SCOPED_RULE_MAX_LINES,
 } from "./manifest.ts";
+import { readGitChangedAndUntrackedFiles } from "./verify-diff.ts";
 
 interface FrontmatterReference {
   key: string;
@@ -21,7 +27,19 @@ interface FrontmatterReference {
 export interface CheckOptions {
   arch: boolean;
   strict?: boolean;
+  changed?: boolean;
 }
+
+const L1_OPTIONAL_OMITTED_REFS = new Set([
+  "ARCHITECTURE.md",
+  "PRD_MODULO.md",
+  "PRD_TASKS.md",
+  "WIKI_MEMORY.md",
+  "SA_BUILDER.md",
+  "SA_AUDITOR.md",
+  "DECISIONS.md",
+  "EXEMPLARS.md",
+]);
 
 function stripYamlValue(raw: string): string {
   let cleaned = raw.trim();
@@ -32,9 +50,7 @@ function stripYamlValue(raw: string): string {
     cleaned = cleaned.slice(1, -1).trim();
   } else {
     const commentIdx = cleaned.indexOf(" #");
-    if (commentIdx !== -1) {
-      cleaned = cleaned.slice(0, commentIdx).trim();
-    }
+    if (commentIdx !== -1) cleaned = cleaned.slice(0, commentIdx).trim();
   }
   return cleaned;
 }
@@ -84,13 +100,9 @@ export function extractFrontmatterReferences(markdown: string): {
   references: FrontmatterReference[];
 } {
   const normalized = markdown.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) {
-    return { hasFrontmatter: false, references: [] };
-  }
+  if (!normalized.startsWith("---\n")) return { hasFrontmatter: false, references: [] };
   const endMarkerIdx = normalized.indexOf("\n---", 4);
-  if (endMarkerIdx === -1) {
-    return { hasFrontmatter: false, references: [] };
-  }
+  if (endMarkerIdx === -1) return { hasFrontmatter: false, references: [] };
 
   const references: FrontmatterReference[] = [];
   let activeTopKey: string | null = null;
@@ -101,20 +113,19 @@ export function extractFrontmatterReferences(markdown: string): {
   return { hasFrontmatter: true, references };
 }
 
-function shouldSkipReference(rawPath: string): boolean {
-  if (!rawPath || /^(?:none|true|false|null|~)\b/i.test(rawPath)) {
-    return true;
-  }
-  if (rawPath.includes("{{") || rawPath.includes("[")) {
-    return true;
-  }
+function shouldSkipReference(rawPath: string, level: InstallLevel): boolean {
+  if (!rawPath || /^(?:none|true|false|null|~)\b/i.test(rawPath)) return true;
+  if (rawPath.includes("{{") || rawPath.includes("[")) return true;
   const candidate = (rawPath.split(/\s+\(/)[0] ?? "").trim();
-  return OPTIONAL_RUNTIME_ARTIFACTS.has(basename(candidate));
+  const base = basename(candidate);
+  if (OPTIONAL_RUNTIME_ARTIFACTS.has(base)) return true;
+  return level === "l1" && L1_OPTIONAL_OMITTED_REFS.has(base);
 }
 
-async function checkRequiredFiles(targetRoot: string): Promise<string[]> {
+async function checkRequiredFiles(targetRoot: string, level: InstallLevel): Promise<string[]> {
+  const set = getFilesForLevel(level);
   const missing: string[] = [];
-  for (const relPath of [...GOVERNANCE_FILES, ...PROJECT_FILES]) {
+  for (const relPath of [...set.governance, ...set.project]) {
     if (!(await Bun.file(join(targetRoot, relPath)).exists())) {
       missing.push(`Missing required file: ${relPath}`);
     }
@@ -126,11 +137,12 @@ async function verifyFileReferences(
   targetRoot: string,
   relFile: string,
   references: FrontmatterReference[],
+  level: InstallLevel,
   issues: string[],
 ): Promise<number> {
   let verified = 0;
   for (const ref of references) {
-    if (shouldSkipReference(ref.rawPath)) continue;
+    if (shouldSkipReference(ref.rawPath, level)) continue;
     const cleanPath = (ref.rawPath.split(/\s+\(/)[0] ?? "").trim();
     const resolvedRef = resolve(targetRoot, cleanPath);
     if (relative(targetRoot, resolvedRef).startsWith("..")) {
@@ -147,6 +159,7 @@ async function verifyFileReferences(
 
 async function checkFrontmatterIntegrity(
   targetRoot: string,
+  level: InstallLevel,
 ): Promise<{ issues: string[]; audited: number; verified: number }> {
   const filesToAudit = new Set<string>([
     "AGENTS.md",
@@ -161,9 +174,7 @@ async function checkFrontmatterIntegrity(
     ".harness/prompts/*.md",
     ".harness/memory/rules/*.md",
   ]) {
-    for (const match of await listSortedGlob(pattern, targetRoot)) {
-      filesToAudit.add(match);
-    }
+    for (const match of await listSortedGlob(pattern, targetRoot)) filesToAudit.add(match);
   }
 
   const issues: string[] = [];
@@ -178,7 +189,7 @@ async function checkFrontmatterIntegrity(
       issues.push(`${relFile}: missing or malformed YAML frontmatter`);
       continue;
     }
-    verified += await verifyFileReferences(targetRoot, relFile, references, issues);
+    verified += await verifyFileReferences(targetRoot, relFile, references, level, issues);
   }
   return { issues, audited, verified };
 }
@@ -194,12 +205,10 @@ async function checkTokenBudgets(
     if (!(await file.exists())) continue;
     const text = await file.text();
     const lines = text.replace(/\r\n/g, "\n").split("\n").length;
-    if (lines > maxLines) {
+    if (lines > maxLines)
       issues.push(`${relPath}: ${lines} lines exceeds budget of ${maxLines} lines`);
-    }
-    if (relPath === "AGENTS.md" || relPath === ".harness/AGENT_STATE.md") {
+    if (relPath === "AGENTS.md" || relPath === ".harness/AGENT_STATE.md")
       coldStartChars += text.length;
-    }
   }
 
   for (const relPath of await listSortedGlob(".harness/memory/rules/*.md", targetRoot)) {
@@ -234,9 +243,8 @@ async function checkGitignorePolicy(targetRoot: string): Promise<string[]> {
   }
   const text = await gitignoreFile.text();
   const issues: string[] = [];
-  if (!evaluateGitignoreDirectoryStatus(text, ".agents")) {
+  if (!evaluateGitignoreDirectoryStatus(text, ".agents"))
     issues.push(".gitignore must exclude `.agents/`");
-  }
   if (evaluateGitignoreDirectoryStatus(text, ".harness")) {
     issues.push(".gitignore excludes `.harness/`, which must stay tracked in Git");
   }
@@ -276,7 +284,6 @@ async function checkWikiIntegrity(
 ): Promise<{ issues: string[]; checkedLinks: number; scannedFiles: number }> {
   const issues: string[] = [];
   let checkedLinks = 0;
-
   const wikiIndexFile = Bun.file(join(targetRoot, "docs/wiki/index.md"));
   if (await wikiIndexFile.exists()) {
     const indexText = await wikiIndexFile.text();
@@ -292,7 +299,6 @@ async function checkWikiIntegrity(
       }
     }
   }
-
   const scannedFiles = await scanSecretsInFiles(
     targetRoot,
     ["docs/wiki/**/*.md", "docs/raw/public/**/*"],
@@ -313,30 +319,71 @@ function reportSection(label: string, passMsg: string, issues: string[], failure
   }
 }
 
+async function runArchSection(
+  targetRoot: string,
+  level: InstallLevel,
+  strict: boolean,
+  changed: boolean,
+  failures: string[],
+): Promise<void> {
+  const changedList = changed ? await readGitChangedAndUntrackedFiles(targetRoot) : undefined;
+  const changedSet = changedList ? new Set(changedList) : undefined;
+  const arch = await checkArchitectureBoundaries(targetRoot, { changedFiles: changedSet });
+  const label = changed
+    ? "Architecture boundaries (--arch --changed)"
+    : "Architecture boundaries (--arch)";
+  reportSection(
+    label,
+    `${arch.scannedFiles} source file(s) verified, DAG acyclic`,
+    arch.issues,
+    failures,
+  );
+
+  const gate2bWarnings =
+    level === "full" && (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists())
+      ? await checkGate2BFoundations(targetRoot)
+      : [];
+  const allWarnings = [...arch.warnings, ...gate2bWarnings];
+  if (allWarnings.length > 0) {
+    console.log(
+      `  [WARN] Soft architecture, Gate 2B & caching warnings (${allWarnings.length} item(s))`,
+    );
+    for (const warn of allWarnings) console.log(`         - ${warn}`);
+  }
+
+  const sgResult = await runAstGrepScan(targetRoot, strict, changedList);
+  if (sgResult.status === "pass") {
+    console.log("  [PASS] ast-grep YAML rules (.harness/sgconfig.yml)");
+  } else if (sgResult.status === "fail") {
+    reportSection("ast-grep YAML rules", "", sgResult.issues, failures);
+  } else {
+    console.log(`  [WARN] ast-grep YAML rules skipped (${sgResult.reason})`);
+  }
+}
+
 export async function runCheck(
   targetRoot: string,
   version: string,
   options: CheckOptions,
 ): Promise<number> {
-  console.log(`Checking dev-harness v${version} integrity in ${targetRoot}\n`);
+  const level = await detectInstalledLevel(targetRoot);
+  const fileSet = getFilesForLevel(level);
+  console.log(`Checking dev-harness v${version} (${level}) integrity in ${targetRoot}\n`);
   const failures: string[] = [];
-  const strict = Boolean(options.strict);
 
   reportSection(
     "Required files",
-    `${GOVERNANCE_FILES.length} governance + ${PROJECT_FILES.length} project/memory anchors`,
-    await checkRequiredFiles(targetRoot),
+    `${fileSet.governance.length} governance + ${fileSet.project.length} project/memory anchors`,
+    await checkRequiredFiles(targetRoot, level),
     failures,
   );
-
-  const fm = await checkFrontmatterIntegrity(targetRoot);
+  const fm = await checkFrontmatterIntegrity(targetRoot, level);
   reportSection(
     "Frontmatter path integrity",
     `${fm.verified} static references verified across ${fm.audited} files`,
     fm.issues,
     failures,
   );
-
   const budgets = await checkTokenBudgets(targetRoot);
   reportSection(
     "Token & line budgets",
@@ -344,14 +391,12 @@ export async function runCheck(
     budgets.issues,
     failures,
   );
-
   reportSection(
     ".gitignore policy",
     ".agents/, docs/raw/private/, .env ignored; .harness/ tracked",
     await checkGitignorePolicy(targetRoot),
     failures,
   );
-
   reportSection(
     "Self-learning inbox (lessons.jsonl)",
     "valid JSONL schema",
@@ -372,39 +417,20 @@ export async function runCheck(
   const hasModules =
     (await pathExists(join(targetRoot, "modules"))) ||
     (await pathExists(join(targetRoot, "internal/modules")));
-
   if (options.arch || hasModules) {
-    const arch = await checkArchitectureBoundaries(targetRoot);
-    reportSection(
-      "Architecture boundaries (--arch)",
-      `${arch.scannedFiles} source file(s) verified, DAG acyclic`,
-      arch.issues,
+    await runArchSection(
+      targetRoot,
+      level,
+      Boolean(options.strict),
+      Boolean(options.changed),
       failures,
     );
-    if (arch.warnings.length > 0) {
-      console.log(
-        `  [WARN] Soft architecture & caching warnings (${arch.warnings.length} item(s))`,
-      );
-      for (const warn of arch.warnings) {
-        console.log(`         - ${warn}`);
-      }
-    }
-
-    const sgResult = await runAstGrepScan(targetRoot, strict);
-    if (sgResult.status === "pass") {
-      console.log("  [PASS] ast-grep YAML rules (.harness/sgconfig.yml)");
-    } else if (sgResult.status === "fail") {
-      reportSection("ast-grep YAML rules", "", sgResult.issues, failures);
-    } else {
-      console.log(`  [WARN] ast-grep YAML rules skipped (${sgResult.reason})`);
-    }
   }
 
   if (failures.length > 0) {
     console.error(`\nResult: FAIL (${failures.length} issue(s) detected).`);
     return 1;
   }
-
   console.log("\nResult: PASS (all harness checks green).");
   return 0;
 }

@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 export interface VerifyDiffOptions {
   agent: string;
+  module?: string;
   files?: string[];
   diffText?: string;
   approvedEscalation?: boolean;
@@ -15,14 +16,18 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   "docker-compose.prod.yml",
 ] as const;
 
-const DESTRUCTIVE_SQL_RE = /\b(?:DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+TABLE?)\b/i;
+const DESTRUCTIVE_SQL_RE = /\b(?:DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE(?:\s+TABLE)?)\b/i;
 
 function normalizeRelPath(input: string): string {
   return input.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-function globMatches(pattern: string, relPath: string): boolean {
-  const cleanPattern = normalizeRelPath(pattern).replace(/\{\{[A-Z0-9_]+\}\}/g, "*");
+function globMatches(pattern: string, relPath: string, moduleSlug?: string): boolean {
+  let cleanPattern = normalizeRelPath(pattern);
+  if (moduleSlug) {
+    cleanPattern = cleanPattern.replaceAll("{{MODULE}}", moduleSlug);
+  }
+  cleanPattern = cleanPattern.replace(/\{\{[A-Z0-9_]+\}\}/g, "*");
   return new Bun.Glob(cleanPattern).match(normalizeRelPath(relPath));
 }
 
@@ -65,29 +70,46 @@ export function extractPromptWriteLists(markdown: string): {
   return { writePermissions, forbiddenWrites };
 }
 
-async function readGitChangedFiles(targetRoot: string): Promise<string[]> {
-  const proc = Bun.spawn(["git", "diff", "--name-only", "HEAD"], {
-    cwd: targetRoot,
-    stdout: "pipe",
-    stderr: "ignore",
-  });
+async function runGitLines(args: string[], cwd: string): Promise<string[]> {
+  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
   const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   if (exitCode !== 0) return [];
   return stdout
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .sort();
+    .filter((line) => line.length > 0);
 }
 
-async function readGitDiffText(targetRoot: string): Promise<string> {
+export async function readGitChangedAndUntrackedFiles(targetRoot: string): Promise<string[]> {
+  const [tracked, untracked] = await Promise.all([
+    runGitLines(["diff", "--name-only", "HEAD"], targetRoot),
+    runGitLines(["ls-files", "--others", "--exclude-standard"], targetRoot),
+  ]);
+  return [...new Set([...tracked, ...untracked])].sort();
+}
+
+async function readGitCombinedDiffText(targetRoot: string, files: string[]): Promise<string> {
   const proc = Bun.spawn(["git", "diff", "HEAD"], {
     cwd: targetRoot,
     stdout: "pipe",
     stderr: "ignore",
   });
   const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-  return exitCode === 0 ? stdout : "";
+  const parts = [exitCode === 0 ? stdout : ""];
+
+  // Also inspect full contents of untracked SQL files so new destructive migrations cannot bypass verify-diff.
+  const untracked = new Set(
+    await runGitLines(["ls-files", "--others", "--exclude-standard"], targetRoot),
+  );
+  for (const relPath of files) {
+    if (!untracked.has(relPath) || !relPath.endsWith(".sql")) continue;
+    const file = Bun.file(join(targetRoot, relPath));
+    if (await file.exists()) {
+      const sqlLines = (await file.text()).replace(/\r\n/g, "\n").split("\n");
+      parts.push(sqlLines.map((line) => `+${line}`).join("\n"));
+    }
+  }
+  return parts.join("\n");
 }
 
 function collectDiffViolations(
@@ -99,8 +121,8 @@ function collectDiffViolations(
 ): string[] {
   const violations: string[] = [];
   for (const file of changedFiles) {
-    const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file));
-    const isAllowed = writePermissions.some((pat) => globMatches(pat, file));
+    const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.module));
+    const isAllowed = writePermissions.some((pat) => globMatches(pat, file, options.module));
     if (isForbidden || !isAllowed) {
       violations.push(
         `${file}: outside write_permissions or inside forbidden_writes for ${options.agent}`,
@@ -116,12 +138,18 @@ function collectDiffViolations(
     }
   }
   if (!options.approvedEscalation) {
-    for (const line of diffText.replace(/\r\n/g, "\n").split("\n")) {
-      if (line.startsWith("+") && !line.startsWith("+++") && DESTRUCTIVE_SQL_RE.test(line)) {
-        violations.push(
-          `Destructive SQL detected in diff ('${line.slice(1).trim()}') without --approved-escalation ([ESCALATION_REQUIRED])`,
-        );
-      }
+    const addedBody = diffText
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+      .map((line) => line.slice(1))
+      .join("\n");
+    const match = addedBody.match(DESTRUCTIVE_SQL_RE);
+    if (match?.[0]) {
+      const compactSnippet = match[0].replace(/\s+/g, " ").trim();
+      violations.push(
+        `Destructive SQL detected in diff ('${compactSnippet}') without --approved-escalation ([ESCALATION_REQUIRED])`,
+      );
     }
   }
   return violations;
@@ -139,10 +167,10 @@ export async function runVerifyDiff(
   }
 
   const { writePermissions, forbiddenWrites } = extractPromptWriteLists(await promptFile.text());
-  const changedFiles = (options.files ?? (await readGitChangedFiles(targetRoot))).map(
+  const changedFiles = (options.files ?? (await readGitChangedAndUntrackedFiles(targetRoot))).map(
     normalizeRelPath,
   );
-  const diffText = options.diffText ?? (await readGitDiffText(targetRoot));
+  const diffText = options.diffText ?? (await readGitCombinedDiffText(targetRoot, changedFiles));
   const violations = collectDiffViolations(
     changedFiles,
     diffText,

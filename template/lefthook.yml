@@ -2,7 +2,12 @@ pre-commit:
   parallel: true
   commands:
     harness-arch:
-      run: bunx dev-harness check --arch
+      run: >
+        if [ -x ./node_modules/.bin/dev-harness ]; then
+          ./node_modules/.bin/dev-harness check --arch --changed
+        else
+          bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} check --arch --changed
+        fi
     gitleaks-staged:
       run: gitleaks protect --staged --redact --exit-code 1
 

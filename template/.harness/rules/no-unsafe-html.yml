@@ -5,6 +5,7 @@ message: "Potential XSS via raw {@html}. Sanitize explicitly with sanitizeHtml(.
 files:
   - "src/**/*.svelte"
   - "modules/**/*.svelte"
+  - "frontend/src/**/*.svelte"
 rule:
   kind: text
   all:

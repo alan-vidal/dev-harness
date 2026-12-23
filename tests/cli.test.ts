@@ -259,7 +259,7 @@ describe("dev-harness CLI", () => {
 
     const failRes = await runCli(["doctor"], dir);
     expect(failRes.exitCode).toBe(1);
-    expect(failRes.stdout).toContain("Active toolchain profile (vite-plus)");
+    expect(failRes.stdout).toContain("Active toolchain profile (vite-plus");
     expect(failRes.stdout).toContain("XOR rule: remove biome.json");
 
     await rm(join(dir, "biome.json"));

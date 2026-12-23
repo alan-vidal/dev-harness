@@ -23,6 +23,13 @@ write_permissions:
   - ./cmd/**
   - ./frontend/**
   - ./docs/specs/{{MODULE}}.tasks.md
+  - ./package.json
+  - ./bun.lock
+  - ./tsconfig.json
+  - ./biome.json
+  - ./drizzle.config.ts
+  - ./vite.config.ts
+  - ./svelte.config.js
 forbidden_writes:
   - ./AGENTS.md
   - ./DESIGN.md
@@ -82,7 +89,7 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
    - `bun-biome` profile: `bunx biome check .` (or `golangci-lint run` for Go L3)
    - `vite-plus` profile: `bunx vp lint && bunx vp fmt --check`
 2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `go vet ./...`
-3. **Architecture, AST & Diff Scope:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER` (barrel isolation, DAG cycles, Level 2/3 guardrails, `ast-grep`, write-scope and destructive-change guardrails)
+3. **Architecture, AST & Diff Scope:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (barrel isolation, DAG cycles, Level 2/3 guardrails, `ast-grep`, module-scoped write permissions, and destructive-change guardrails)
 4. **Unit & Contract Tests:**
    - `bun-biome` profile: `bun run test:unit` (`bun test`) / `go test -race ./...`
    - `vite-plus` profile: `bunx vp test run`

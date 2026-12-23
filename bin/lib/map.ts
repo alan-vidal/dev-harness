@@ -149,12 +149,16 @@ async function scanGoModules(targetRoot: string): Promise<GoModuleSummary[]> {
 
 async function scanRoutes(targetRoot: string): Promise<string[]> {
   const routes: string[] = [];
-  for (const pattern of ["src/routes/**/*.{ts,svelte,astro}", "internal/transport/http/**/*.go"]) {
+  const patterns = [
+    "src/routes/**/*.{ts,svelte,astro}",
+    "src/pages/**/*.{astro,ts,md,mdx}",
+    "frontend/src/routes/**/*.{ts,svelte,astro}",
+    "internal/transport/http/**/*.go",
+  ];
+  for (const pattern of patterns) {
     for await (const match of new Bun.Glob(pattern).scan({ cwd: targetRoot })) {
       const rel = match.replace(/\\/g, "/");
-      if (!rel.endsWith("_test.go")) {
-        routes.push(rel);
-      }
+      if (!rel.endsWith("_test.go")) routes.push(rel);
     }
   }
   return routes.sort();

@@ -5,8 +5,9 @@ import { runCheck } from "./lib/check.ts";
 import { runDoctor } from "./lib/doctor.ts";
 import { runInstall, runUpdate } from "./lib/fs-ops.ts";
 import { runLearn } from "./lib/learn.ts";
-import { readManifest } from "./lib/manifest.ts";
+import { type InstallLevel, readManifest } from "./lib/manifest.ts";
 import { runMap } from "./lib/map.ts";
+import { runScaffoldGate2B } from "./lib/scaffold.ts";
 import { runVerifyDiff } from "./lib/verify-diff.ts";
 
 function printHelp(version: string): void {
@@ -16,15 +17,16 @@ Usage:
   bunx github:alan-vidal/dev-harness <command> [options]
 
 Commands:
-  install                          Install governance engine, root anchors, hooks/CI, and ast-grep rules
-  update [--local] [--ref <ref>]   Refresh governance files from latest SemVer tag or pinned --ref <tag|sha>
-  check [dir] [--arch] [--strict]  Validate integrity, budgets, .gitignore, lessons, and architecture/AST
-  map [dir]                        Generate compact .agents/repo_map.md (module facades, routes, DAG)
-  doctor [dir] [--strict]          Zero-token environment preflight (Bun, git, Biome, ast-grep, .env parity)
-  learn [dir]                      Analyze .harness/memory/lessons.jsonl for promotion candidates
-  verify-diff [dir] --agent <ID>   Enforce sub-agent write_permissions & block destructive SQL/auth edits
-  --version, -v                    Show CLI version
-  --help, -h                       Show this help message
+  install [--level l1|full]              Install governance engine (lightweight l1 or full L2/L3)
+  update [--local] [--ref <tag|sha>]     Refresh governance files & prune deprecated rules
+  check [dir] [--arch] [--strict] [--changed]  Validate integrity, budgets, boundaries & AST rules
+  map [dir]                              Generate compact .agents/repo_map.md (facades, routes, DAG)
+  doctor [dir] [--strict]                Zero-token environment preflight (Bun, git, linter, ast-grep)
+  learn [dir]                            Analyze .harness/memory/lessons.jsonl for promotion candidates
+  scaffold --gate2b [dir] [--force]      Generate Day-0 L2 foundations (env, logger, errors, auth, hooks)
+  verify-diff [dir] --agent <ID> [--module <m>] [--approved-escalation]  Enforce write scope & SQL safety
+  --version, -v                          Show CLI version
+  --help, -h                             Show this help message
 `);
 }
 
@@ -35,8 +37,16 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return val && !val.startsWith("-") ? val : undefined;
 }
 
+function parseLevel(raw: string | undefined): InstallLevel | undefined {
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === "l1") return "l1";
+  if (lower === "l2" || lower === "l3" || lower === "full") return "full";
+  throw new Error(`Invalid --level '${raw}'. Expected l1, l2, l3, or full.`);
+}
+
 function resolveTargetDir(args: string[], command: string): string {
-  const valueFlags = new Set(["--ref", "--agent", "--files"]);
+  const valueFlags = new Set(["--ref", "--agent", "--files", "--module", "--level"]);
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? "";
     if (arg === command) continue;
@@ -44,9 +54,7 @@ function resolveTargetDir(args: string[], command: string): string {
       i += 1;
       continue;
     }
-    if (!arg.startsWith("-")) {
-      return resolve(process.cwd(), arg);
-    }
+    if (!arg.startsWith("-")) return resolve(process.cwd(), arg);
   }
   return process.cwd();
 }
@@ -59,18 +67,22 @@ async function dispatch(
 ): Promise<number> {
   switch (command) {
     case "install":
-      await runInstall(process.cwd(), version);
+      await runInstall(resolveTargetDir(args, "install"), version, {
+        level: parseLevel(getFlagValue(args, "--level")),
+      });
       return 0;
     case "update":
-      await runUpdate(process.cwd(), version, repoUrl, {
+      await runUpdate(resolveTargetDir(args, "update"), version, repoUrl, {
         forceLocal: args.includes("--local"),
         ref: getFlagValue(args, "--ref"),
+        level: parseLevel(getFlagValue(args, "--level")),
       });
       return 0;
     case "check":
       return runCheck(resolveTargetDir(args, "check"), version, {
         arch: args.includes("--arch"),
         strict: args.includes("--strict"),
+        changed: args.includes("--changed"),
       });
     case "map":
       return runMap(resolveTargetDir(args, "map"));
@@ -80,6 +92,14 @@ async function dispatch(
       });
     case "learn":
       return runLearn(resolveTargetDir(args, "learn"));
+    case "scaffold":
+      if (!args.includes("--gate2b")) {
+        console.error("Error: scaffold currently supports `--gate2b`");
+        return 1;
+      }
+      return runScaffoldGate2B(resolveTargetDir(args, "scaffold"), {
+        force: args.includes("--force"),
+      });
     case "verify-diff": {
       const agent = getFlagValue(args, "--agent");
       if (!agent) {
@@ -89,6 +109,7 @@ async function dispatch(
       const filesRaw = getFlagValue(args, "--files");
       return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
         agent,
+        module: getFlagValue(args, "--module"),
         files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
         approvedEscalation: args.includes("--approved-escalation"),
       });

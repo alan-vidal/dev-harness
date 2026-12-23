@@ -1,5 +1,14 @@
 import { join } from "node:path";
-import { SERVICE_MAX_LOC, SVELTE_MAX_LOC } from "./manifest.ts";
+import { COMPACT_SERVICE_MAX_LOC, SERVICE_MAX_LOC, SVELTE_MAX_LOC } from "./manifest.ts";
+
+export interface TsImportRef {
+  spec: string;
+  typeOnly: boolean;
+}
+
+export interface ArchScanOptions {
+  changedFiles?: Set<string>;
+}
 
 export const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: "OpenAI/API key", regex: /\bsk-[A-Za-z0-9]{20,}\b/ },
@@ -17,28 +26,38 @@ export async function listSortedGlob(pattern: string, cwd: string): Promise<stri
   return results.sort();
 }
 
-export function extractTsImports(source: string): string[] {
-  const specifiers: string[] = [];
-  const staticRe = /(?:import|export)\s+(?:type\s+)?[\s\S]*?\s+from\s+["']([^"']+)["']/g;
+function stripCommentsForImportScan(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/[^\r\n]*/g, "$1");
+}
+
+export function extractTsImportRefs(source: string): TsImportRef[] {
+  const cleaned = stripCommentsForImportScan(source);
+  const refs: TsImportRef[] = [];
+  const staticRe =
+    /(?:^|[\n;])\s*(?:import|export)\s+(type\s+)?[\s\S]*?\s+from\s+["']([^"']+)["']/g;
+  for (const match of cleaned.matchAll(staticRe)) {
+    if (match[2]) refs.push({ spec: match[2], typeOnly: Boolean(match[1]) });
+  }
   const sideEffectRe = /(?:^|[\n;])\s*import\s+["']([^"']+)["']/g;
   const dynamicRe = /\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/g;
-
-  for (const regex of [staticRe, sideEffectRe, dynamicRe]) {
-    for (const match of source.matchAll(regex)) {
-      if (match[1]) specifiers.push(match[1]);
+  for (const regex of [sideEffectRe, dynamicRe]) {
+    for (const match of cleaned.matchAll(regex)) {
+      if (match[1]) refs.push({ spec: match[1], typeOnly: false });
     }
   }
-  return specifiers;
+  return refs;
+}
+
+export function extractTsImports(source: string): string[] {
+  return extractTsImportRefs(source).map((ref) => ref.spec);
 }
 
 export function extractGoImports(source: string): string[] {
   const imports: string[] = [];
-  const singleRegex = /^\s*import\s+(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"/gm;
-  for (const match of source.matchAll(singleRegex)) {
+  for (const match of source.matchAll(/^\s*import\s+(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"/gm)) {
     if (match[1]) imports.push(match[1]);
   }
-  const blockRegex = /import\s*\(([\s\S]*?)\)/g;
-  for (const block of source.matchAll(blockRegex)) {
+  for (const block of source.matchAll(/import\s*\(([\s\S]*?)\)/g)) {
     for (const line of (block[1] ?? "").split("\n")) {
       const m = line.match(/"([^"]+)"/);
       if (m?.[1]) imports.push(m[1]);
@@ -81,14 +100,15 @@ export function hasUnsanitizedSvelteHtml(content: string): boolean {
   return false;
 }
 
-function checkTsImportSpec(
+function checkTsImportRef(
   relPath: string,
-  spec: string,
+  ref: TsImportRef,
   ownerModule: string | null,
   isClientFile: boolean,
   graph: Map<string, Set<string>>,
   issues: string[],
 ): void {
+  const { spec, typeOnly } = ref;
   const deepMatch = spec.match(
     /(?:\$?modules|\.\.)\/([^/]+)\/(domain|application|infrastructure)(?:\/|$)/,
   );
@@ -101,7 +121,10 @@ function checkTsImportSpec(
   if (ownerModule && targetModMatch?.[1] && targetModMatch[1] !== ownerModule) {
     graph.get(ownerModule)?.add(targetModMatch[1]);
   }
-  if (relPath.startsWith("src/") && /^drizzle-orm(?:\/|$)/.test(spec)) {
+  if (
+    (relPath.startsWith("src/") || relPath.startsWith("frontend/src/")) &&
+    /^drizzle-orm(?:\/|$)/.test(spec)
+  ) {
     issues.push(`${relPath}: forbidden ORM import in src/ delivery layer (${spec})`);
   }
   if (
@@ -113,12 +136,12 @@ function checkTsImportSpec(
       `${relPath}: domain layer must not import infrastructure/ORM/src/framework (${spec})`,
     );
   }
-  if (isClientFile && /(?:\/application\/|\/infrastructure\/)/.test(spec)) {
+  if (isClientFile && !typeOnly && /(?:\/application\/|\/infrastructure\/)/.test(spec)) {
     issues.push(
       `${relPath}: client/UI layer must not import application or infrastructure (${spec})`,
     );
   }
-  if (isClientFile && /^\$modules\/[^/'"]+$/.test(spec)) {
+  if (isClientFile && !typeOnly && /^\$modules\/[^/'"]+$/.test(spec)) {
     issues.push(
       `${relPath}: client/UI file must import from '${spec}/client', not server barrel '${spec}'`,
     );
@@ -199,8 +222,9 @@ function checkTsWebAndCache(
   }
 }
 
-function checkTsLocCeilings(
+function checkTsLocAndSchema(
   relPath: string,
+  content: string,
   lineCount: number,
   ownerModule: string | null,
   warnings: string[],
@@ -215,10 +239,27 @@ function checkTsLocCeilings(
       `${relPath}: ${lineCount} LOC exceeds soft service ceiling (${SERVICE_MAX_LOC} LOC)`,
     );
   }
+  if (
+    ownerModule &&
+    relPath === `modules/${ownerModule}/service.ts` &&
+    lineCount > COMPACT_SERVICE_MAX_LOC
+  ) {
+    warnings.push(
+      `${relPath}: ${lineCount} LOC exceeds compact module ceiling (${COMPACT_SERVICE_MAX_LOC} LOC; promote to domain/application/infrastructure)`,
+    );
+  }
   if (relPath.endsWith(".svelte") && lineCount > SVELTE_MAX_LOC) {
     warnings.push(
       `${relPath}: ${lineCount} LOC exceeds soft Svelte ceiling (${SVELTE_MAX_LOC} LOC)`,
     );
+  }
+  if (
+    ownerModule &&
+    (relPath === `modules/${ownerModule}/schema.ts` ||
+      relPath === `modules/${ownerModule}/infrastructure/schema.ts`) &&
+    (!content.includes("created_at") || !content.includes("updated_at"))
+  ) {
+    warnings.push(`${relPath}: schema missing standard created_at/updated_at lifecycle columns`);
   }
 }
 
@@ -234,11 +275,13 @@ export async function scanSecretsInFiles(
   targetRoot: string,
   patterns: readonly string[],
   issues: string[],
+  changedFiles?: Set<string>,
 ): Promise<number> {
   const seen = new Set<string>();
   for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, targetRoot)) {
       if (seen.has(relPath)) continue;
+      if (changedFiles && !changedFiles.has(relPath)) continue;
       seen.add(relPath);
       const file = Bun.file(join(targetRoot, relPath));
       if (await file.exists()) {
@@ -268,12 +311,12 @@ async function auditTsFile(
   if (ownerModule && !graph.has(ownerModule)) {
     graph.set(ownerModule, new Set());
   }
-  for (const spec of extractTsImports(content)) {
-    checkTsImportSpec(relPath, spec, ownerModule, isClientFile, graph, issues);
+  for (const ref of extractTsImportRefs(content)) {
+    checkTsImportRef(relPath, ref, ownerModule, isClientFile, graph, issues);
   }
   checkTsAuthAndEnv(relPath, content, ownerModule, issues);
   checkTsWebAndCache(relPath, content, issues, warnings);
-  checkTsLocCeilings(relPath, lineCount, ownerModule, warnings);
+  checkTsLocAndSchema(relPath, content, lineCount, ownerModule, warnings);
 }
 
 async function scanTypeScriptBoundaries(
@@ -281,16 +324,19 @@ async function scanTypeScriptBoundaries(
   issues: string[],
   warnings: string[],
   graph: Map<string, Set<string>>,
+  changedFiles?: Set<string>,
 ): Promise<number> {
   let scanned = 0;
   const patterns = [
     "src/**/*.{ts,js,svelte}",
+    "frontend/src/**/*.{ts,js,svelte}",
     "modules/**/*.{ts,js,svelte}",
     "shared/**/*.{ts,js}",
   ];
   for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, targetRoot)) {
       if (relPath.endsWith(".test.ts") || relPath.endsWith(".spec.ts")) continue;
+      if (changedFiles && !changedFiles.has(relPath)) continue;
       scanned += 1;
       await auditTsFile(targetRoot, relPath, issues, warnings, graph);
     }
@@ -359,17 +405,32 @@ async function auditGoFile(
   ) {
     issues.push(`${relPath}: Go domain layer must not call os.Getenv directly`);
   }
+  if (
+    /fmt\.Sprintf\s*\(\s*["`][^"`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^"`]*%[sv]/i.test(content)
+  ) {
+    issues.push(
+      `${relPath}: potential Go SQL injection via fmt.Sprintf (use parameterized sqlc/pgx placeholders)`,
+    );
+  }
 }
 
 async function scanGoBoundaries(
   targetRoot: string,
   issues: string[],
   graph: Map<string, Set<string>>,
+  changedFiles?: Set<string>,
 ): Promise<number> {
   let scanned = 0;
-  for (const pattern of ["internal/modules/**/*.go", "internal/transport/**/*.go"]) {
+  const patterns = [
+    "internal/modules/**/*.go",
+    "internal/transport/**/*.go",
+    "internal/workflows/**/*.go",
+    "cmd/**/*.go",
+  ];
+  for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, targetRoot)) {
       if (relPath.endsWith("_test.go")) continue;
+      if (changedFiles && !changedFiles.has(relPath)) continue;
       scanned += 1;
       await auditGoFile(targetRoot, relPath, issues, graph);
     }
@@ -377,22 +438,62 @@ async function scanGoBoundaries(
   return scanned;
 }
 
+export async function checkGate2BFoundations(targetRoot: string): Promise<string[]> {
+  const warnings: string[] = [];
+  const required = [
+    "shared/config/env.ts",
+    "shared/logger/index.ts",
+    "shared/errors/app-error.ts",
+    "shared/errors/pg-error.ts",
+    "shared/auth/context.ts",
+  ];
+  for (const rel of required) {
+    if (!(await Bun.file(join(targetRoot, rel)).exists())) {
+      warnings.push(`Gate 2B primitive missing: ${rel} (run 'dev-harness scaffold --gate2b')`);
+    }
+  }
+  const hooksFile = Bun.file(join(targetRoot, "src/hooks.server.ts"));
+  if (await hooksFile.exists()) {
+    const text = await hooksFile.text();
+    const headers = [
+      "Content-Security-Policy",
+      "X-Content-Type-Options",
+      "X-Frame-Options",
+      "Referrer-Policy",
+    ];
+    const missing = headers.filter((h) => !text.includes(h));
+    if (missing.length > 0) {
+      warnings.push(`src/hooks.server.ts missing security headers: ${missing.join(", ")}`);
+    }
+  }
+  return warnings;
+}
+
 export async function checkArchitectureBoundaries(
   targetRoot: string,
+  options: ArchScanOptions = {},
 ): Promise<{ issues: string[]; warnings: string[]; scannedFiles: number }> {
   const issues: string[] = [];
   const warnings: string[] = [];
   const moduleGraph = new Map<string, Set<string>>();
 
-  const tsCount = await scanTypeScriptBoundaries(targetRoot, issues, warnings, moduleGraph);
-  const goCount = await scanGoBoundaries(targetRoot, issues, moduleGraph);
+  const tsCount = await scanTypeScriptBoundaries(
+    targetRoot,
+    issues,
+    warnings,
+    moduleGraph,
+    options.changedFiles,
+  );
+  const goCount = await scanGoBoundaries(targetRoot, issues, moduleGraph, options.changedFiles);
   await scanSecretsInFiles(
     targetRoot,
     [
       "src/**/*.{ts,js,svelte}",
+      "frontend/src/**/*.{ts,js,svelte}",
       "modules/**/*.{ts,js,svelte}",
       "shared/**/*.{ts,js}",
       "internal/**/*.go",
+      "cmd/**/*.go",
       "tests/**/*.{ts,js,go}",
       "fixtures/**/*",
       "docs/PRD.md",
@@ -400,6 +501,7 @@ export async function checkArchitectureBoundaries(
       ".harness/memory/**/*.{md,jsonl}",
     ],
     issues,
+    options.changedFiles,
   );
   issues.push(...detectModuleCycles(moduleGraph));
 

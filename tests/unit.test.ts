@@ -29,6 +29,7 @@ import {
   extractTsModuleDeps,
   runMap,
 } from "../bin/lib/map.ts";
+import { runScaffoldGate2B } from "../bin/lib/scaffold.ts";
 import { extractPromptWriteLists, runVerifyDiff } from "../bin/lib/verify-diff.ts";
 
 const tempDirs: string[] = [];
@@ -332,5 +333,86 @@ describe("dev-harness in-process unit & security verification", () => {
     );
     expect(await runLearn(dir)).toBe(0);
     expect(await runCheck(dir, "0.1.0", { arch: false })).toBe(1);
+  });
+
+  test("Blocks A-C: L1 profile, Astro map, Gate 2B scaffold, Compact Module, import type, L3 frontend/Go SQLi, --module, and upgrade cleanup", async () => {
+    const l1Dir = await createTempDir("l1-profile");
+    await mkdir(join(l1Dir, "src/pages"), { recursive: true });
+    await Bun.write(join(l1Dir, "src/pages/index.astro"), "---\n---\n<h1>Hi</h1>\n");
+    await runInstall(l1Dir, "0.2.0", { level: "l1" });
+    expect(await Bun.file(join(l1Dir, ".harness/contracts/ARCHITECTURE.md")).exists()).toBe(false);
+    expect(await Bun.file(join(l1Dir, "lefthook.yml")).text()).toContain("dev-harness#v0.2.0");
+    expect(await runCheck(l1Dir, "0.2.0", { arch: true, strict: true })).toBe(0);
+    expect(await runMap(l1Dir)).toBe(0);
+    expect(await Bun.file(join(l1Dir, ".agents/repo_map.md")).text()).toContain(
+      "src/pages/index.astro",
+    );
+
+    const l2Dir = await createTempDir("l2-scaffold");
+    await runInstall(l2Dir, "0.2.0");
+    expect(await runScaffoldGate2B(l2Dir)).toBe(0);
+    expect(await runScaffoldGate2B(l2Dir)).toBe(0);
+    await mkdir(join(l2Dir, "modules/tags"), { recursive: true });
+    await mkdir(join(l2Dir, "src/routes/tags"), { recursive: true });
+    await Bun.write(join(l2Dir, "modules/tags/index.ts"), "export interface Tag { id: string; }\n");
+    await Bun.write(join(l2Dir, "modules/tags/client.ts"), "export const TAG_LIMIT = 10;\n");
+    await Bun.write(
+      join(l2Dir, "modules/tags/schema.ts"),
+      "export const tags = { created_at: 1, updated_at: 1 };\n",
+    );
+    await Bun.write(join(l2Dir, "modules/tags/service.ts"), "// compact\n".repeat(260));
+    await Bun.write(
+      join(l2Dir, "src/routes/tags/+page.svelte"),
+      `<script lang="ts">\nimport type { Tag } from "$modules/tags";\nexport let tag: Tag;\n</script>\n<p>{tag.id}</p>\n`,
+    );
+    expect(await runCheck(l2Dir, "0.2.0", { arch: true, strict: true })).toBe(0);
+
+    expect(
+      await runVerifyDiff(l2Dir, {
+        agent: "SA_BUILDER",
+        module: "tags",
+        files: ["modules/billing/service.ts"],
+        diffText: "",
+      }),
+    ).toBe(1);
+    expect(
+      await runVerifyDiff(l2Dir, {
+        agent: "SA_BUILDER",
+        module: "tags",
+        files: ["modules/tags/service.ts", "package.json", "drizzle.config.ts"],
+        diffText: "",
+      }),
+    ).toBe(0);
+
+    const l3Dir = await createTempDir("l3-full");
+    await runInstall(l3Dir, "0.2.0");
+    await mkdir(join(l3Dir, "frontend/src/routes"), { recursive: true });
+    await mkdir(join(l3Dir, "cmd/api"), { recursive: true });
+    await mkdir(join(l3Dir, "internal/modules/orders/infrastructure"), { recursive: true });
+    const fakeKey = `${"sk"}-9876543210abcdefghijklmnop`;
+    await Bun.write(join(l3Dir, "frontend/src/routes/+page.svelte"), "<div>{@html raw}</div>\n");
+    await Bun.write(join(l3Dir, "cmd/api/main.go"), `package main\nconst k = "${fakeKey}"\n`);
+    await Bun.write(
+      join(l3Dir, "internal/modules/orders/infrastructure/repo.go"),
+      `package infrastructure\nimport "fmt"\nfunc Q(id string) string { return fmt.Sprintf("SELECT * FROM orders WHERE id = %s", id) }\n`,
+    );
+    const l3Arch = await checkArchitectureBoundaries(l3Dir);
+    expect(l3Arch.issues.join("\n")).toContain("unsanitized {@html}");
+    expect(l3Arch.issues.join("\n")).toContain("potential literal OpenAI/API key");
+    expect(l3Arch.issues.join("\n")).toContain("potential Go SQL injection via fmt.Sprintf");
+    expect(
+      await runVerifyDiff(l3Dir, {
+        agent: "SA3_DESIGN",
+        files: ["frontend/src/routes/+page.svelte"],
+        diffText: "",
+      }),
+    ).toBe(0);
+
+    const upDir = await createTempDir("upgrade-v01");
+    await runInstall(upDir, "0.2.0");
+    await Bun.write(join(upDir, ".harness/rules/sgconfig.yml"), "ruleDirs:\n  - .\n");
+    await runUpdate(upDir, "0.2.0", "https://example.invalid/repo.git", { forceLocal: true });
+    expect(await Bun.file(join(upDir, ".harness/rules/sgconfig.yml")).exists()).toBe(false);
+    expect(await runCheck(upDir, "0.2.0", { arch: true, strict: true })).toBe(0);
   });
 });
