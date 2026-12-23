@@ -1,5 +1,7 @@
 import { join, resolve } from "node:path";
 
+export type InstallLevel = "l1" | "full";
+
 export const GOVERNANCE_FILES = [
   "AGENTS.md",
   ".harness/AGENT.md",
@@ -28,6 +30,22 @@ export const GOVERNANCE_FILES = [
   ".harness/rules/no-layout-thrash-animation.yml",
 ] as const;
 
+export const L1_GOVERNANCE_FILES = [
+  "AGENTS.md",
+  ".harness/AGENT.md",
+  ".harness/sgconfig.yml",
+  ".harness/contracts/STACK.md",
+  ".harness/contracts/DESIGN_CURATOR.md",
+  ".harness/prompts/SA1_DESIGN.md",
+  ".harness/prompts/SA2_DESIGN.md",
+  ".harness/prompts/SA3_DESIGN.md",
+  ".harness/prompts/SA_QA.md",
+  ".harness/rules/no-empty-catch.yml",
+  ".harness/rules/no-console-prod.yml",
+  ".harness/rules/no-unsafe-html.yml",
+  ".harness/rules/no-layout-thrash-animation.yml",
+] as const;
+
 export const PROJECT_FILES = [
   ".gitignore",
   "lefthook.yml",
@@ -49,6 +67,21 @@ export const PROJECT_FILES = [
   ".harness/memory/rules/iam.md",
 ] as const;
 
+export const L1_PROJECT_FILES = [
+  ".gitignore",
+  "lefthook.yml",
+  ".github/workflows/ci.yml",
+  ".github/CODEOWNERS",
+  "DESIGN.md",
+  "docs/PRD.md",
+  ".harness/AGENT_STATE.md",
+  ".harness/memory/CURRENT_HANDOFF.md",
+  ".harness/memory/lessons.jsonl",
+  ".harness/memory/rules/ui.md",
+] as const;
+
+export const DEPRECATED_GOVERNANCE_FILES = [".harness/rules/sgconfig.yml"] as const;
+
 export const OPERATIONAL_DIRS = [
   "docs/specs",
   "docs/wiki",
@@ -62,6 +95,35 @@ export const OPERATIONAL_DIRS = [
   ".agents/screenshots",
   ".agents/qa-reports",
 ] as const;
+
+export const L1_OPERATIONAL_DIRS = [
+  "docs/raw/private",
+  ".harness/memory/rules",
+  ".harness/rules",
+  ".agents/design",
+  ".agents/design-reports",
+  ".agents/screenshots",
+  ".agents/qa-reports",
+] as const;
+
+export function getFilesForLevel(level: InstallLevel): {
+  governance: readonly string[];
+  project: readonly string[];
+  dirs: readonly string[];
+} {
+  if (level === "l1") {
+    return {
+      governance: L1_GOVERNANCE_FILES,
+      project: L1_PROJECT_FILES,
+      dirs: L1_OPERATIONAL_DIRS,
+    };
+  }
+  return {
+    governance: GOVERNANCE_FILES,
+    project: PROJECT_FILES,
+    dirs: OPERATIONAL_DIRS,
+  };
+}
 
 export const CHECKED_FRONTMATTER_KEYS = new Set([
   "orchestrator",
@@ -97,6 +159,7 @@ export const SCOPED_RULE_MAX_LINES = 50;
 export const SCOPED_RULE_MAX_BULLETS = 15;
 export const COLD_START_MAX_TOKENS = 2000;
 export const SERVICE_MAX_LOC = 500;
+export const COMPACT_SERVICE_MAX_LOC = 250;
 export const SVELTE_MAX_LOC = 400;
 
 export const PACKAGE_ROOT = resolve(import.meta.dir, "../..");

@@ -15,6 +15,8 @@ inputs_required:
 write_permissions:
   - ./src/routes/**/*.svelte
   - ./src/lib/components/**
+  - ./frontend/src/**/*.svelte
+  - ./frontend/src/lib/components/**
   - ./modules/*/client.ts
   - ./modules/*/ui/**
 forbidden_writes:

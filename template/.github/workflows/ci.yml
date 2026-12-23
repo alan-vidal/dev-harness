@@ -28,7 +28,12 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Verify harness architecture & AST rules
-        run: bunx dev-harness check --arch --strict
+        run: |
+          if [ -x ./node_modules/.bin/dev-harness ]; then
+            ./node_modules/.bin/dev-harness check --arch --strict
+          else
+            bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} check --arch --strict
+          fi
 
       - name: Audit dependencies
         run: bun audit --audit-level=high

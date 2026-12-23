@@ -5,9 +5,15 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-23
 
 ### Added
+- Day-2 copilot & scalability upgrades (Blocks A–C):
+  - Lightweight L1 install profile (`dev-harness install --level l1`) omitting L2/L3-only contracts and DB/Valkey rules with profile-aware `check`.
+  - Incremental brownfield & fast pre-commit mode (`dev-harness check --arch --changed`), plus `dev-harness scaffold --gate2b` (minimal Day-0 `env`, `logger`, `app-error`, `pg-error`, `auth/context`, `hooks.server.ts`) and automatic Gate 2B static checks.
+  - Compact Module mode in `ARCHITECTURE.md` (4-file CRUD layout expanding to `domain/application/infrastructure` at `> 250 LOC`).
+  - O(1) cold-start `AGENT_STATE.md` (module DAG owned exclusively by `.agents/repo_map.md` to scale past 100+ modules).
+  - Full Level 3 coverage (`frontend/src/**`, `cmd/**/*.go`, Go `fmt.Sprintf` SQLi, `go`/`golangci-lint` in `doctor`, `SA3_DESIGN` `frontend/src/**`), Astro `src/pages/**` route discovery, Svelte `<style>` layout-thrash AST rule, compile-time `import type` allowance on barrels, untracked file + `--module <slug>` enforcement in `verify-diff`, automatic deprecated governance cleanup on `update` (`.harness/rules/sgconfig.yml`), and pinned `dev-harness#v<version>` / local binary hooks & CI templates.
 - Governance audit remediation (Waves 1–3): pinned SHA-40 GitHub Actions + `permissions: contents: read` + pre-release verification gate in `release.yml`, pinned SemVer/SHA `dev-harness update --ref`, `.gitleaks.toml`, `SECURITY.md`, `CONTRIBUTING.md`, `tsconfig.json`, `biome.json`, and `bun.lock`.
 - Shift-left template deliverables deployed by `dev-harness install` (preserved on `update`): `.gitignore` (auto-merged if present), `lefthook.yml`, `.github/workflows/ci.yml`, and `.github/CODEOWNERS`.
 - New `dev-harness verify-diff --agent <ID>` command enforcing sub-agent `write_permissions`/`forbidden_writes` and blocking unapproved destructive SQL (`DROP`/`TRUNCATE`) and sensitive auth/infra edits (`--approved-escalation`).

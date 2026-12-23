@@ -61,6 +61,17 @@ modules/<domain>/
 
 *(In Level 3 Go, `modules/<domain>/` maps to `internal/modules/<domain>/` with exported package functions at the module root.)*
 
+### Compact Module Mode (Anti-Overengineering for Simple CRUDs)
+For simple CRUD, catalog, or read-model modules with **zero complex state machines or rich domain invariants**, keep code flat and easy to debug using **4 files**:
+```text
+modules/<simple-domain>/
+├── index.ts      # [PUBLIC — SERVER ONLY] Commands, Queries, Batch getByIds
+├── client.ts     # [PUBLIC — CLIENT SAFE] DTOs, Zod schemas, pure helpers
+├── schema.ts     # [PRIVATE] Drizzle table definition + B-Tree FK indexes + timestamps
+└── service.ts    # [PRIVATE] CRUD + requirePermission + guarded() (expand to domain/application/infrastructure once > 250 LOC)
+```
+Compact modules obey the exact same split-barrel, RBAC, Zod, error taxonomy, and DAG rules. Proactively promote to the full 6-folder anatomy once `service.ts > 250 LOC` or rich domain invariants emerge.
+
 ### Macro & Micro Dependency Rules (Verified by `dev-harness check --arch`)
 1. **Macro:** `Presentation -> Edge/Controllers -> Modules (Server Facade) -> Shared`
 2. **Micro (inside `modules/<domain>/`):**

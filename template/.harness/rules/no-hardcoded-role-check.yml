@@ -6,6 +6,7 @@ files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
   - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
 ignores:
   - "modules/core/domain/rbac.ts"
   - "**/*.test.ts"
