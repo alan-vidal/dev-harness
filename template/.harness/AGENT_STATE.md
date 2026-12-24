@@ -34,6 +34,6 @@ active_artifacts:
 - **L3 Append-By-File ADRs (zero conflicts):** `./.harness/memory/decisions/` (1 file per ADR; legacy archive in `DECISIONS.md`)
 - **L3 Append-By-File Lessons (zero conflicts):** `./.harness/memory/lessons/` (aggregated by `dev-harness learn`; legacy `lessons.jsonl` supported)
 - **L3 Audit Trail of Escalations:** `./.harness/memory/escalations/` (written by `verify-diff --approved-escalation <TICKET-ID>`)
-- **L3 Golden File Exemplars:** `./.harness/memory/EXEMPLARS.md`
+- **L3 Golden File Exemplars (append-by-file):** `./.harness/memory/exemplars/` (legacy `EXEMPLARS.md` supported)
 - **L3 Domain Knowledge Wiki (On-Demand):** `./docs/wiki/index.md` (`dev-harness map --wiki`)
 - **Scoped Layer Rules:** `./.harness/memory/rules/{domain,persistence,ui,iam}.md`

@@ -1,0 +1,12 @@
+id: no-unbounded-promise-all-map
+language: typescript
+severity: error
+message: "Unbounded Promise.all(items.map(...)) risks DB pool exhaustion under high load. Use batch SQL (getByIds) or bounded concurrency (<= Math.floor(pool.max / 2))."
+files:
+  - "modules/*/infrastructure/**/*.ts"
+  - "modules/*/application/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  pattern: Promise.all($ARR.map($$$ARGS))

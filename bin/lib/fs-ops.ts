@@ -2,6 +2,7 @@ import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readAgentStateMeta } from "./frontmatter.ts";
 import { resolveUpdateTemplateDir } from "./git-ref.ts";
+import { L1_SLIM_AGENT_STATE_MD, L1_SLIM_AGENTS_MD } from "./l1-templates.ts";
 import {
   type IdeTarget,
   parseIdeList,
@@ -99,12 +100,12 @@ export async function runInstall(
   }
   const shimHashes = await writeIdeShims(targetRoot, ides, { overwrite: false });
   if (level === "l1") {
+    await Bun.write(join(targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
     const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
-    const stateText = (await Bun.file(statePath).text()).replace(
-      'stack_level: "[uninitialized | L1 | L2 | L3]"',
-      'stack_level: "L1"',
-    );
-    await Bun.write(statePath, stateText);
+    const existingState = await Bun.file(statePath).text();
+    if (existingState.includes('stack_level: "[uninitialized | L1 | L2 | L3]"')) {
+      await Bun.write(statePath, L1_SLIM_AGENT_STATE_MD);
+    }
   }
   if (await ensureMandatoryGitignoreEntries(targetRoot)) {
     console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");
@@ -188,6 +189,9 @@ async function finalizeUpdate(params: {
     else preserved += 1;
   }
   if (!params.dryRun) {
+    if (params.level === "l1") {
+      await Bun.write(join(params.targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
+    }
     for (const dir of params.dirs) await mkdir(join(params.targetRoot, dir), { recursive: true });
     for (const note of await runVersionMigrations(params.targetRoot)) console.log(`  [M] ${note}`);
     await writeLockfile(params.targetRoot, {
