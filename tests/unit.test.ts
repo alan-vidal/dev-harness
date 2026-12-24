@@ -361,7 +361,7 @@ describe("dev-harness core runtime, AST rules & security unit tests", () => {
 
     const res = await generateHarnessMap(dir, { now: new Date("2026-12-23T00:00:00Z") });
     expect(res.tokens).toBeLessThanOrEqual(700);
-    expect(res.subagents).toBe(6);
+    expect(res.subagents).toBe(7);
     expect(res.rules).toBeGreaterThanOrEqual(20);
 
     const mapText = await Bun.file(res.outputPath).text();

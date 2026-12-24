@@ -21,6 +21,7 @@ import { pathExists } from "./fs-ops.ts";
 import { verifyGovernanceIntegrity } from "./lifecycle.ts";
 import { COLD_START_MAX_TOKENS, getFilesForLevel, type InstallLevel } from "./manifest.ts";
 import { checkGate2BFoundations } from "./scan-sql-secrets.ts";
+import { auditInstalledSkills } from "./skill-audit.ts";
 import { checkTransitiveLicenses } from "./supply-chain.ts";
 import { readGitChangedAndUntrackedFiles } from "./verify-diff.ts";
 
@@ -171,6 +172,23 @@ async function runMemoryAndWikiChecks(
       wiki.issues,
       failures,
     );
+  }
+  if (await pathExists(join(targetRoot, ".agents/skills"))) {
+    const skillAudit = await auditInstalledSkills(targetRoot);
+    if (skillAudit.skills.length > 0) {
+      reportSection(
+        "Installed skills security gate (.agents/skills/)",
+        `${skillAudit.skills.length} skill(s) scanned, 0 critical security blockers`,
+        skillAudit.blockers,
+        failures,
+      );
+      if (skillAudit.warnings.length > 0) {
+        console.log(
+          `  [WARN] Installed skill admission & friction advisories (${skillAudit.warnings.length} item(s))`,
+        );
+        for (const warn of skillAudit.warnings) console.log(`         - ${warn}`);
+      }
+    }
   }
 }
 

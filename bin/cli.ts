@@ -10,6 +10,7 @@ import { parseIdeList, runUninstall } from "./lib/lifecycle.ts";
 import { type InstallLevel, readManifest } from "./lib/manifest.ts";
 import { runMap } from "./lib/map.ts";
 import { runScaffoldGate2B } from "./lib/scaffold.ts";
+import { runSkillAudit, type SkillApprovalStatus } from "./lib/skill-audit.ts";
 import { runGenerateSbom } from "./lib/supply-chain.ts";
 import { runVerifyDiff } from "./lib/verify-diff.ts";
 import {
@@ -36,6 +37,7 @@ Commands:
   sbom [dir] [--out <path>]                                           Generate offline CycloneDX 1.5 SBOM JSON
   map [dir] [--wiki] [--harness] [--self] [--scope <slug>]            Generate .agents/repo_map.md & L3 .agents/harness_map.md jump index
   doctor [dir] [--strict]                                             Zero-token environment preflight (Bun, git, linter, ast-grep)
+  skill-audit [dir] [--path <path>] [--approve <slug>] [--status approved|adapted|quarantined]  Audit external skills & manage SHA-256 adapters
   learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
   scaffold --gate2b [dir] [--level ts|go] [--force]                   Generate Day-0 L2 (TS) or L3 (Go) foundations (logger, errors, resilience, shutdown)
   verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
@@ -76,6 +78,13 @@ function parseScaffoldLevel(raw: string | undefined): "ts" | "go" {
   throw new Error(`Invalid scaffold --level '${raw}'. Expected ts, l2, go, or l3.`);
 }
 
+function parseSkillStatus(raw: string | undefined): SkillApprovalStatus | undefined {
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === "approved" || lower === "adapted" || lower === "quarantined") return lower;
+  throw new Error(`Invalid --status '${raw}'. Expected approved, adapted, or quarantined.`);
+}
+
 function parseModulesFlag(args: string[]): string[] | undefined {
   const raw = getFlagValue(args, "--modules") ?? getFlagValue(args, "--module");
   if (!raw) return undefined;
@@ -95,6 +104,9 @@ function resolveTargetDir(args: string[], command: string): string {
     "--level",
     "--ides",
     "--set",
+    "--path",
+    "--approve",
+    "--status",
     "--out",
     "--scope",
     "--approved-escalation",
@@ -250,6 +262,12 @@ async function dispatch(
       });
     case "doctor":
       return runDoctor(target, version, { strict: args.includes("--strict") });
+    case "skill-audit":
+      return runSkillAudit(target, {
+        targetPath: getFlagValue(args, "--path"),
+        approveSlug: getFlagValue(args, "--approve"),
+        status: parseSkillStatus(getFlagValue(args, "--status")),
+      });
     case "learn":
       return runLearn(target, { prune: args.includes("--prune") });
     case "scaffold":

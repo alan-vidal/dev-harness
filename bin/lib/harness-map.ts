@@ -46,9 +46,11 @@ function compactPath(raw: string): string {
     .replace(/^\.agents\//, ".ag/")
     .replace("design-reports/inspector_report.md", "inspector.md")
     .replace("qa-reports/{{TARGET_SCOPE}}_audit_report.md", "qa/*_audit.md")
+    .replace("qa-reports/skill_{{SKILL}}_audit.md", "qa/skill_*.md")
     .replace("design/proposal_{{LENS}}.md", "design/prop_<l>.md")
     .replaceAll("{{TARGET_SCOPE}}", "*")
     .replaceAll("{{MODULE}}", "<m>")
+    .replaceAll("{{SKILL}}", "<s>")
     .replaceAll("{{LENS}}", "<l>")
     .replace(/\/\*\*$/, "");
 }
@@ -127,7 +129,7 @@ async function collectContractRows(
       : sections;
     count += filtered.length;
     const label = rel.replace(/^\.harness\/contracts\//, "c/").replace(/^\.harness\//, ".h/");
-    const compact = filtered.map((s) => `${s.shortTitle}:${s.startLine}-${s.endLine}`).join(", ");
+    const compact = filtered.map((s) => `${s.shortTitle}:${s.startLine}-${s.endLine}`).join(",");
     rows.push(`|${label}|${compact || "-"}|`);
   }
   return { rows, count };
@@ -161,7 +163,7 @@ async function collectSensorLines(
   }
   const lines = [...grouped.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, ids]) => `- \`${key}\`: ${ids.join(", ")}`);
+    .map(([key, ids]) => `- \`${key}\`: ${ids.join(",")}`);
 
   const scoped: string[] = [];
   for (const rel of await listSortedGlob(".harness/memory/rules/*.md", harnessRoot)) {
@@ -213,8 +215,8 @@ export async function generateHarnessMap(
 
   const md = [
     `# Harness Map (\`.agents/harness_map.md\`, ${now.toISOString().slice(0, 10)})`,
-    "> L3 on-demand (`0` cold-start). **USE:** line jumps (`FAST`/`MODULE`), pre-edit sensor/perm triage, harness maintenance.",
-    "> **SKIP:** cold-start, modules (`repo_map.md`), `BOOTSTRAP` G1-3, known lines. `.h/`=`.harness/`, `c/`=`.h/contracts/`; all deny `AGENTS,DESIGN,.h/**`.",
+    "> L3 on-demand (`0` cold-start). **USE:** line jumps (`FAST`/`MODULE`), sensor/perm triage, maintenance. **SKIP:** cold-start, `repo_map`, `BOOTSTRAP` G1-3, known lines.",
+    "> `.h/`=`.harness/`, `c/`=`.h/contracts/`; all deny `AGENTS,DESIGN,.h/**`.",
     "",
     "## 1. Contracts (`Topic:Start-End`)",
     "|File|Sections|",
@@ -222,11 +224,11 @@ export async function generateHarnessMap(
     ...(contracts.rows.length > 0 ? contracts.rows : ["|*(none)*|-|"]),
     "",
     "## 2. Sub-Agents & Perms",
-    "|SA|Ph/Tier|Write|Extra Deny|Refs|",
+    "|SA|Ph/Tier|Write|Deny|Refs|",
     "|---|---|---|---|---|",
     ...(prompts.length > 0 ? prompts : ["|*(none)*|-|-|-|-|"]),
     "",
-    `## 3. Sensors (${sensors.ruleCount} ast-grep, c=cmd fe=fe i=internal m=mod sh=shared s=src)`,
+    `## 3. Sensors (${sensors.ruleCount} ast-grep: c=cmd fe=fe i=int m=mod sh=sh s=src)`,
     ...(sensors.lines.length > 0 ? sensors.lines : ["- *(none)*"]),
     ...metaLines,
     "",
