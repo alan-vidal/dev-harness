@@ -1,0 +1,12 @@
+id: go-no-fmt-print
+language: go
+severity: error
+message: "Avoid fmt.Print/Println/Printf in production Go code (prevents PII/prompt stdout leaks). Use structured log/slog via internal/shared/logger."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: call_expression
+  regex: "^fmt\\.Print(?:ln|f)?\\s*\\("

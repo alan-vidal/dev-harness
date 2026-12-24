@@ -1,0 +1,15 @@
+id: go-no-unscoped-goroutine
+language: go
+severity: error
+message: "Unscoped goroutine without context.Context risks goroutine leaks on shutdown. Propagate ctx and respect ctx.Done()."
+files:
+  - "internal/modules/**/*.go"
+  - "internal/workers/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: go_statement
+  not:
+    has:
+      stopBy: end
+      regex: "\\bctx\\b"

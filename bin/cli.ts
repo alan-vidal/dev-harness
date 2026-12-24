@@ -24,10 +24,10 @@ Commands:
   uninstall [dir] [--dry-run] [--include-memory]                      Remove tracked harness files safely via manifest.lock.json
   check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses]  Validate SHA-256 integrity, arch, AST & OSS licenses
   sbom [dir] [--out <path>]                                           Generate offline CycloneDX 1.5 SBOM JSON
-  map [dir] [--wiki] [--harness] [--self]                             Generate .agents/repo_map.md & L3 .agents/harness_map.md jump index
+  map [dir] [--wiki] [--harness] [--self] [--scope <slug>]            Generate .agents/repo_map.md & L3 .agents/harness_map.md jump index
   doctor [dir] [--strict]                                             Zero-token environment preflight (Bun, git, linter, ast-grep)
   learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
-  scaffold --gate2b [dir] [--force]                                   Generate Day-0 L2 foundations (ALS, errors, resilience, shutdown, SA2, k6)
+  scaffold --gate2b [dir] [--level ts|go] [--force]                   Generate Day-0 L2 (TS) or L3 (Go) foundations (logger, errors, resilience, shutdown)
   verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
   --version, -v                                                       Show CLI version
   --help, -h                                                          Show this help message
@@ -49,6 +49,14 @@ function parseLevel(raw: string | undefined): InstallLevel | undefined {
   throw new Error(`Invalid --level '${raw}'. Expected l1, l2, l3, or full.`);
 }
 
+function parseScaffoldLevel(raw: string | undefined): "ts" | "go" {
+  if (!raw) return "ts";
+  const lower = raw.toLowerCase();
+  if (lower === "go" || lower === "l3") return "go";
+  if (lower === "ts" || lower === "l2" || lower === "full") return "ts";
+  throw new Error(`Invalid scaffold --level '${raw}'. Expected ts, l2, go, or l3.`);
+}
+
 function parseModulesFlag(args: string[]): string[] | undefined {
   const raw = getFlagValue(args, "--modules") ?? getFlagValue(args, "--module");
   if (!raw) return undefined;
@@ -68,6 +76,7 @@ function resolveTargetDir(args: string[], command: string): string {
     "--level",
     "--ides",
     "--out",
+    "--scope",
     "--approved-escalation",
     "--reason",
   ]);
@@ -162,6 +171,7 @@ async function dispatch(
         wiki: args.includes("--wiki"),
         harnessOnly: args.includes("--harness"),
         selfMode: args.includes("--self"),
+        scope: getFlagValue(args, "--scope"),
       });
     case "doctor":
       return runDoctor(target, version, { strict: args.includes("--strict") });
@@ -172,7 +182,10 @@ async function dispatch(
         console.error("Error: scaffold currently supports `--gate2b`");
         return 1;
       }
-      return runScaffoldGate2B(target, { force: args.includes("--force") });
+      return runScaffoldGate2B(target, {
+        force: args.includes("--force"),
+        level: parseScaffoldLevel(getFlagValue(args, "--level")),
+      });
     case "verify-diff":
       return dispatchVerifyDiff(args);
     default:
