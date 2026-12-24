@@ -5,6 +5,18 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-24
+
+### Added
+- **1-Command Interactive Setup (`init` / `install`):**
+  - Added `init` alias for `install` and a zero-dependency native Bun TTY wizard (`bin/lib/wizard.ts`) allowing developers to choose stack level (`L1`, `L2`, `L3`), optional IDE discovery shims (`1–5`, `all`, or `Enter` to skip), and optional Day-0 Gate 2B scaffolding (`ts` or `go`), then automatically running `map` and `doctor` in a single step (`bunx github:alan-vidal/dev-harness init`).
+  - Added `--yes` / `-y` and `--scaffold` flags for non-interactive CI/scripted setup, and propagated `--level l2`/`l3` directly into `.harness/AGENT_STATE.md` (`stack_level`).
+- **Post-Install IDE Shim Manager (`dev-harness ides`):**
+  - Added `bin/lib/ides.ts` (`dev-harness ides [dir] [claude,gemini,copilot,cursor,windsurf|all|none]`, interactive menu in TTY when omitted) to add, switch, or remove IDE shims anytime after install while cleanly updating `.harness/manifest.lock.json` SHA-256 checksums.
+
+### Changed
+- Simplified `README.md` Quick Start and everyday recipes to use unpinned latest (`bunx github:alan-vidal/dev-harness init`) by default, reserving `#vX.Y.Z` for explicit version pinning while keeping deployed `lefthook.yml` and CI workflows auto-pinned to `v{{HARNESS_VERSION}}`.
+
 ## [1.2.1] - 2026-12-23
 
 ### Changed
