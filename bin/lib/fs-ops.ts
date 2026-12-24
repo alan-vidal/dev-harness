@@ -22,6 +22,7 @@ import { type InstallLevel, loadTemplateManifest, TEMPLATE_DIR } from "./manifes
 
 export interface InstallOptions {
   level?: InstallLevel;
+  stackLevel?: "L1" | "L2" | "L3";
   ides?: IdeTarget[];
 }
 
@@ -99,13 +100,20 @@ export async function runInstall(
     }
   }
   const shimHashes = await writeIdeShims(targetRoot, ides, { overwrite: false });
+  const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
   if (level === "l1") {
     await Bun.write(join(targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
-    const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
     const existingState = await Bun.file(statePath).text();
     if (existingState.includes('stack_level: "[uninitialized | L1 | L2 | L3]"')) {
       await Bun.write(statePath, L1_SLIM_AGENT_STATE_MD);
     }
+  } else if (options.stackLevel && (await Bun.file(statePath).exists())) {
+    const existingState = await Bun.file(statePath).text();
+    const updatedState = existingState.replace(
+      'stack_level: "[uninitialized | L1 | L2 | L3]"',
+      `stack_level: "${options.stackLevel}"`,
+    );
+    await Bun.write(statePath, updatedState);
   }
   if (await ensureMandatoryGitignoreEntries(targetRoot)) {
     console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");

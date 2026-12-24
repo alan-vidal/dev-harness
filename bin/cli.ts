@@ -3,7 +3,8 @@
 import { resolve } from "node:path";
 import { runCheck } from "./lib/check.ts";
 import { runDoctor } from "./lib/doctor.ts";
-import { runInstall, runUpdate } from "./lib/fs-ops.ts";
+import { pathExists, runInstall, runUpdate } from "./lib/fs-ops.ts";
+import { runIdes } from "./lib/ides.ts";
 import { runLearn } from "./lib/learn.ts";
 import { parseIdeList, runUninstall } from "./lib/lifecycle.ts";
 import { type InstallLevel, readManifest } from "./lib/manifest.ts";
@@ -11,15 +12,24 @@ import { runMap } from "./lib/map.ts";
 import { runScaffoldGate2B } from "./lib/scaffold.ts";
 import { runGenerateSbom } from "./lib/supply-chain.ts";
 import { runVerifyDiff } from "./lib/verify-diff.ts";
+import {
+  isInteractiveTerminal,
+  promptInstallWizard,
+  type SelectedStackLevel,
+} from "./lib/wizard.ts";
 
 function printHelp(version: string): void {
   console.log(`dev-harness v${version} (Bun-exclusive CLI)
+
+Quick Start (1 command — latest version, interactive wizard):
+  bunx github:alan-vidal/dev-harness init
 
 Usage:
   bunx github:alan-vidal/dev-harness <command> [options]
 
 Commands:
-  install [--level l1|full] [--ides claude,gemini,copilot|all|none]   Install governance, lockfile & IDE shims
+  init / install [dir] [--level l1|l2|l3|full] [--ides ...] [--yes]   Interactive 1-step setup (runs map + doctor; pin via #vX.Y.Z when needed)
+  ides [dir] [claude,gemini,copilot,cursor,windsurf|all|none]         Add, switch, or remove IDE shims anytime after install (interactive in TTY)
   update [--local] [--ref <tag|sha>] [--dry-run] [--ides ...]         Refresh governance, backup customizations, migrate & prune orphans
   uninstall [dir] [--dry-run] [--include-memory]                      Remove tracked harness files safely via manifest.lock.json
   check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses]  Validate SHA-256 integrity, arch, AST & OSS licenses
@@ -49,6 +59,15 @@ function parseLevel(raw: string | undefined): InstallLevel | undefined {
   throw new Error(`Invalid --level '${raw}'. Expected l1, l2, l3, or full.`);
 }
 
+function parseStackLevelHint(raw: string | undefined): SelectedStackLevel | undefined {
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === "l1") return "L1";
+  if (lower === "l2") return "L2";
+  if (lower === "l3") return "L3";
+  return undefined;
+}
+
 function parseScaffoldLevel(raw: string | undefined): "ts" | "go" {
   if (!raw) return "ts";
   const lower = raw.toLowerCase();
@@ -75,6 +94,7 @@ function resolveTargetDir(args: string[], command: string): string {
     "--modules",
     "--level",
     "--ides",
+    "--set",
     "--out",
     "--scope",
     "--approved-escalation",
@@ -112,21 +132,76 @@ async function dispatchVerifyDiff(args: string[]): Promise<number> {
   });
 }
 
+async function dispatchInstallOrInit(
+  command: "init" | "install",
+  args: string[],
+  version: string,
+): Promise<number> {
+  const target = resolveTargetDir(args, command);
+  const rawLevel = getFlagValue(args, "--level");
+  const idesFlag = getFlagValue(args, "--ides");
+  const nonInteractive =
+    args.includes("--yes") ||
+    args.includes("-y") ||
+    rawLevel !== undefined ||
+    idesFlag !== undefined ||
+    !isInteractiveTerminal();
+
+  let level = parseLevel(rawLevel);
+  let stackLevel = parseStackLevelHint(rawLevel);
+  let ides = idesFlag !== undefined ? parseIdeList(idesFlag) : undefined;
+  let runScaffold = args.includes("--scaffold");
+
+  if (!nonInteractive) {
+    const wizard = await promptInstallWizard();
+    level = wizard.installLevel;
+    stackLevel = wizard.stackLevel;
+    ides = wizard.ides;
+    runScaffold = wizard.runScaffold;
+  }
+
+  await runInstall(target, version, { level, stackLevel, ides });
+  if (runScaffold) {
+    console.log("");
+    await runScaffoldGate2B(target, { level: stackLevel === "L3" ? "go" : "ts" });
+  }
+  if (command === "init" || !nonInteractive) {
+    console.log("");
+    await runMap(target);
+    console.log("");
+    await runDoctor(target, version, { strict: false });
+  }
+  return 0;
+}
+
+async function dispatchIdes(args: string[]): Promise<number> {
+  const explicit = getFlagValue(args, "--set") ?? getFlagValue(args, "--ides");
+  if (explicit !== undefined) {
+    return runIdes(resolveTargetDir(args, "ides"), { selection: explicit });
+  }
+  const positionals = args.slice(1).filter((a) => !a.startsWith("-"));
+  if (positionals.length >= 2) {
+    return runIdes(resolve(process.cwd(), positionals[0] ?? "."), { selection: positionals[1] });
+  }
+  const first = positionals[0];
+  if (!first) return runIdes(process.cwd());
+  const maybeDir = resolve(process.cwd(), first);
+  if (await pathExists(maybeDir)) return runIdes(maybeDir);
+  return runIdes(process.cwd(), { selection: first });
+}
+
 async function dispatchLifecycle(
   command: string,
   args: string[],
   version: string,
   repoUrl: string,
 ): Promise<number | null> {
+  if (command === "init" || command === "install") {
+    return dispatchInstallOrInit(command, args, version);
+  }
+  if (command === "ides") return dispatchIdes(args);
   const target = resolveTargetDir(args, command);
   const idesFlag = getFlagValue(args, "--ides");
-  if (command === "install") {
-    await runInstall(target, version, {
-      level: parseLevel(getFlagValue(args, "--level")),
-      ides: idesFlag !== undefined ? parseIdeList(idesFlag) : undefined,
-    });
-    return 0;
-  }
   if (command === "update") {
     await runUpdate(target, version, repoUrl, {
       forceLocal: args.includes("--local"),
