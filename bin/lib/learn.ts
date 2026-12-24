@@ -30,7 +30,7 @@ function hasStringField(obj: object, key: string): boolean {
   return key in obj && typeof Reflect.get(obj, key) === "string";
 }
 
-function isLessonRecord(value: unknown): value is LessonRecord {
+export function isLessonRecord(value: unknown): value is LessonRecord {
   if (typeof value !== "object" || value === null) return false;
   return (
     hasStringField(value, "id") &&

@@ -6,6 +6,7 @@ import { checkPackageScriptsSafety } from "./supply-chain.ts";
 export interface ArchScanOptions {
   changedFiles?: Set<string>;
   multitenancy?: boolean;
+  i18nEnabled?: boolean;
 }
 
 const SECRET_SCAN_PATTERNS = [
@@ -58,6 +59,7 @@ export async function checkArchitectureBoundaries(
     targetRoot,
     changedFiles: options.changedFiles,
     multitenancy: Boolean(options.multitenancy),
+    i18nEnabled: Boolean(options.i18nEnabled),
     graph,
     issues,
     warnings,

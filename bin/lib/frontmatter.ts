@@ -11,6 +11,7 @@ export interface AgentStateMeta {
   stackLevel: "L1" | "L2" | "L3" | "uninitialized";
   installLevel: InstallLevel;
   multitenancy: boolean;
+  i18nEnabled: boolean;
 }
 
 function stripYamlValue(raw: string): string {
@@ -139,6 +140,7 @@ export async function readAgentStateMeta(targetRoot: string): Promise<AgentState
       stackLevel: "uninitialized",
       installLevel: "full",
       multitenancy: false,
+      i18nEnabled: false,
     };
   }
   const text = await stateFile.text();
@@ -150,5 +152,6 @@ export async function readAgentStateMeta(targetRoot: string): Promise<AgentState
     stackLevel,
     installLevel: stackLevel === "L1" ? "l1" : "full",
     multitenancy: /^multitenancy:\s*true\b/m.test(text),
+    i18nEnabled: /^i18n_enabled:\s*true\b/m.test(text),
   };
 }

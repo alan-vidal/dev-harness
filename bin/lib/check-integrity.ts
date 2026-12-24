@@ -1,6 +1,7 @@
 import { basename, join, relative, resolve } from "node:path";
 import { extractFrontmatterReferences, type FrontmatterReference } from "./frontmatter.ts";
 import { evaluateGitignoreDirectoryStatus, pathExists } from "./fs-ops.ts";
+import { isLessonRecord } from "./learn.ts";
 import {
   COLD_START_MAX_TOKENS,
   getFilesForLevel,
@@ -22,10 +23,6 @@ const L1_OPTIONAL_OMITTED_REFS = new Set([
   "DECISIONS.md",
   "EXEMPLARS.md",
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function shouldSkipReference(rawPath: string, level: InstallLevel): boolean {
   if (!rawPath || /^(?:none|true|false|null|~)\b/i.test(rawPath)) return true;
@@ -188,9 +185,9 @@ async function checkJsonlLessonsFile(targetRoot: string, issues: string[]): Prom
     if (!line) continue;
     try {
       const parsed: unknown = JSON.parse(line);
-      if (!isRecord(parsed) || typeof parsed.id !== "string" || typeof parsed.count !== "number") {
+      if (!isLessonRecord(parsed)) {
         issues.push(
-          `.harness/memory/lessons.jsonl:${i + 1}: missing required string 'id' or numeric 'count'`,
+          `.harness/memory/lessons.jsonl:${i + 1}: invalid lesson schema (requires id, layer, trigger, anti_pattern, pattern, count, status, promotion_target)`,
         );
       }
     } catch {
@@ -205,8 +202,10 @@ export async function checkLessonsInbox(targetRoot: string): Promise<string[]> {
   for (const relPath of await listSortedGlob(".harness/memory/lessons/*.json", targetRoot)) {
     try {
       const parsed: unknown = await Bun.file(join(targetRoot, relPath)).json();
-      if (!isRecord(parsed) || typeof parsed.id !== "string" || typeof parsed.count !== "number") {
-        issues.push(`${relPath}: missing required string 'id' or numeric 'count'`);
+      if (!isLessonRecord(parsed)) {
+        issues.push(
+          `${relPath}: invalid lesson schema (requires id, layer, trigger, anti_pattern, pattern, count, status, promotion_target)`,
+        );
       }
     } catch {
       issues.push(`${relPath}: malformed JSON lesson record`);

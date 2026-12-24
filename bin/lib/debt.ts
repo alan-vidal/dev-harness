@@ -1,11 +1,21 @@
 import { join, relative, resolve } from "node:path";
 import { pathExists } from "./fs-ops.ts";
 import { DECISIONS_SOFT_MAX_LINES, WIKI_STALE_DAYS } from "./manifest.ts";
+import { listSortedGlob } from "./scan-sql-secrets.ts";
+
+const DECISIONS_DIR_SOFT_MAX_FILES = 50;
 
 interface DebtBudgetSnapshot {
   updatedAt: string;
   archIssues: number;
   softWarnings: number;
+  astGrepIssues?: number;
+}
+
+export interface DebtMetrics {
+  archIssues: number;
+  softWarnings: number;
+  astGrepIssues?: number;
 }
 
 export interface DebtRatchetOptions {
@@ -26,18 +36,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isDebtBudgetSnapshot(value: unknown): value is DebtBudgetSnapshot {
+  const validAst =
+    value !== null &&
+    typeof value === "object" &&
+    (!("astGrepIssues" in value) ||
+      (typeof value.astGrepIssues === "number" && Number.isFinite(value.astGrepIssues)));
   return (
     isRecord(value) &&
     typeof value.updatedAt === "string" &&
     typeof value.archIssues === "number" &&
     Number.isFinite(value.archIssues) &&
     typeof value.softWarnings === "number" &&
-    Number.isFinite(value.softWarnings)
+    Number.isFinite(value.softWarnings) &&
+    validAst
   );
 }
 
 function parseFlagEntries(raw: unknown): FlagEntry[] | null {
-  if (!isRecord(raw) || !Array.isArray(raw.flags)) return null;
+  if (!isRecord(raw)) return null;
+  if (typeof raw.name === "string") {
+    return [
+      {
+        name: raw.name,
+        owner: typeof raw.owner === "string" ? raw.owner : undefined,
+        sunset_date: typeof raw.sunset_date === "string" ? raw.sunset_date : undefined,
+      },
+    ];
+  }
+  if (!Array.isArray(raw.flags)) return null;
   const entries: FlagEntry[] = [];
   for (const item of raw.flags) {
     if (!isRecord(item) || typeof item.name !== "string") return null;
@@ -57,27 +83,39 @@ function daysBetween(olderIso: string, newerIso: string): number {
   return Math.floor((t2 - t1) / 86_400_000);
 }
 
-export async function checkExemplarsIntegrity(targetRoot: string): Promise<string[]> {
-  const file = Bun.file(join(targetRoot, ".harness/memory/EXEMPLARS.md"));
-  if (!(await file.exists())) return [];
+async function auditExemplarFile(
+  targetRoot: string,
+  relPath: string,
+  issues: string[],
+): Promise<void> {
+  const file = Bun.file(join(targetRoot, relPath));
+  if (!(await file.exists())) return;
   const text = await file.text();
-  const issues: string[] = [];
 
   for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
-    if (!line.trim().startsWith("|")) continue;
-    const cols = line.split("|").map((c) => c.trim());
-    const refCell = cols[2] ?? "";
-    const candidate = refCell.match(/`([^`]+)`/)?.[1]?.trim();
+    let candidate: string | undefined;
+    if (line.trim().startsWith("|")) {
+      const cols = line.split("|").map((c) => c.trim());
+      candidate = (cols[2] ?? "").match(/`([^`]+)`/)?.[1]?.trim();
+    } else {
+      candidate = line.match(/^(?:path|file|pointer)\s*:\s*["'`]?([^"'`\s]+)["'`]?/i)?.[1]?.trim();
+    }
     if (!candidate || candidate.startsWith("[") || candidate.includes("<")) continue;
     if (!candidate.includes("/") && !candidate.includes(".")) continue;
     const resolved = resolve(targetRoot, candidate);
     if (relative(targetRoot, resolved).startsWith("..")) {
-      issues.push(`.harness/memory/EXEMPLARS.md: pointer '${candidate}' escapes project root`);
+      issues.push(`${relPath}: pointer '${candidate}' escapes project root`);
     } else if (!(await pathExists(resolved))) {
-      issues.push(
-        `.harness/memory/EXEMPLARS.md: stale golden pointer '${candidate}' (file does not exist)`,
-      );
+      issues.push(`${relPath}: stale golden pointer '${candidate}' (file does not exist)`);
     }
+  }
+}
+
+export async function checkExemplarsIntegrity(targetRoot: string): Promise<string[]> {
+  const issues: string[] = [];
+  await auditExemplarFile(targetRoot, ".harness/memory/EXEMPLARS.md", issues);
+  for (const rel of await listSortedGlob(".harness/memory/exemplars/*.md", targetRoot)) {
+    await auditExemplarFile(targetRoot, rel, issues);
   }
   return issues;
 }
@@ -99,32 +137,42 @@ async function checkDocSunsetDate(
   }
 }
 
+async function auditSingleFlagRegistryFile(
+  targetRoot: string,
+  relPath: string,
+  todayIso: string,
+  issues: string[],
+): Promise<void> {
+  const regFile = Bun.file(join(targetRoot, relPath));
+  if (!(await regFile.exists())) return;
+  try {
+    const flags = parseFlagEntries(await regFile.json());
+    if (!flags) {
+      issues.push(`${relPath}: invalid schema (expected { flags: [...] } or single flag object)`);
+      return;
+    }
+    for (const flag of flags) {
+      if (!flag.sunset_date || !ISO_DATE_RE.test(flag.sunset_date)) {
+        issues.push(`${relPath}: flag '${flag.name}' missing valid YYYY-MM-DD sunset_date`);
+      } else if (flag.sunset_date < todayIso) {
+        issues.push(
+          `${relPath}: zombie feature flag '${flag.name}' expired on ${flag.sunset_date}`,
+        );
+      }
+    }
+  } catch {
+    issues.push(`${relPath}: invalid JSON format`);
+  }
+}
+
 async function checkFlagRegistrySunsets(
   targetRoot: string,
   todayIso: string,
   issues: string[],
 ): Promise<void> {
-  const regFile = Bun.file(join(targetRoot, "shared/flags/registry.json"));
-  if (!(await regFile.exists())) return;
-  try {
-    const flags = parseFlagEntries(await regFile.json());
-    if (!flags) {
-      issues.push("shared/flags/registry.json: invalid schema (expected { flags: [...] })");
-      return;
-    }
-    for (const flag of flags) {
-      if (!flag.sunset_date || !ISO_DATE_RE.test(flag.sunset_date)) {
-        issues.push(
-          `shared/flags/registry.json: flag '${flag.name}' missing valid YYYY-MM-DD sunset_date`,
-        );
-      } else if (flag.sunset_date < todayIso) {
-        issues.push(
-          `shared/flags/registry.json: zombie feature flag '${flag.name}' expired on ${flag.sunset_date}`,
-        );
-      }
-    }
-  } catch {
-    issues.push("shared/flags/registry.json: invalid JSON format");
+  await auditSingleFlagRegistryFile(targetRoot, "shared/flags/registry.json", todayIso, issues);
+  for (const rel of await listSortedGlob("shared/flags/registry.d/*.json", targetRoot)) {
+    await auditSingleFlagRegistryFile(targetRoot, rel, todayIso, issues);
   }
 }
 
@@ -162,16 +210,21 @@ export async function checkHarnessVersionDrift(
 }
 
 async function checkUnprunedLessons(targetRoot: string): Promise<string | null> {
-  const lessonsFile = Bun.file(join(targetRoot, ".harness/memory/lessons.jsonl"));
-  if (!(await lessonsFile.exists())) return null;
   let promotedCount = 0;
-  for (const line of (await lessonsFile.text()).split("\n")) {
-    if (line.includes('"status":"promoted"') || line.includes('"status": "promoted"')) {
-      promotedCount += 1;
+  const lessonsFile = Bun.file(join(targetRoot, ".harness/memory/lessons.jsonl"));
+  if (await lessonsFile.exists()) {
+    for (const line of (await lessonsFile.text()).split("\n")) {
+      if (line.includes('"status":"promoted"') || line.includes('"status": "promoted"')) {
+        promotedCount += 1;
+      }
     }
   }
+  for (const rel of await listSortedGlob(".harness/memory/lessons/*.json", targetRoot)) {
+    const text = await Bun.file(join(targetRoot, rel)).text();
+    if (/"status"\s*:\s*"promoted"/.test(text)) promotedCount += 1;
+  }
   return promotedCount > 10
-    ? `.harness/memory/lessons.jsonl: ${promotedCount} promoted records unpruned (run 'dev-harness learn --prune')`
+    ? `.harness/memory/lessons/: ${promotedCount} promoted records unpruned (run 'dev-harness learn --prune')`
     : null;
 }
 
@@ -204,6 +257,12 @@ export async function checkMemoryFreshness(
       );
     }
   }
+  const decisionFiles = await listSortedGlob(".harness/memory/decisions/*.md", targetRoot);
+  if (decisionFiles.length > DECISIONS_DIR_SOFT_MAX_FILES) {
+    warnings.push(
+      `.harness/memory/decisions/: ${decisionFiles.length} ADR files exceeds ${DECISIONS_DIR_SOFT_MAX_FILES} (consolidate or archive superseded ADRs)`,
+    );
+  }
   const lessonsWarn = await checkUnprunedLessons(targetRoot);
   if (lessonsWarn) warnings.push(lessonsWarn);
   const wikiWarn = await checkStaleWikiArticles(targetRoot, todayIso);
@@ -212,10 +271,12 @@ export async function checkMemoryFreshness(
 }
 
 function compareDebtAgainstBudget(
-  current: { archIssues: number; softWarnings: number },
+  current: DebtMetrics,
   budget: DebtBudgetSnapshot,
 ): { issues: string[]; message: string } {
   const issues: string[] = [];
+  const currentAst = current.astGrepIssues ?? 0;
+  const budgetAst = budget.astGrepIssues ?? 0;
   if (current.archIssues > budget.archIssues) {
     issues.push(
       `Debt ratchet violated: archIssues increased from ${budget.archIssues} to ${current.archIssues} (fix new debt or tighten .harness/debt-budget.json)`,
@@ -226,19 +287,27 @@ function compareDebtAgainstBudget(
       `Debt ratchet violated: softWarnings increased from ${budget.softWarnings} to ${current.softWarnings}`,
     );
   }
+  if (currentAst > budgetAst) {
+    issues.push(
+      `Debt ratchet violated: astGrepIssues increased from ${budgetAst} to ${currentAst} (fix new AST violations)`,
+    );
+  }
   const improved =
-    current.archIssues < budget.archIssues || current.softWarnings < budget.softWarnings;
+    current.archIssues < budget.archIssues ||
+    current.softWarnings < budget.softWarnings ||
+    currentAst < budgetAst;
+  const stats = `${current.archIssues}/${budget.archIssues} issues, ${current.softWarnings}/${budget.softWarnings} warnings, ${currentAst}/${budgetAst} ast-grep`;
   return {
     issues,
     message: improved
-      ? `Debt reduced below budget (${current.archIssues}/${budget.archIssues} issues, ${current.softWarnings}/${budget.softWarnings} warnings) - run 'check --arch --snapshot-debt' to lock in gains`
-      : `within budget (${current.archIssues}/${budget.archIssues} issues, ${current.softWarnings}/${budget.softWarnings} warnings)`,
+      ? `Debt reduced below budget (${stats}) - run 'check --arch --snapshot-debt' to lock in gains`
+      : `within budget (${stats})`,
   };
 }
 
 export async function evaluateDebtRatchet(
   targetRoot: string,
-  current: { archIssues: number; softWarnings: number },
+  current: DebtMetrics,
   options: DebtRatchetOptions = {},
 ): Promise<{ issues: string[]; message: string | null }> {
   const budgetPath = join(targetRoot, ".harness/debt-budget.json");
@@ -249,11 +318,12 @@ export async function evaluateDebtRatchet(
       updatedAt: todayIso,
       archIssues: current.archIssues,
       softWarnings: current.softWarnings,
+      astGrepIssues: current.astGrepIssues ?? 0,
     };
     await Bun.write(budgetPath, `${JSON.stringify(snap, null, 2)}\n`);
     return {
       issues: [],
-      message: `Recorded .harness/debt-budget.json ceiling (archIssues=${snap.archIssues}, softWarnings=${snap.softWarnings})`,
+      message: `Recorded .harness/debt-budget.json ceiling (archIssues=${snap.archIssues}, softWarnings=${snap.softWarnings}, astGrepIssues=${snap.astGrepIssues}) - commit .harness/debt-budget.json before running 'verify-diff'`,
     };
   }
 
