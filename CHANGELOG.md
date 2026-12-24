@@ -5,6 +5,11 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-23
+
+### Changed
+- **Visual-First `README.md` Overhaul:** Rewrote `README.md` to reflect 100% of `v1.2.x` capabilities with 3 native GitHub Mermaid diagrams (5-lane triage decision tree, closed build/verification loops, and context economy + self-learning ladder), annotated manifest topology, L1/L2/L3 code anatomy, full CLI flag reference, empirically measured token economics (`~32,846` full template vs `1,770` L2/L3 cold-start / `519` L1 cold-start / `~909` surgical jump), stack swap guide, and honest applicability boundaries.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added
