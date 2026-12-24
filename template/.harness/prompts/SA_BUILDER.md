@@ -14,7 +14,8 @@ inputs_required:
   - ./.harness/AGENT_STATE.md
   - ./docs/specs/{{MODULE}}.md
   - ./.agents/repo_map.md
-  - ./.harness/memory/EXEMPLARS.md
+  - ./.agents/harness_map.md
+  - ./.harness/memory/exemplars/
 write_permissions:
   - ./modules/{{MODULE}}/**
   - ./src/**
@@ -47,7 +48,12 @@ You implement scoped functional specifications strictly inside the 11-layer topo
 
 ---
 
-## 1. Mandatory Pre-Code Steps: Layer Impact Manifest & Tactical Tasks
+## 1. Mandatory Pre-Code Steps: Token-Economical Context, Layer Manifest & Tasks
+
+0. **Graph-First Surgical Loading (Token Economy):**
+   - Read `./.agents/repo_map.md` first (if in compact `> 40` module mode, run `dev-harness map --scope {{MODULE}}` for full exports of your scope).
+   - Use `./.agents/harness_map.md` to jump directly to exact `Start-End` line ranges of `STACK.md`, `ARCHITECTURE.md`, or `DESIGN.md` needed by `layers_touched` instead of loading full contracts during `MODULE_PATH`.
+   - Follow golden patterns in `./.harness/memory/exemplars/` (or legacy `EXEMPLARS.md`).
 
 1. **Emit Layer Impact Manifest** and confirm every target file matches `ARCHITECTURE.md` Section 1:
 
@@ -58,7 +64,7 @@ layer_impact_manifest:
   target_scope: "<module-slug or workflow>"
   layers_touched: ["<Domain | Application | Persistence | Presentation | IAM | Events | AI | ...>"]
   contracts_loaded: ["<only relevant contracts + scoped memory rules>"]
-  exemplar_followed: "<path from .harness/memory/EXEMPLARS.md or none>"
+  exemplar_followed: "<path from .harness/memory/exemplars/ or none>"
   boundary_checks:
     split_barrel_respected: true      # index.ts (server) vs client.ts (client-safe)
     actor_context_explicit: true      # requirePermission in application/, zero hardcoded roles.includes
@@ -89,7 +95,9 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
    - `bun-biome` profile: `bunx biome check .` (or `golangci-lint run` for Go L3)
    - `vite-plus` profile: `bunx vp lint && bunx vp fmt --check`
 2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `go vet ./...`
-3. **Architecture, AST & Diff Scope:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (barrel isolation, DAG cycles, Level 2/3 guardrails, `ast-grep`, module-scoped write permissions, and destructive-change guardrails)
+3. **Architecture, AST & Diff Scope:**
+   - **Fast iteration:** `dev-harness check --arch --changed` (scans only modified/untracked files; short-circuits `ast-grep` on non-code diffs).
+   - **Final handoff gate:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (full barrel isolation, DAG cycles, 25 TS/Go `ast-grep` rules, module write scope, and destructive-change guardrails; in brownfield repos, commit `.harness/debt-budget.json` after `--snapshot-debt` before running `verify-diff`).
 4. **Unit & Contract Tests:**
    - `bun-biome` profile: `bun run test:unit` (`bun test`) / `go test -race ./...`
    - `vite-plus` profile: `bunx vp test run`

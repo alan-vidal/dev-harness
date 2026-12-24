@@ -5,6 +5,30 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-23
+
+### Added
+- **Wave 1 — Boundary Hardening & Brownfield Ratchet (`FR-01`, `FR-03`, `FR-08`, `FR-11`):**
+  - Included `astGrepIssues` (exact rule diagnostic count) inside `.harness/debt-budget.json` (`check --arch --snapshot-debt`, with explicit commit reminder before `verify-diff`) so brownfield repos with legacy `ast-grep` findings pass full CI while blocking any new AST regression.
+  - Added `./src/pages/**/*.astro`, `./src/layouts/**/*.astro`, and `./src/components/**` to `SA3_DESIGN.md` `write_permissions` for Level 1 Astro projects.
+  - Added static multi-tenant repository query isolation (`tenant_id`/`tenantId`/`withTenant`) and unbounded SQL `SELECT` (`LIMIT`/PK predicate) checks in `bin/lib/scan-ts-hygiene.ts`.
+  - Extended `checkMemoryFreshness` and `checkUnprunedLessons` in `bin/lib/debt.ts` to inspect append-by-file `.harness/memory/decisions/*.md` (>50 files) and `.harness/memory/lessons/*.json` (>10 promoted).
+  - Unified canonical 8-field lesson JSON schema validation between `check-integrity.ts` and `learn.ts` (`NR-01`) so `check` and `learn --prune` stay 100% aligned.
+- **Wave 2 — Scale, Multi-Dev Ergonomics & High-Load TS Guards (`FR-02`, `FR-04`, `FR-05`, `FR-06`, `FR-09`, `FR-10`):**
+  - Deployed slim L1 cold-start router (`bin/lib/l1-templates.ts`, `~515` tokens `<= 1,000`) on `install --level l1` / `update --level l1`, and recognized `vite-plus` declared in `package.json` (`bunx vp`) in `doctor --strict`.
+  - Added append-by-file support for `.harness/memory/exemplars/*.md` and `shared/flags/registry.d/*.json` alongside legacy `EXEMPLARS.md` / `shared/flags/registry.json` to eliminate parallel-PR merge conflicts.
+  - Added 3 high-load TypeScript `ast-grep` rules (`no-n-plus-one-loop-await.yml`, `no-server-global-mutable-cache.yml`, `no-unbounded-promise-all-map.yml`), webhook HMAC verification enforcement (`checkWebhookSecurity`), and conditional `i18n_enabled: true` UI literal detection (`checkI18nHygiene`) across `.svelte` and `.astro`.
+  - Added compact `repo_map.md` rendering (>40 modules `<= 900` tokens), `dev-harness map --scope <slug>`, and non-code short-circuiting for `ast-grep` under `check --changed`.
+- **Wave 3 — Go Level 3 Parity & Day-0 Resilience (`FR-07`):**
+  - Added 5 native Go `ast-grep` rules (`go-no-fmt-print.yml`, `go-no-default-http-client.yml`, `go-no-naked-listen-and-serve.yml`, `go-no-unscoped-goroutine.yml`, `go-no-sql-concat.yml`) — 25 total AST rules while keeping `.agents/harness_map.md <= 700` tokens.
+  - Expanded `bin/lib/scan-go.ts` to audit all `internal/**/*.go` (including `internal/workers/` and `internal/shared/`) and `cmd/**/*.go`.
+  - Added `dev-harness scaffold --gate2b --level go` (`bin/lib/scaffold-go.ts`) generating structured `log/slog` JSON logger, `AppError`, `RunWithGracefulShutdown` (`ReadHeaderTimeout` + `SIGTERM`), `CircuitBreaker`/`DoWithRetry`, and `.golangci.yml`.
+
+### Changed
+- **Sub-Agent Graph & Zero-Token CLI Optimization:**
+  - Wired `.agents/harness_map.md` line-range contract jumps and `dev-harness map --scope <slug>` directly into `SA_BUILDER.md` and `SA_AUDITOR.md`, and pruned mechanical AST-enforced items from `SA_AUDITOR.md` so `reasoning` tokens focus exclusively on semantic/business invariants.
+  - Wired `dev-harness scaffold --gate2b [--level ts|go]` into `AGENT.md` Phase 2B, `dev-harness doctor --strict` into Phase 0, fast `check --arch --changed` into `SA_BUILDER.md`'s inner loop (`--strict` at DoD), `check --licenses` + `sbom` into Pre-Prod Gate, and updated memory pointers to `.harness/memory/exemplars/` and `.harness/memory/lessons/<slug>-<id>.json`.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

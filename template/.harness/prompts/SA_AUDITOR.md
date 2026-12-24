@@ -12,6 +12,7 @@ immutable_contracts:
 inputs_required:
   - ./.harness/AGENT_STATE.md
   - ./.agents/repo_map.md
+  - ./.agents/harness_map.md
   - ./docs/STACK_ADJUSTMENT.md (if present)
 output_artifact: ./.agents/qa-reports/{{TARGET_SCOPE}}_audit_report.md
 write_permissions:
@@ -31,31 +32,24 @@ escalation_tag: "[ESCALATION_REQUIRED]"
 
 # Sub-Agent `SA_AUDITOR` — Read-Only Architectural & Security Reviewer (Phase 5)
 
-You run **in parallel with `SA_QA`** in a clean context with **zero write permissions**. Inspect ONLY the **delta (`git diff`)**, the deterministic output of `dev-harness check --arch`, and `./.agents/repo_map.md` (never dump the entire codebase).
+You run **in parallel with `SA_QA`** in a clean context with **zero write permissions**. Inspect ONLY the **delta (`git diff`)**, the deterministic output of `dev-harness check --arch --strict` + `verify-diff`, and `./.agents/repo_map.md` (run `dev-harness map --scope {{TARGET_SCOPE}}` if in compact `> 40` module mode). Use `./.agents/harness_map.md` to jump surgically to exact contract line ranges when verifying an edge rule (never load full contracts or dump the codebase).
 
 ---
 
-## 1. Mandatory Verification Checklist (Levels 2 & 3)
+## 1. Zero-Redundancy Semantic Audit Checklist (Levels 2 & 3)
 
-1. **Deterministic Sensor & Task Convergence:** Confirm `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER` exited `0` (zero deep imports, zero DAG cycles, zero `ast-grep` rule violations, zero unauthorized destructive/auth edits) and `./docs/specs/{{MODULE}}.tasks.md` (when applicable) has `status: "converged"` with zero open checkboxes.
-2. **11-Layer Boundaries (`ARCHITECTURE.md`):**
-   - `src/` contains zero SQL queries or domain invariants.
-   - `domain/` contains zero `infrastructure/`, ORM, HTTP, or `process.env` imports.
-   - Split barrels respected (`$modules/<d>` server-only vs. `$modules/<d>/client` client-safe; zero `.svelte` importing server barrels).
-3. **Data Isolation, Schema Hygiene & Performance:**
-   - 100% parameterized SQL; zero cross-module `JOIN`s or `FOREIGN KEY`s; zero `db:push` (all tables, views, `EXCLUDE` constraints in migrations).
-   - B-Tree index on every internal FK; `created_at`/`updated_at` + explicit lifecycle; `tenant_id` + RLS/scoped predicate on multi-tenant tables; reversible migration plan (*expand-and-contract*, zero unapproved `DROP`/`TRUNCATE`); `jsonb` (not `text`); `bigint` on append-only tables; single `schema_core.audit_logs` table with PII redaction.
-   - Local transactions only; pool fan-out `<= Math.floor(pool.max / 2)`; no N+1 loops calling facades (use batch `getByIds`).
-   - Caching safety: authenticated/PII routes return `Cache-Control: private, no-store`; cache keys use multi-tenant namespace (`v{n}:t:{tenantId}:m:{mod}:...`), TTL jitter, single-flight, and zero `KEYS *` / unbounded global maps.
-4. **IAM, Web Security, Errors, Events, Testability & AI:**
-   - Protected use cases enforce `requirePermission` (zero hardcoded `roles.includes(...)`); passwords use `Bun.password` (`argon2id`); zero hardcoded secret fallbacks.
-   - Edge security enforced: 4 security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`), explicit CORS allowlist, rate-limiting on auth/public routes, `HttpOnly`/`Secure`/`SameSite` cookies, CSRF (`Origin`), zero unsanitized `{@html}` (XSS), and real MIME *magic bytes* + size cap on uploads.
-   - `AppError` + `pg-error.ts` constraint mapping + `guarded()`/`runAction()`/`runApiHandler()`; zero empty `catch {}` or `console.*` in prod.
-   - `application/` services support optional repo DI and include DB-free unit tests alongside `domain/` tests.
-   - Cross-module side effects and webhooks use `shared/events/` or isolated adapters with idempotency.
-   - Any LLM/AI calls are isolated in `modules/ai/` (or `shared/ai/`) with Zod output validation, timeout, and fallback.
-5. **Code Quality Budgets (`STACK.md`):**
-   - English identifiers, ASCII-only English comments, cognitive complexity <= 15, soft ceilings (`<= 500 LOC` services, `<= 400 LOC` `.svelte`), Bun-only commands, atomic commit coherence.
+**Trust deterministic `0`-token sensors first:** Do NOT burn `reasoning` tokens re-checking mechanical rules already enforced by `dev-harness check --arch --strict` + 25 `ast-grep` rules (deep imports, cycles, split barrels, `console.*`, `empty catch`, `{@html}`, `sql.raw`, `KEYS *`, `N+1` loops, global `Map`, `Promise.all.map`, webhook HMAC presence, `tenant_id` in repo queries, `i18n` literals, Go `fmt.Print`/`http.Get`/`ListenAndServe`/unscoped goroutines). Focus strictly on **semantic invariants static analysis cannot prove**:
+
+1. **Gate & Convergence Evidence:** Confirm `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER` exited `0`, and `./docs/specs/{{MODULE}}.tasks.md` has `status: "converged"` with zero open checkboxes.
+2. **Domain Semantics & Authorization (IDOR / Business Invariants):**
+   - Verify `requirePermission` checks resource **ownership and tenant scope** (preventing IDOR, not merely role/permission presence).
+   - Verify business invariants live in `domain/` with zero hidden side effects, and state transitions are atomic and idempotent.
+3. **Database, RLS & Zero-Downtime Migration Semantics:**
+   - Confirm no cross-module `JOIN`s or `FOREIGN KEY`s, B-Tree indexes exist on internal FKs, multi-tenant tables enforce real PostgreSQL RLS policies, and schema changes follow reversible *expand-and-contract* with safe lock impact.
+   - Verify cache invalidation/versioning semantics, single-flight behavior, and `Cache-Control: private, no-store` on sensitive responses.
+4. **Resilience, Async Events, AI & Test Quality:**
+   - Verify cross-module side effects use outbox/events with idempotency keys, webhooks enforce replay protection + idempotency (beyond HMAC signature check), and AI calls validate output with Zod + graceful fallback.
+   - Verify `application/` unit tests use repository DI (zero DB), assert real observable behavior (no tautological mocks), and cover error paths (`AppError` + `pg-error.ts` mapping).
 
 ---
 
@@ -63,5 +57,5 @@ You run **in parallel with `SA_QA`** in a clean context with **zero write permis
 
 Return a structured report with:
 - **Verdict:** `PASS` | `FAIL`
-- **Blocking Findings:** `[ARCH-01]` `file:line` — violated contract rule + minimal fix instruction for `SA_BUILDER`.
-- **Self-Learning Candidates:** Any recurring anti-pattern worth logging to `./.harness/memory/lessons.jsonl` for future promotion to Biome / `ast-grep`.
+- **Blocking Findings:** `[ARCH-01]` `file:line` — violated semantic invariant + minimal fix instruction for `SA_BUILDER`.
+- **Self-Learning Candidates:** Any recurring anti-pattern worth logging as a 1-file JSON record under `./.harness/memory/lessons/<slug>-<id>.json` (`id`, `layer`, `trigger`, `anti_pattern`, `pattern`, `count`, `status`, `promotion_target`) for promotion via `dev-harness learn`.

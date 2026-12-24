@@ -34,7 +34,7 @@
 bunx github:alan-vidal/dev-harness install [--level l1|full] [--ides claude,gemini,copilot]
 
 # Refresh governance files from SemVer tag/SHA (supports --dry-run, backs up local edits, cleans orphans, migrates)
-bunx github:alan-vidal/dev-harness update [--ref v1.1.0] [--dry-run]
+bunx github:alan-vidal/dev-harness update [--ref v1.2.0] [--dry-run]
 
 # Safely remove all harness-tracked files via .harness/manifest.lock.json without touching business code
 bunx github:alan-vidal/dev-harness uninstall [--dry-run] [--include-memory]
@@ -45,8 +45,8 @@ bunx github:alan-vidal/dev-harness check --arch --strict [--changed] [--snapshot
 # Generate offline CycloneDX 1.5 SBOM JSON (zero external calls)
 bunx github:alan-vidal/dev-harness sbom [--out .agents/sbom.cdx.json]
 
-# Generate compact .agents/repo_map.md & L3 .agents/harness_map.md (--wiki, --harness, --self)
-bunx github:alan-vidal/dev-harness map [--wiki] [--harness] [--self]
+# Generate compact .agents/repo_map.md (--scope <slug> for >40 modules) & L3 .agents/harness_map.md (--wiki, --harness, --self)
+bunx github:alan-vidal/dev-harness map [--wiki] [--harness] [--self] [--scope <slug>]
 
 # Zero-token environment preflight (Bun, git, Biome, ast-grep, lefthook, Go L3, .env parity)
 bunx github:alan-vidal/dev-harness doctor --strict
@@ -54,8 +54,8 @@ bunx github:alan-vidal/dev-harness doctor --strict
 # Inspect .harness/memory/lessons/ & lessons.jsonl for promotion candidates and archive promoted lessons
 bunx github:alan-vidal/dev-harness learn [--prune]
 
-# Scaffold Day-0 Gate 2B foundations (ALS logger, Error.cause, wrappers, resilience/shutdown, SA2 visual-audit, k6, append-only audit SQL)
-bunx github:alan-vidal/dev-harness scaffold --gate2b
+# Scaffold Day-0 Gate 2B foundations (TS L2: ALS logger, wrappers, resilience, SA2, k6; Go L3: --level go)
+bunx github:alan-vidal/dev-harness scaffold --gate2b [--level ts|go]
 
 # Enforce sub-agent write_permissions, zero-downtime SQL, package.json scripts & auditable escalations
 bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <modA,modB> [--approved-escalation INC-123 --reason "..."]
@@ -75,9 +75,9 @@ bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --modules <mod
 │   ├── AGENT_STATE.md               # [PRESERVED] L1 Hot State (<= 120 lines)
 │   ├── contracts/                   # [OVERWRITTEN] ARCHITECTURE, STACK, DESIGN_CURATOR, PRD_MODULO, PRD_TASKS, WIKI_MEMORY
 │   ├── prompts/                     # [OVERWRITTEN] SA1_DESIGN, SA2_DESIGN, SA3_DESIGN, SA_BUILDER, SA_QA, SA_AUDITOR
-│   ├── memory/                      # [PRESERVED] Append-by-file decisions/, lessons/, escalations/, EXEMPLARS.md, rules/ (0 merge conflicts)
+│   ├── memory/                      # [PRESERVED] Append-by-file decisions/, exemplars/, lessons/, escalations/, rules/ (0 merge conflicts)
 │   ├── manifest.lock.json           # [OVERWRITTEN] SHA-256 governance integrity manifest (for check, rollback & uninstall)
-│   └── rules/                       # [OVERWRITTEN] 17 ast-grep YAML rules (security, anti-injection, boundaries, timeouts, tx I/O, debt)
+│   └── rules/                       # [OVERWRITTEN] 25 ast-grep YAML rules (TS/Svelte/CSS/HTML + 5 Go L3 rules: security, N+1, concurrency, timeouts)
 └── .agents/                         # [HIDDEN | .gitignore] handoff.md (local), repo_map.md, harness_map.md (L3 jump index), sbom.cdx.json, harness-backups/, skills/, reports/
 ```
 
