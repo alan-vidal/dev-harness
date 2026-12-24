@@ -25,6 +25,7 @@ const GOVERNANCE_FILES = [
   ".harness/prompts/SA_BUILDER.md",
   ".harness/prompts/SA_QA.md",
   ".harness/prompts/SA_AUDITOR.md",
+  ".harness/prompts/SA_SKILL_AUDITOR.md",
   ".harness/rules/no-empty-catch.yml",
   ".harness/rules/no-raw-env.yml",
   ".harness/rules/no-deep-module-import.yml",
@@ -62,6 +63,7 @@ const L1_GOVERNANCE_FILES = [
   ".harness/prompts/SA2_DESIGN.md",
   ".harness/prompts/SA3_DESIGN.md",
   ".harness/prompts/SA_QA.md",
+  ".harness/prompts/SA_SKILL_AUDITOR.md",
   ".harness/rules/no-empty-catch.yml",
   ".harness/rules/no-console-prod.yml",
   ".harness/rules/no-unsafe-html.yml",
@@ -120,6 +122,7 @@ const OPERATIONAL_DIRS = [
   ".harness/memory/exemplars",
   ".harness/memory/lessons",
   ".harness/memory/escalations",
+  ".harness/memory/skills",
   ".harness/rules",
   ".agents/design",
   ".agents/design-reports",
@@ -134,6 +137,7 @@ const L1_OPERATIONAL_DIRS = [
   ".harness/memory/exemplars",
   ".harness/memory/lessons",
   ".harness/memory/escalations",
+  ".harness/memory/skills",
   ".harness/rules",
   ".agents/design",
   ".agents/design-reports",
@@ -245,6 +249,8 @@ export const OPTIONAL_RUNTIME_ARTIFACTS = new Set([
   "exemplars",
   "lessons",
   "escalations",
+  "skills",
+  "SKILL.md",
 ]);
 
 export const LINE_BUDGETS: Readonly<Record<string, number>> = {

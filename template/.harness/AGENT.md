@@ -21,6 +21,7 @@ memory_artifacts:
   exemplars: ./.harness/memory/EXEMPLARS.md
   lessons_dir: ./.harness/memory/lessons/
   escalations_dir: ./.harness/memory/escalations/
+  skills_dir: ./.harness/memory/skills/
   scoped_rules_dir: ./.harness/memory/rules/
 subagent_prompts:
   design_phase_3_divergence: ./.harness/prompts/SA1_DESIGN.md
@@ -29,6 +30,7 @@ subagent_prompts:
   build_phase_4_builder: ./.harness/prompts/SA_BUILDER.md
   qa_phase_5_verifier: ./.harness/prompts/SA_QA.md
   audit_phase_5_auditor: ./.harness/prompts/SA_AUDITOR.md
+  skill_admission_auditor: ./.harness/prompts/SA_SKILL_AUDITOR.md
 escalation_tag: "[ESCALATION_REQUIRED]"
 ---
 
@@ -138,6 +140,7 @@ Run once before initial production release (L2–L3):
 | **`SA3 — UI Pruner`** | `SA3_DESIGN.md` | `balanced` | `./src/routes/**/*.svelte`, `./src/lib/components/**`, `./modules/*/client.ts`, `./modules/*/ui/**` | Clean context; zero write access to server/domain/infra (verified by `verify-diff`). |
 | **`SA_QA`** | `SA_QA.md` | `fast` | `./tests/e2e/**`, `./.agents/qa-reports/**` | Strict black-box; never read or edit `src/`/`modules/`. |
 | **`SA_AUDITOR`** | `SA_AUDITOR.md` | `reasoning` | `./.agents/qa-reports/{{TARGET_SCOPE}}_audit_report.md` (Report only; read-only on code) | Runs parallel with `SA_QA`; inspects `git diff` + `--arch` + `verify-diff`. |
+| **`SA_SKILL_AUDITOR`** | `SA_SKILL_AUDITOR.md` | `reasoning` | `./.agents/qa-reports/skill_{{SKILL}}_audit.md` (Report only; read-only) | **On-demand ONLY when installing/updating a skill** under `.agents/skills/`; runs `dev-harness skill-audit` first and proposes preserved `.harness/memory/skills/<slug>.adapter.md` for human approval. |
 
 ### Veto Power
 Veto and revert any output that edits immutable contracts/prompts/rules, uses `npm`/`npx`, violates `dev-harness check --arch`, exceeds `SA3` UI write boundaries, mixes layers in one commit, or ignores `[ESCALATION_REQUIRED]`.

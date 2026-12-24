@@ -5,6 +5,15 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-24
+
+### Added
+- **Hybrid External Skill Admission Gate (`dev-harness skill-audit` + `SA_SKILL_AUDITOR`):**
+  - Added `bin/lib/skill-audit.ts` (`0`-token deterministic pre-scanner for `.agents/skills/*/SKILL.md` and bundled scripts): blocks critical security risks (prompt injection overrides, `curl|sh`, `eval`, `git --no-verify`, `.harness/**`/`AGENTS.md` tampering directives, `.env` exfiltration, quarantined skills) and warns on contract friction (`npm`/`npx`, `db:push`, `@ts-ignore`, non-OSI Redis/Dragonfly, oversized `SKILL.md > 2,500` tokens, unapproved skills, and SHA-256 drift).
+  - Added read-only on-demand sub-agent `template/.harness/prompts/SA_SKILL_AUDITOR.md` (invoked ONLY when installing/updating a skill; `0` cold-start tokens) to analyze semantic frictions, Day-2 risks, and propose preserved integration adapters for human approval.
+  - Added preserved append-by-file SHA-256 adapters under `.harness/memory/skills/<slug>.adapter.md` (`<= 40` lines, managed via `dev-harness skill-audit --approve <slug> [--status approved|adapted|quarantined]`, surviving `dev-harness update` with 0 merge conflicts).
+  - Integrated graduated skill security enforcement directly into `dev-harness check` (blocks critical security signals with `exit 1`; emits `[WARN]` for unapproved or SHA-256-drifted skills).
+
 ## [1.3.0] - 2026-12-24
 
 ### Added
