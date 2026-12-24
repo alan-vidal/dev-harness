@@ -1,0 +1,21 @@
+id: no-n-plus-one-loop-await
+language: typescript
+severity: error
+message: "Potential N+1 I/O: avoid await inside for loops in application/infrastructure layers. Batch via getByIds() or chunked bounded concurrency."
+files:
+  - "modules/*/infrastructure/**/*.ts"
+  - "modules/*/application/**/*.ts"
+ignores:
+  - "**/seed.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  any:
+    - kind: for_in_statement
+      has:
+        stopBy: end
+        kind: await_expression
+    - kind: for_statement
+      has:
+        stopBy: end
+        kind: await_expression

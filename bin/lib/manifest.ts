@@ -40,8 +40,16 @@ const GOVERNANCE_FILES = [
   ".harness/rules/no-unsafe-double-cast.yml",
   ".harness/rules/no-fetch-without-signal.yml",
   ".harness/rules/no-io-in-db-transaction.yml",
+  ".harness/rules/no-n-plus-one-loop-await.yml",
+  ".harness/rules/no-server-global-mutable-cache.yml",
+  ".harness/rules/no-unbounded-promise-all-map.yml",
   ".harness/rules/no-dynamic-code-exec.yml",
   ".harness/rules/no-global-process-escape.yml",
+  ".harness/rules/go-no-fmt-print.yml",
+  ".harness/rules/go-no-default-http-client.yml",
+  ".harness/rules/go-no-naked-listen-and-serve.yml",
+  ".harness/rules/go-no-unscoped-goroutine.yml",
+  ".harness/rules/go-no-sql-concat.yml",
 ] as const;
 
 const L1_GOVERNANCE_FILES = [
@@ -109,6 +117,7 @@ const OPERATIONAL_DIRS = [
   "docs/raw/private",
   ".harness/memory/rules",
   ".harness/memory/decisions",
+  ".harness/memory/exemplars",
   ".harness/memory/lessons",
   ".harness/memory/escalations",
   ".harness/rules",
@@ -122,6 +131,7 @@ const L1_OPERATIONAL_DIRS = [
   "docs/raw/private",
   ".harness/memory/rules",
   ".harness/memory/decisions",
+  ".harness/memory/exemplars",
   ".harness/memory/lessons",
   ".harness/memory/escalations",
   ".harness/rules",
@@ -229,8 +239,10 @@ export const OPTIONAL_RUNTIME_ARTIFACTS = new Set([
   "DESIGN_BRIEF.md",
   "STACK_ADJUSTMENT.md",
   "repo_map.md",
+  "harness_map.md",
   "inspector_report.md",
   "decisions",
+  "exemplars",
   "lessons",
   "escalations",
 ]);

@@ -470,7 +470,7 @@ describe("dev-harness CLI", () => {
     expect(Math.ceil(content.length / 4)).toBeLessThanOrEqual(700);
     expect(content).toContain("c/ARCHITECTURE.md");
     expect(content).toContain("SA_BUILDER");
-    expect(content).toContain("17 ast-grep");
+    expect(content).toMatch(/\b2\d ast-grep/);
 
     const agentsLines = (await Bun.file(join(dir, "AGENTS.md")).text()).split("\n").length;
     expect(agentsLines).toBeLessThanOrEqual(60);

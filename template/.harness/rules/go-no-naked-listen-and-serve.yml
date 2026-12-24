@@ -1,0 +1,12 @@
+id: go-no-naked-listen-and-serve
+language: go
+severity: error
+message: "Avoid naked http.ListenAndServe without timeouts or graceful shutdown. Use &http.Server{ReadHeaderTimeout: ...} with signal.NotifyContext."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: call_expression
+  regex: "^http\\.ListenAndServe(?:TLS)?\\s*\\("

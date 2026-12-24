@@ -17,6 +17,7 @@ orchestrated_curators:
 output_artifact: ./.harness/AGENT_STATE.md
 memory_artifacts:
   decisions_dir: ./.harness/memory/decisions/
+  exemplars_dir: ./.harness/memory/exemplars/
   exemplars: ./.harness/memory/EXEMPLARS.md
   lessons_dir: ./.harness/memory/lessons/
   escalations_dir: ./.harness/memory/escalations/
@@ -61,7 +62,7 @@ Load ONLY the contracts required by the active lane and affected layers:
 
 ### Phase 0: Preflight & Environment Check
 1. Confirm lane from `./AGENTS.md` (`FAST_PATH`, `MODULE_PATH`, or `BOOTSTRAP_PATH`).
-2. Run `dev-harness doctor` (zero-token preflight for Bun, Biome, `ast-grep`, `.env` parity, Docker/DB, Playwright) and `dev-harness check` (integrity + token budgets).
+2. Run `dev-harness doctor --strict` (zero-token preflight for Bun, active linter/XOR profile, `ast-grep`, `.env` parity, Go L3, Docker/DB) and `dev-harness check` (SHA-256 integrity + token budgets).
 3. Verify Git is initialized (`main`) and `.gitignore` excludes `.agents/` while tracking `.harness/`.
 
 ### Phase 1: Product Gate (Gate 1)
@@ -74,7 +75,7 @@ Load ONLY the contracts required by the active lane and affected layers:
 - *In `MODULE_PATH`: skip Phase 2 unless adding an external integration or stack exception.*
 
 ### Phase 2B: Day-0 Foundations Gate (Gate 2B — `BOOTSTRAP_PATH` L2–L3 only)
-Block Phase 4 (first business module) until all 6 foundational primitives exist and `dev-harness doctor && dev-harness check --arch` exit `0`:
+**Zero-token bootstrap first:** Run `dev-harness scaffold --gate2b` (L2 TS) or `dev-harness scaffold --gate2b --level go` (L3 Go) to generate baseline primitives in `15 ms` instead of hand-authoring boilerplate. Then customize and block Phase 4 until all 6 foundational primitives exist and `dev-harness doctor --strict && dev-harness check --arch --strict` exit `0`:
 1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + active `toolchain_profile` linter (`biome.json` for `bun-biome` **XOR** Oxlint/Oxfmt/Vitest in `vite.config.ts` for `vite-plus`, zero dual linter).
 2. **Fail-Fast Config:** `shared/config/env.ts` (Zod boot validation, zero hardcoded secret fallbacks in production) synced with `.env.example`.
 3. **Structured Logging & Observability:** `shared/logger/` (JSON, PII/secret redaction, `requestId` generated in `src/hooks.server.ts`) and `shared/observability/` (OpenTelemetry OTLP metrics/traces + `/healthz`).
@@ -87,9 +88,9 @@ Block Phase 4 (first business module) until all 6 foundational primitives exist 
 - *In `MODULE_PATH`: reuse locked `./DESIGN.md` and `./docs/DESIGN_BRIEF.md`; skip `SA1_DESIGN`.*
 
 ### Phase 4: Controlled Build & Inner Loop (`./.harness/prompts/SA_BUILDER.md`)
-- Delegate to `SA_BUILDER.md` with explicit scope, relevant `EXEMPLARS.md` pointer, and scoped layer rules.
+- Delegate to `SA_BUILDER.md` with explicit scope, relevant `./.harness/memory/exemplars/` pointer, scoped layer rules, and `./.agents/harness_map.md` (for line-range contract jumps; run `dev-harness map --scope <module>` when `repo_map.md` is in compact mode `> 40` modules).
 - **Tactical Tasks (`docs/specs/<module>.tasks.md`):** `SA_BUILDER` generates layer-ordered micro-tasks from `./.harness/contracts/PRD_TASKS.md` before writing code and converges them (`status: "converged"`) before handoff.
-- **Inner Loop (max 3 retries before `[ESCALATION_REQUIRED]`):** `SA_BUILDER` emits a *Layer Impact Manifest*, writes surgical code, and loops on deterministic checks matching `toolchain_profile` (`bun-biome` XOR `vite-plus`) + `dev-harness check --arch` until green.
+- **Inner Loop (max 3 retries before `[ESCALATION_REQUIRED]`):** `SA_BUILDER` emits a *Layer Impact Manifest*, writes surgical code, loops on active `toolchain_profile` checks + fast `dev-harness check --arch --changed`, and finishes with full `dev-harness check --arch --strict` + `verify-diff` before handoff.
 
 ### Phase 5: Closed Verification Loops, Parallel Audit & Memory Update
 1. **Closed Visual Loop (ONLY if `Presentation (UI)` was touched; max 2 cycles; delta routes only):**
@@ -120,7 +121,7 @@ Use when splitting a module (>500 LOC service or >250 LOC compact service), remo
 ### Pre-Production Hardening Gate (On-Demand — Before First Production Cutover)
 Run once before initial production release (L2–L3):
 - **Infra & DB:** Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` PostgreSQL role, private network, `sslmode=require`, `NODE_ENV=production` (zero stack traces/debug), `.dockerignore` (excluding `.git`, `.env`, `*.sql`, `*.bak`), and injected secrets (zero defaults).
-- **HTTPS & Security Audits:** Confirm forced HTTPS + HSTS (`Strict-Transport-Security`), run `bun audit` (zero critical/high vulnerabilities), prune unused packages, scan full Git history with `gitleaks`, and verify compromised-key rotation runbook (revoke secret -> invalidate sessions -> redeploy -> inspect `audit_logs`).
+- **HTTPS, Supply Chain & Security Audits:** Confirm forced HTTPS + HSTS (`Strict-Transport-Security`), run `dev-harness check --arch --strict --licenses`, generate CycloneDX SBOM via `dev-harness sbom --out .agents/sbom.cdx.json`, run `bun audit` (zero critical/high vulnerabilities), prune unused packages, scan full Git history with `gitleaks`, and verify compromised-key rotation runbook (revoke secret -> invalidate sessions -> redeploy -> inspect `audit_logs`).
 - **Backups, Rollback & Observability:** Verify real `pg_dump -Fc` -> `pg_restore` on a clean DB; verify application + reversible migration rollback runbook; enable OpenTelemetry OTLP metrics/traces/alerts, `pg_stat_statements`, `log_min_duration_statement`, and role timeouts (`statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`).
 - **UI & E2E:** Run full WCAG 2.2 AA (`@axe-core/playwright`) visual/keyboard/`prefers-reduced-motion` audit and critical E2E Playwright flows.
 

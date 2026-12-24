@@ -14,6 +14,7 @@ export interface TsFileContext {
   ownerModule: string | null;
   isClientFile: boolean;
   multitenancy: boolean;
+  i18nEnabled: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
   warnings: string[];
@@ -161,5 +162,71 @@ export function checkSchemaHygiene(ctx: TsFileContext): void {
   }
   if (multitenancy && ownerModule !== "core" && !content.includes("tenant_id")) {
     issues.push(`${relPath}: multi-tenant project requires 'tenant_id' column in module schema`);
+  }
+}
+
+export function checkRepositoryHygiene(ctx: TsFileContext): void {
+  const { relPath, content, ownerModule, multitenancy, issues } = ctx;
+  const isRepo =
+    ownerModule !== null &&
+    (relPath.startsWith(`modules/${ownerModule}/infrastructure/repository`) ||
+      relPath === `modules/${ownerModule}/repository.ts`);
+  if (!isRepo) return;
+
+  const hasDbQuery =
+    /\b(?:SELECT|UPDATE|DELETE)\b[\s\S]{0,200}\bFROM\b/i.test(content) ||
+    /\.\s*(?:select|update|delete|execute)\s*\(/.test(content);
+  if (!hasDbQuery) return;
+
+  if (
+    multitenancy &&
+    ownerModule !== "core" &&
+    !/\b(?:tenant_id|tenantId|withTenant|setTenantContext)\b/.test(content)
+  ) {
+    issues.push(
+      `${relPath}: multi-tenant repository query missing tenant_id/tenantId isolation predicate`,
+    );
+  }
+  const hasRawSelect = /\bSELECT\b[\s\S]{0,200}\bFROM\b/i.test(content);
+  const hasBound = /\b(?:LIMIT|COUNT\s*\(|WHERE\s+[\w.]*id\s*=)\b/i.test(content);
+  if (hasRawSelect && !hasBound) {
+    issues.push(`${relPath}: unbounded SQL SELECT without LIMIT or primary-key WHERE predicate`);
+  }
+}
+
+export function checkWebhookSecurity(ctx: TsFileContext): void {
+  const { relPath, content, issues } = ctx;
+  if (!/^(?:frontend\/)?src\/routes\/api\/webhooks\/.+\/\+server\.ts$/.test(relPath)) return;
+  const hasSigCheck =
+    /\b(?:hmac|signature|verifyWebhook|verifySignature|CryptoHasher|timingSafeEqual|constructEvent)\b/i.test(
+      content,
+    );
+  if (!hasSigCheck) {
+    issues.push(
+      `${relPath}: webhook handler missing HMAC/signature verification (verify webhook signature before processing)`,
+    );
+  }
+}
+
+export function checkI18nHygiene(ctx: TsFileContext): void {
+  const { relPath, content, i18nEnabled, issues } = ctx;
+  if (!i18nEnabled) return;
+  if (!relPath.endsWith(".svelte") && !relPath.endsWith(".astro")) return;
+  const markup = content
+    .replace(/^---[\s\S]*?---/, "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+  const tagRe = /<(h[1-6]|p|button|label|th)\b([^>]*)>([^<>{}]+)<\/\1>/gi;
+  for (const match of markup.matchAll(tagRe)) {
+    const attrs = match[2] ?? "";
+    if (/aria-hidden\s*=\s*["']true["']|data-i18n-ignore/i.test(attrs)) continue;
+    const text = (match[3] ?? "").trim();
+    if (/[A-Za-zÀ-ÿ]{3,}/.test(text)) {
+      issues.push(
+        `${relPath}: hardcoded visible UI text ('${text.slice(0, 32)}') with i18n_enabled: true (use i18n message key)`,
+      );
+      return;
+    }
   }
 }

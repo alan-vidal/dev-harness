@@ -5,7 +5,9 @@ import { PACKAGE_ROOT, resolveLocalBin } from "./manifest.ts";
 export interface AstGrepResult {
   status: "pass" | "fail" | "skipped";
   issues: string[];
+  issueCount?: number;
   reason?: string;
+  missingBinary?: boolean;
 }
 
 export interface AstGrepScanOptions {
@@ -37,9 +39,12 @@ export async function resolveAstGrepBinary(targetRoot: string): Promise<string |
   return null;
 }
 
+const SCANNABLE_CODE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|svelte|astro|css|html|go)$/i;
+
 async function filterExistingScanTargets(targetRoot: string, targets: string[]): Promise<string[]> {
   const existing: string[] = [];
   for (const rel of targets) {
+    if (!SCANNABLE_CODE_EXT_RE.test(rel)) continue;
     if (await Bun.file(join(targetRoot, rel)).exists()) existing.push(rel);
   }
   return existing;
@@ -60,8 +65,10 @@ export async function runAstGrepScan(
   const astGrepBin = await resolveAstGrepBinary(targetRoot);
   if (!astGrepBin) {
     const msg = "ast-grep binary not found (install @ast-grep/cli; never invoke Linux /usr/bin/sg)";
-    if (options.strict || process.env.CI === "true") return { status: "fail", issues: [msg] };
-    return { status: "skipped", issues: [], reason: msg };
+    if (options.strict || process.env.CI === "true") {
+      return { status: "fail", issues: [msg], missingBinary: true };
+    }
+    return { status: "skipped", issues: [], reason: msg, missingBinary: true };
   }
 
   const scanTargets = options.changedFiles
@@ -77,13 +84,16 @@ export async function runAstGrepScan(
   });
   if (res.exitCode === 0) return { status: "pass", issues: [] };
 
-  const lines = `${res.stdout}\n${res.stderr}`
+  const allLines = `${res.stdout}\n${res.stderr}`
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith("[warn]"))
-    .slice(0, 40);
+    .filter((line) => line.length > 0 && !line.startsWith("[warn]"));
+  const ruleHeaders = allLines.filter((line) => /^(?:error|warning)\[/.test(line)).length;
+  const lines = allLines.slice(0, 40);
+  const issueCount = ruleHeaders > 0 ? ruleHeaders : Math.max(allLines.length, 1);
   return {
     status: "fail",
     issues: lines.length > 0 ? lines : [`ast-grep exited with code ${res.exitCode}`],
+    issueCount,
   };
 }

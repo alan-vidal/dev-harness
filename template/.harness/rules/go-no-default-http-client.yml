@@ -1,0 +1,12 @@
+id: go-no-default-http-client
+language: go
+severity: error
+message: "Never use default http.Get/Post/Head without timeout or context. Use http.NewRequestWithContext with an explicit http.Client{Timeout}."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: call_expression
+  regex: "^http\\.(?:Get|Post|PostForm|Head)\\s*\\("

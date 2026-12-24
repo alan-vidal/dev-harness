@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { checkArchitectureBoundaries } from "./arch-scan.ts";
-import { runAstGrepScan } from "./ast-grep.ts";
+import { type AstGrepResult, runAstGrepScan } from "./ast-grep.ts";
 import {
   checkFrontmatterIntegrity,
   checkGitignorePolicy,
@@ -44,19 +44,21 @@ function reportSection(label: string, passMsg: string, issues: string[], failure
   }
 }
 
-async function reportAstGrepSection(
-  targetRoot: string,
-  options: CheckOptions,
-  changedList: string[] | undefined,
+function reportAstGrepResult(
+  sgResult: AstGrepResult,
+  ratchetActive: boolean,
   failures: string[],
-): Promise<void> {
-  const sgResult = await runAstGrepScan(targetRoot, {
-    strict: Boolean(options.strict),
-    changedFiles: changedList,
-  });
+): void {
   if (sgResult.status === "pass") {
     console.log("  [PASS] ast-grep YAML rules (.harness/sgconfig.yml)");
   } else if (sgResult.status === "fail") {
+    if (ratchetActive && !sgResult.missingBinary) {
+      const count = sgResult.issueCount ?? sgResult.issues.length;
+      console.log(
+        `  [WARN] ast-grep YAML rules (${count} baseline finding(s) tracked by debt-budget.json)`,
+      );
+      return;
+    }
     reportSection("ast-grep YAML rules", "", sgResult.issues, failures);
   } else {
     console.log(`  [WARN] ast-grep YAML rules skipped (${sgResult.reason})`);
@@ -64,15 +66,14 @@ async function reportAstGrepSection(
 }
 
 async function reportBoundariesOrRatchet(params: {
-  targetRoot: string;
+  ratchetActive: boolean;
   changed: boolean;
   arch: { issues: string[]; scannedFiles: number };
   ratchet: { issues: string[]; message: string | null };
   failures: string[];
 }): Promise<void> {
-  const { targetRoot, changed, arch, ratchet, failures } = params;
-  const hasBudgetFile = await Bun.file(join(targetRoot, ".harness/debt-budget.json")).exists();
-  if (hasBudgetFile && !changed) {
+  const { ratchetActive, changed, arch, ratchet, failures } = params;
+  if (ratchetActive) {
     reportSection(
       "Debt ratchet (.harness/debt-budget.json)",
       ratchet.message ?? "active",
@@ -96,27 +97,39 @@ async function runArchSection(params: {
   targetRoot: string;
   level: InstallLevel;
   multitenancy: boolean;
+  i18nEnabled: boolean;
   options: CheckOptions;
   changedList?: string[];
   failures: string[];
 }): Promise<void> {
-  const { targetRoot, level, multitenancy, options, changedList, failures } = params;
+  const { targetRoot, level, multitenancy, i18nEnabled, options, changedList, failures } = params;
   const changed = Boolean(options.changed);
   const arch = await checkArchitectureBoundaries(targetRoot, {
     changedFiles: changedList ? new Set(changedList) : undefined,
     multitenancy,
+    i18nEnabled,
   });
   const gate2bWarnings =
     level === "full" && (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists())
       ? await checkGate2BFoundations(targetRoot)
       : [];
   const allWarnings = [...arch.warnings, ...gate2bWarnings];
+  const sgResult = await runAstGrepScan(targetRoot, {
+    strict: Boolean(options.strict),
+    changedFiles: changedList,
+  });
+  const astGrepIssues =
+    sgResult.status === "fail" && !sgResult.missingBinary
+      ? (sgResult.issueCount ?? sgResult.issues.length)
+      : 0;
   const ratchet = await evaluateDebtRatchet(
     targetRoot,
-    { archIssues: arch.issues.length, softWarnings: allWarnings.length },
+    { archIssues: arch.issues.length, softWarnings: allWarnings.length, astGrepIssues },
     { snapshotDebt: Boolean(options.snapshotDebt) },
   );
-  await reportBoundariesOrRatchet({ targetRoot, changed, arch, ratchet, failures });
+  const hasBudgetFile = await Bun.file(join(targetRoot, ".harness/debt-budget.json")).exists();
+  const ratchetActive = hasBudgetFile && !changed;
+  await reportBoundariesOrRatchet({ ratchetActive, changed, arch, ratchet, failures });
 
   if (allWarnings.length > 0) {
     console.log(
@@ -124,7 +137,7 @@ async function runArchSection(params: {
     );
     for (const warn of allWarnings) console.log(`         - ${warn}`);
   }
-  await reportAstGrepSection(targetRoot, options, changedList, failures);
+  reportAstGrepResult(sgResult, ratchetActive, failures);
 }
 
 async function runMemoryAndWikiChecks(
@@ -246,6 +259,7 @@ export async function runCheck(
       targetRoot,
       level,
       multitenancy: meta.multitenancy,
+      i18nEnabled: meta.i18nEnabled,
       options,
       changedList,
       failures,

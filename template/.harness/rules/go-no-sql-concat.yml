@@ -1,0 +1,14 @@
+id: go-no-sql-concat
+language: go
+severity: error
+message: "Potential Go SQL injection via fmt.Sprintf with SQL keywords. Use parameterized sqlc/pgx placeholders ($1, $2)."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  pattern: fmt.Sprintf($FMT, $$$ARGS)
+constraints:
+  FMT:
+    regex: "(?i)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b"

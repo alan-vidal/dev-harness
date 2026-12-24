@@ -14,6 +14,9 @@ inputs_required:
   - ./.agents/design-reports/inspector_report.md
 write_permissions:
   - ./src/routes/**/*.svelte
+  - ./src/pages/**/*.astro
+  - ./src/layouts/**/*.astro
+  - ./src/components/**
   - ./src/lib/components/**
   - ./frontend/src/**/*.svelte
   - ./frontend/src/lib/components/**

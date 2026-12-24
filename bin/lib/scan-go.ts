@@ -93,12 +93,7 @@ export async function scanGoBoundaries(params: {
   issues: string[];
 }): Promise<number> {
   let scanned = 0;
-  const patterns = [
-    "internal/modules/**/*.go",
-    "internal/transport/**/*.go",
-    "internal/workflows/**/*.go",
-    "cmd/**/*.go",
-  ];
+  const patterns = ["internal/**/*.go", "cmd/**/*.go"];
   for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, params.targetRoot)) {
       if (relPath.endsWith("_test.go")) continue;

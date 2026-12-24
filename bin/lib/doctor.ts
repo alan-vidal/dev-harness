@@ -127,6 +127,12 @@ function buildToolRequirements(meta: AgentStateMeta): ToolRequirement[] {
   return tools;
 }
 
+async function hasDeclaredVitePlus(targetRoot: string): Promise<boolean> {
+  const pkgFile = Bun.file(join(targetRoot, "package.json"));
+  if (!(await pkgFile.exists())) return false;
+  return /"vite-plus"\s*:/.test(await pkgFile.text());
+}
+
 async function checkExternalTools(
   targetRoot: string,
   meta: AgentStateMeta,
@@ -148,6 +154,8 @@ async function checkExternalTools(
     const found = (await resolveLocalBin(targetRoot, tool.name)) ?? Bun.which(tool.name);
     if (found) {
       console.log(`  [PASS] ${tool.name} (${found})`);
+    } else if (tool.name === "vp" && (await hasDeclaredVitePlus(targetRoot))) {
+      console.log("  [PASS] vp (declared in package.json; runnable via bunx vp)");
     } else if (strict && tool.reqStrict) {
       console.log(`  [FAIL] ${tool.name} not found (${tool.hint})`);
       failures += 1;

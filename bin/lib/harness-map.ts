@@ -98,7 +98,14 @@ function parsePromptSummary(markdown: string, relPath: string): SubAgentSummary 
 
 function compactScopeLabel(files: string[]): string {
   if (files.length === 0) return "*";
-  const aliases: Record<string, string> = { frontend: "fe", modules: "m", shared: "sh", src: "s" };
+  const aliases: Record<string, string> = {
+    cmd: "c",
+    frontend: "fe",
+    internal: "i",
+    modules: "m",
+    shared: "sh",
+    src: "s",
+  };
   const roots = [
     ...new Set(files.map((f) => aliases[f.split("/")[0] ?? ""] ?? f.split("/")[0] ?? "*")),
   ].sort();
@@ -146,9 +153,10 @@ async function collectSensorLines(
     const parsed = parseAstGrepRuleSummary(await Bun.file(join(harnessRoot, rel)).text());
     if (!parsed) continue;
     ruleCount += 1;
-    const key = `${parsed.language}[${compactScopeLabel(parsed.files)}]`;
+    const lang = parsed.language === "typescript" ? "ts" : parsed.language;
+    const key = `${lang}[${compactScopeLabel(parsed.files)}]`;
     const bucket = grouped.get(key) ?? [];
-    bucket.push(parsed.id.replace(/^no-/, ""));
+    bucket.push(parsed.id.replace(/^(?:go-)?no-/, ""));
     grouped.set(key, bucket);
   }
   const lines = [...grouped.entries()]
@@ -205,20 +213,20 @@ export async function generateHarnessMap(
 
   const md = [
     `# Harness Map (\`.agents/harness_map.md\`, ${now.toISOString().slice(0, 10)})`,
-    "> L3 on-demand (`0` cold-start tokens). **USE:** line-range jumps (`FAST_PATH`/`MODULE_PATH`), pre-edit sensor/permission triage, harness maintenance.",
-    "> **SKIP:** cold-start, modules/routes (`repo_map.md`), `BOOTSTRAP_PATH` Gates 1-3, or known file+lines. `.h/`=`.harness/`, `c/`=`.h/contracts/`; all SAs deny `AGENTS,DESIGN,.h/**`.",
+    "> L3 on-demand (`0` cold-start). **USE:** line jumps (`FAST`/`MODULE`), pre-edit sensor/perm triage, harness maintenance.",
+    "> **SKIP:** cold-start, modules (`repo_map.md`), `BOOTSTRAP` G1-3, known lines. `.h/`=`.harness/`, `c/`=`.h/contracts/`; all deny `AGENTS,DESIGN,.h/**`.",
     "",
     "## 1. Contracts (`Topic:Start-End`)",
     "|File|Sections|",
     "|---|---|",
     ...(contracts.rows.length > 0 ? contracts.rows : ["|*(none)*|-|"]),
     "",
-    "## 2. Sub-Agents (`.h/prompts/`) & Permissions",
+    "## 2. Sub-Agents & Perms",
     "|SA|Ph/Tier|Write|Extra Deny|Refs|",
     "|---|---|---|---|---|",
     ...(prompts.length > 0 ? prompts : ["|*(none)*|-|-|-|-|"]),
     "",
-    `## 3. Sensors (${sensors.ruleCount} ast-grep \`no-*\`, fe=frontend m=modules sh=shared s=src)`,
+    `## 3. Sensors (${sensors.ruleCount} ast-grep, c=cmd fe=fe i=internal m=mod sh=shared s=src)`,
     ...(sensors.lines.length > 0 ? sensors.lines : ["- *(none)*"]),
     ...metaLines,
     "",

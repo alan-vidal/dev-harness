@@ -2,9 +2,12 @@ import { join } from "node:path";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 import {
   checkDebtRules,
+  checkI18nHygiene,
   checkLocCeilings,
+  checkRepositoryHygiene,
   checkSchemaHygiene,
   checkWebAndCache,
+  checkWebhookSecurity,
   type TsFileContext,
 } from "./scan-ts-hygiene.ts";
 
@@ -123,15 +126,17 @@ async function auditSingleTsFile(params: {
   targetRoot: string;
   relPath: string;
   multitenancy: boolean;
+  i18nEnabled: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
   warnings: string[];
 }): Promise<void> {
-  const { targetRoot, relPath, multitenancy, graph, issues, warnings } = params;
+  const { targetRoot, relPath, multitenancy, i18nEnabled, graph, issues, warnings } = params;
   const content = await Bun.file(join(targetRoot, relPath)).text();
   const ownerModule = relPath.match(/^modules\/([^/]+)\//)?.[1] ?? null;
   const isClientFile =
     relPath.endsWith(".svelte") ||
+    relPath.endsWith(".astro") ||
     (ownerModule !== null &&
       (relPath === `modules/${ownerModule}/client.ts` ||
         relPath.startsWith(`modules/${ownerModule}/ui/`)));
@@ -144,6 +149,7 @@ async function auditSingleTsFile(params: {
     ownerModule,
     isClientFile,
     multitenancy,
+    i18nEnabled,
     graph,
     issues,
     warnings,
@@ -154,20 +160,24 @@ async function auditSingleTsFile(params: {
   checkDebtRules(ctx);
   checkLocCeilings(ctx);
   checkSchemaHygiene(ctx);
+  checkRepositoryHygiene(ctx);
+  checkWebhookSecurity(ctx);
+  checkI18nHygiene(ctx);
 }
 
 export async function scanTypeScriptBoundaries(params: {
   targetRoot: string;
   changedFiles?: Set<string>;
   multitenancy: boolean;
+  i18nEnabled?: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
   warnings: string[];
 }): Promise<number> {
   let scanned = 0;
   const patterns = [
-    "src/**/*.{ts,js,svelte}",
-    "frontend/src/**/*.{ts,js,svelte}",
+    "src/**/*.{ts,js,svelte,astro}",
+    "frontend/src/**/*.{ts,js,svelte,astro}",
     "modules/**/*.{ts,js,svelte}",
     "shared/**/*.{ts,js}",
   ];
@@ -176,7 +186,7 @@ export async function scanTypeScriptBoundaries(params: {
       if (relPath.endsWith(".test.ts") || relPath.endsWith(".spec.ts")) continue;
       if (params.changedFiles && !params.changedFiles.has(relPath)) continue;
       scanned += 1;
-      await auditSingleTsFile({ ...params, relPath });
+      await auditSingleTsFile({ ...params, i18nEnabled: Boolean(params.i18nEnabled), relPath });
     }
   }
   return scanned;
