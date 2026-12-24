@@ -43,7 +43,7 @@ IDE shims are **100% optional** (`AGENTS.md` works out of the box with any agent
 | **5-Lane Layer-Aware Triage** | Routes every task by highest-risk layer touched: `FAST_PATH` (bounded fix), `INCIDENT_PATH` (break-glass P0 + 72h post-mortem), `REFACTOR_PATH` (debt paydown / module split), `MODULE_PATH` (incremental feature), and `BOOTSTRAP_PATH` (Day-0 greenfield / level upgrade). |
 | **11-Layer Architecture & Compact Mode** | Strict path mapping for L2 (SvelteKit + Bun + PostgreSQL/Drizzle) and L3 (Go `internal/modules/` + SvelteKit/Astro + AI), **Unified Split Barrels** (`$modules/<d>` server-only vs `$modules/<d>/client` client-safe), plus **4-file Compact Module Mode** (`<= 250 LOC` CRUDs) to avoid DDD over-engineering. |
 | **Closed Loops & Disjoint Permissions** | Model-tiered sub-agents (`SA1`–`SA3`, `SA_BUILDER`, `SA_QA`, `SA_AUDITOR`) with hard retry circuit breakers (`max_loop_iterations`), disjoint `write_permissions`/`forbidden_writes`, and deterministic `verify-diff` enforcement. |
-| **Shift-Left Deterministic Security** | **25 `@ast-grep/cli` rules** (`18` TS/Svelte, `5` Go, `1` CSS, `1` HTML), SHA-256 `.harness/manifest.lock.json`, multi-tenant `repository.ts` & unbounded `SELECT` checks, webhook HMAC check, conditional `i18n` check, `lefthook.yml`, `gitleaks`, SHA-40 pinned CI, `CODEOWNERS`, offline CycloneDX 1.5 SBOM, and transitive OSS license blocking. |
+| **Shift-Left Deterministic Security** | **25 `@ast-grep/cli` rules** (`18` TS/Svelte, `5` Go, `1` CSS, `1` HTML), SHA-256 `.harness/manifest.lock.json`, **hybrid external skill admission gate** (`skill-audit` + on-demand `SA_SKILL_AUDITOR` + SHA-256 adapters), multi-tenant `repository.ts` & unbounded `SELECT` checks, webhook HMAC check, conditional `i18n` check, `lefthook.yml`, `gitleaks`, SHA-40 pinned CI, `CODEOWNERS`, offline CycloneDX 1.5 SBOM, and transitive OSS license blocking. |
 | **L1–L3 Zero-Conflict Memory & Graphs** | Gitignored local `.agents/handoff.md`, append-by-file `.harness/memory/{decisions,exemplars,lessons,escalations}/`, auto-indexed `docs/wiki/`, auto-generated `.agents/repo_map.md` (auto-compressed `> 40` modules + `--scope`), L3 `.agents/harness_map.md` (`<= 700` tokens), and `dev-harness learn` promotion ladder. |
 
 ---
@@ -134,13 +134,14 @@ flowchart LR
 │   ├── manifest.lock.json           # [OVERWRITTEN on update] SHA-256 integrity checksums (used by check, rollback & uninstall)
 │   ├── debt-budget.json             # [OPTIONAL | PRESERVED] Brownfield ratchet ceiling (archIssues, softWarnings, astGrepIssues)
 │   ├── contracts/                   # [OVERWRITTEN on update] 6 SSOT contracts (L1 installs STACK + DESIGN_CURATOR only)
-│   ├── prompts/                     # [OVERWRITTEN on update] 6 sub-agent prompts (L1 installs SA1-SA3 + SA_QA)
+│   ├── prompts/                     # [OVERWRITTEN on update] 7 sub-agent prompts (incl. on-demand SA_SKILL_AUDITOR; L1 installs SA1-SA3 + SA_QA + SA_SKILL_AUDITOR)
 │   ├── rules/                       # [OVERWRITTEN on update] 25 ast-grep YAML rules (10 rules on L1; 25 rules on L2/L3)
 │   └── memory/                      # [PRESERVED on update] Zero-conflict append-by-file memory
 │       ├── decisions/               # 1 ADR file per decision (legacy DECISIONS.md supported)
 │       ├── exemplars/               # 1 golden pointer per file (legacy EXEMPLARS.md supported)
 │       ├── lessons/                 # 1 lesson JSON per pattern (legacy lessons.jsonl supported)
 │       ├── escalations/             # Immutable audit JSON from verify-diff --approved-escalation <TICKET>
+│       ├── skills/                  # Preserved SHA-256 skill adapters (<slug>.adapter.md <= 40L, 0 merge conflicts)
 │       └── rules/                   # Layer-scoped rules (domain.md, persistence.md, ui.md, iam.md; <= 50L / <= 15 bullets)
 └── .agents/                         # [.gitignore] Ephemeral local handoff.md, repo_map.md, harness_map.md, sbom.cdx.json, backups, reports
 ```
@@ -168,6 +169,7 @@ Every command and flag below is verified directly against [`bin/cli.ts`](./bin/c
 | **`map`** `[dir]` | `--wiki`<br>`--harness`<br>`--self`<br>`--scope <slug>` | After adding modules/routes/wiki or refreshing the L3 contract jump index. | Generates `.agents/repo_map.md` (auto-compressed `> 40` modules; `--scope` for full symbol view), `.agents/harness_map.md` (`<= 700` tokens), and auto-indexes `docs/wiki/index.md` (`--wiki`). | `0` |
 | **`scaffold`** `--gate2b` `[dir]` | `--level ts\|l2\|go\|l3`<br>`--force` | Gate 2B Day-0 foundations (`BOOTSTRAP_PATH` L2/L3). | Scaffolds TS L2 (`env`, ALS `logger`, `app-error`, `pg-error`, `wrappers`, `auth/context`, `hooks.server`, `resilience`, `shutdown`, `flags`, `0000_audit_logs_partitioned.sql`, `scripts/visual-audit.ts`, `tests/perf/smoke.k6.js`) or Go L3 (`logger`, `errors`, `server` with `SIGTERM`, `resilience`, `.golangci.yml`). | `0` |
 | **`doctor`** `[dir]` | `--strict` | Phase 0 preflight & CI environment diagnostics. | Validates Bun, Git, `ast-grep`, active linter (`biome` XOR `vp`/`vite-plus`), `lefthook`, `gitleaks`, Docker, Go/`golangci-lint` (L3), `.env` vs `.env.example` parity, and strict `tsconfig.json`/linter config. | `0` |
+| **`skill-audit`** `[dir]` | `--path <path>`<br>`--approve <slug>`<br>`--status approved\|adapted\|quarantined` | Whenever installing or updating an external skill under `.agents/skills/`. | Pre-scans skills for prompt injection, `curl\|sh`, `eval`, `--no-verify`, governance tampering, friction (`npm`/`db:push`), bundled scripts & SHA-256 drift; writes preserved `.harness/memory/skills/<slug>.adapter.md` on `--approve`. | `0` |
 | **`sbom`** `[dir]` | `--out <path>` | Pre-Prod Gate & CI compliance artifacts. | Generates an offline CycloneDX 1.5 JSON SBOM (default `.agents/sbom.cdx.json`) from `bun.lock` / `package.json` with zero network calls. | `0` |
 | **`learn`** `[dir]` | `--prune` | Sprint/quarterly memory hygiene & rule promotion. | Aggregates `.harness/memory/lessons/*.json` & `lessons.jsonl`, surfaces `count >= 2` promotion candidates, warns on oversized scoped rules, and archives promoted lessons (`--prune`). | `0` |
 | **`--version` / `--help`** | `-v`, `-h` | CLI inspection. | Prints installed version or full command usage. | `0` |
@@ -196,6 +198,10 @@ git add .harness/debt-budget.json && git commit -m "chore(harness): lock legacy 
 
 # P0 Production Incident Escalation (audited in .harness/memory/escalations/INC-911.json)
 bunx github:alan-vidal/dev-harness verify-diff --agent SA_BUILDER --approved-escalation INC-911 --reason "P0 auth hotfix"
+
+# Audit a newly installed external skill (0 tokens) -> run SA_SKILL_AUDITOR -> approve/adapt with SHA-256 pin
+bunx github:alan-vidal/dev-harness skill-audit
+bunx github:alan-vidal/dev-harness skill-audit --approve <skill-slug> --status adapted
 
 # Pre-Prod / CI Gate (Architecture + 25 AST rules + Licenses + CycloneDX SBOM)
 bunx github:alan-vidal/dev-harness check --arch --strict --licenses
