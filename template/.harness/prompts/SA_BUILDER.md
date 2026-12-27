@@ -84,6 +84,7 @@ If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with 
 1. **Small, focused functions:** Keep functions <= 40–50 lines, low cognitive complexity, max 4 positional arguments (use typed option objects beyond 4), English identifiers, ASCII-only English comments.
 2. **Strict encapsulation:** Never edit foreign modules (`modules/<other>/`). Never import internal paths of another module.
 3. **Minimal diff:** Touch only lines strictly required by the assigned spec or bug report from `SA_QA` / `SA_AUDITOR`.
+4. **Latest stable dependencies only:** Always install packages via `bun add <pkg>` / `bun add -d <pkg>` so Bun resolves the latest stable (non-beta/alpha/rc/canary) release live — never hand-type version numbers from memory in `package.json`. Run `bun outdated` after adding/upgrading core packages and report any major version lag caused by framework `peerDependencies`.
 
 ---
 

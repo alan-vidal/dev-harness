@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { resolveAstGrepBinary } from "./ast-grep.ts";
+import { checkDependencyFreshness } from "./dep-freshness.ts";
 import { type AgentStateMeta, readAgentStateMeta } from "./frontmatter.ts";
 import { resolveLocalBin } from "./manifest.ts";
 
@@ -199,6 +200,34 @@ async function reportConfigAndEnvChecks(
   return failures;
 }
 
+async function reportDependencyFreshness(targetRoot: string): Promise<void> {
+  const dep = await checkDependencyFreshness(targetRoot);
+  for (const pre of dep.prereleases) {
+    console.log(
+      `  [WARN] Prerelease dependency '${pre}' in package.json (STACK.md requires latest stable unless approved in docs/STACK_ADJUSTMENT.md)`,
+    );
+  }
+  if (dep.status === "skipped") {
+    console.log(`  [PASS] Dependency freshness (${dep.reason}; skipped)`);
+    return;
+  }
+  if (dep.status === "offline") {
+    console.log(`  [WARN] Dependency freshness skipped (${dep.reason})`);
+    return;
+  }
+  if (dep.status === "ok") {
+    console.log("  [PASS] Dependency freshness (bun outdated: all dependencies up to date)");
+    return;
+  }
+  const majorNote =
+    dep.majorUpgrades.length > 0
+      ? ` — ${dep.majorUpgrades.length} major upgrade(s): ${dep.majorUpgrades.map((m) => `${m.name} ${m.current}->${m.latest}`).join(", ")}`
+      : "";
+  console.log(
+    `  [WARN] Dependency freshness (bun outdated: ${dep.outdated.length} outdated package(s)${majorNote}; prefer latest stable releases)`,
+  );
+}
+
 export async function runDoctor(
   targetRoot: string,
   version: string,
@@ -220,6 +249,7 @@ export async function runDoctor(
   console.log(`  [PASS] Active toolchain profile (${meta.profile}, stack=${meta.stackLevel})`);
   blockingFailures += await checkExternalTools(targetRoot, meta, options);
   blockingFailures += await reportConfigAndEnvChecks(targetRoot, meta, options);
+  await reportDependencyFreshness(targetRoot);
 
   if (blockingFailures > 0) {
     console.error(`\nDoctor Result: FAIL (${blockingFailures} blocking environment issue(s)).`);
