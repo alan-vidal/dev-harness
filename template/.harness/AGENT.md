@@ -73,7 +73,7 @@ Load ONLY the contracts required by the active lane and affected layers:
 
 ### Phase 2: Architecture, Toolchain Profile, Hosting, `i18n` & Skills Gate (Gate 2 — `BOOTSTRAP_PATH` only)
 - Confirm stack level (`L1`/`L2`/`L3`), `toolchain_profile` (`bun-biome` **XOR** `vite-plus` for L1–L2), hosting provider (interactive Hosting Guardrail), `i18n` strategy, and Bun-exclusive allowlisted skills (`STACK.md` Section 3).
-- Initialize scaffolding (`ARCHITECTURE.md` for L2–L3; minimal Astro for L1) and `docker-compose.yml` (L2–L3).
+- Initialize scaffolding (`ARCHITECTURE.md` for L2–L3; minimal Astro for L1) and `docker-compose.yml` (L2–L3). Always resolve packages live via `bun create` / `bun add` targeting the **latest stable (non-beta)** release (never hand-type versions from memory) and verify freshness with `dev-harness doctor` (`bun outdated`).
 - *In `MODULE_PATH`: skip Phase 2 unless adding an external integration or stack exception.*
 
 ### Phase 2B: Day-0 Foundations Gate (Gate 2B — `BOOTSTRAP_PATH` L2–L3 only)
