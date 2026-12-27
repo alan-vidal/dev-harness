@@ -5,6 +5,13 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-26
+
+### Added
+- **Dependency Freshness & Latest-Stable Policy (`doctor` + `STACK.md`/`AGENT.md`/`SA_BUILDER.md`):**
+  - Added `bin/lib/dep-freshness.ts` integrated into `dev-harness doctor`: flags prerelease dependencies (`alpha`/`beta`/`rc`/`canary`/`next`) in `package.json` offline and runs `bun outdated` (8s timeout, graceful offline skip) highlighting available `major` upgrades (e.g. `vite 6.x -> 8.x`).
+  - Strengthened `template/.harness/contracts/STACK.md`, `template/.harness/AGENT.md`, and `template/.harness/prompts/SA_BUILDER.md` to require live resolution of the latest stable (non-beta) release via `bun add` / `bun create` (never hand-typing version ranges from LLM memory).
+
 ## [1.4.0] - 2026-12-24
 
 ### Added
