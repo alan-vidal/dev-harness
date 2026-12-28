@@ -187,13 +187,17 @@ export async function checkSunsetDates(
   return issues;
 }
 
+const PINNED_HARNESS_FILES = ["package.json", "lefthook.yml", ".github/workflows/ci.yml"] as const;
+const FLOATING_HARNESS_RE =
+  /github:alan-vidal\/dev-harness(?![#@](?:v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|v\{\{HARNESS_VERSION\}\}|[0-9a-f]{40}))/g;
+
 export async function checkHarnessVersionDrift(
   targetRoot: string,
   currentVersion: string,
 ): Promise<string[]> {
   const issues: string[] = [];
   const expectedTag = `dev-harness#v${currentVersion}`;
-  for (const relPath of ["lefthook.yml", ".github/workflows/ci.yml"]) {
+  for (const relPath of PINNED_HARNESS_FILES) {
     const file = Bun.file(join(targetRoot, relPath));
     if (!(await file.exists())) continue;
     const text = await file.text();
@@ -205,6 +209,12 @@ export async function checkHarnessVersionDrift(
         );
       }
     }
+    if (FLOATING_HARNESS_RE.test(text)) {
+      issues.push(
+        `${relPath}: unpinned floating 'github:alan-vidal/dev-harness' reference detected (pin to 'github:alan-vidal/${expectedTag}' or run 'dev-harness update')`,
+      );
+    }
+    FLOATING_HARNESS_RE.lastIndex = 0;
   }
   return issues;
 }

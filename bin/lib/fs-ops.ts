@@ -71,6 +71,41 @@ export async function ensureMandatoryGitignoreEntries(targetRoot: string): Promi
   return true;
 }
 
+async function appendL3DependabotEntries(targetRoot: string): Promise<void> {
+  const depPath = join(targetRoot, ".github/dependabot.yml");
+  if (!(await Bun.file(depPath).exists())) return;
+  const depText = await Bun.file(depPath).text();
+  if (depText.includes('package-ecosystem: "gomod"')) return;
+  const l3Block =
+    '  - package-ecosystem: "gomod"\n    directory: "/"\n    schedule:\n      interval: "weekly"\n' +
+    '  - package-ecosystem: "npm"\n    directory: "/frontend"\n    schedule:\n      interval: "weekly"\n';
+  await Bun.write(depPath, `${depText.trimEnd()}\n${l3Block}`);
+}
+
+async function applyStackLevelState(
+  targetRoot: string,
+  level: InstallLevel,
+  stackLevel: InstallOptions["stackLevel"],
+): Promise<void> {
+  const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
+  if (level === "l1") {
+    await Bun.write(join(targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
+    const existingState = await Bun.file(statePath).text();
+    if (existingState.includes('stack_level: "[uninitialized | L1 | L2 | L3]"')) {
+      await Bun.write(statePath, L1_SLIM_AGENT_STATE_MD);
+    }
+    return;
+  }
+  if (!stackLevel || !(await Bun.file(statePath).exists())) return;
+  const existingState = await Bun.file(statePath).text();
+  const updatedState = existingState.replace(
+    'stack_level: "[uninitialized | L1 | L2 | L3]"',
+    `stack_level: "${stackLevel}"`,
+  );
+  await Bun.write(statePath, updatedState);
+  if (stackLevel === "L3") await appendL3DependabotEntries(targetRoot);
+}
+
 export async function runInstall(
   targetRoot: string,
   version: string,
@@ -100,21 +135,7 @@ export async function runInstall(
     }
   }
   const shimHashes = await writeIdeShims(targetRoot, ides, { overwrite: false });
-  const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
-  if (level === "l1") {
-    await Bun.write(join(targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
-    const existingState = await Bun.file(statePath).text();
-    if (existingState.includes('stack_level: "[uninitialized | L1 | L2 | L3]"')) {
-      await Bun.write(statePath, L1_SLIM_AGENT_STATE_MD);
-    }
-  } else if (options.stackLevel && (await Bun.file(statePath).exists())) {
-    const existingState = await Bun.file(statePath).text();
-    const updatedState = existingState.replace(
-      'stack_level: "[uninitialized | L1 | L2 | L3]"',
-      `stack_level: "${options.stackLevel}"`,
-    );
-    await Bun.write(statePath, updatedState);
-  }
+  await applyStackLevelState(targetRoot, level, options.stackLevel);
   if (await ensureMandatoryGitignoreEntries(targetRoot)) {
     console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");
   }

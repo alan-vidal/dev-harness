@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { resolveAstGrepBinary } from "./ast-grep.ts";
 import { checkDependencyFreshness } from "./dep-freshness.ts";
 import { type AgentStateMeta, readAgentStateMeta } from "./frontmatter.ts";
@@ -12,6 +12,83 @@ interface ToolRequirement {
   name: string;
   hint: string;
   reqStrict: boolean;
+}
+
+const REQUIRED_TS_FLAGS = [
+  "strict",
+  "noUncheckedIndexedAccess",
+  "noImplicitOverride",
+  "noImplicitReturns",
+  "noFallthroughCasesInSwitch",
+] as const;
+
+const REQUIRED_BIOME_RULES = [
+  "noExplicitAny",
+  "noNonNullAssertion",
+  "useDefaultSwitchClause",
+  "noExcessiveCognitiveComplexity",
+  "noConsole",
+] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function stripJsoncCommentsAndCommas(raw: string): string {
+  const withoutComments = raw.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (m) =>
+    m.startsWith('"') ? m : "",
+  );
+  return withoutComments.replace(/,\s*([}\]])/g, "$1");
+}
+
+function parseJsonc(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(stripJsoncCommentsAndCommas(raw));
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveMergedCompilerOptions(
+  tsconfigPath: string,
+  depth = 0,
+): Promise<Record<string, unknown> | null> {
+  if (depth > 4) return {};
+  const file = Bun.file(tsconfigPath);
+  if (!(await file.exists())) return null;
+  const parsed = parseJsonc(await file.text());
+  if (!parsed) return null;
+
+  let merged: Record<string, unknown> = {};
+  const ext = typeof parsed.extends === "string" ? parsed.extends.trim() : "";
+  if (ext === "astro/tsconfigs/strict" || ext === "astro/tsconfigs/strictest") {
+    merged.strict = true;
+  } else if (ext.startsWith(".")) {
+    const basePath = resolve(dirname(tsconfigPath), ext.endsWith(".json") ? ext : `${ext}.json`);
+    const parent = await resolveMergedCompilerOptions(basePath, depth + 1);
+    if (parent) merged = { ...parent };
+  }
+
+  if (isRecord(parsed.compilerOptions)) {
+    merged = { ...merged, ...parsed.compilerOptions };
+  }
+  return merged;
+}
+
+function collectActiveBiomeRules(node: unknown, active: Set<string>): void {
+  if (!isRecord(node)) return;
+  for (const [key, val] of Object.entries(node)) {
+    if (val === "error" || val === "warn") {
+      active.add(key);
+    } else if (isRecord(val)) {
+      if (val.level === "error" || val.level === "warn") {
+        active.add(key);
+      } else {
+        collectActiveBiomeRules(val, active);
+      }
+    }
+  }
 }
 
 function parseEnvKeys(content: string): string[] {
@@ -48,6 +125,28 @@ async function checkEnvParity(
   return { status: "pass", message: `${requiredKeys.length} key(s) aligned with .env.example` };
 }
 
+async function checkBiomeConfig(
+  configRoot: string,
+  labelPrefix: string,
+  pushConfigIssue: (msg: string) => void,
+): Promise<void> {
+  const biomeFile = Bun.file(join(configRoot, "biome.json"));
+  if (!(await biomeFile.exists())) return;
+  const parsed = parseJsonc(await biomeFile.text());
+  if (!parsed) {
+    pushConfigIssue(`${labelPrefix}biome.json is malformed JSON/JSONC`);
+    return;
+  }
+  const activeRules = new Set<string>();
+  if (isRecord(parsed.linter)) collectActiveBiomeRules(parsed.linter.rules, activeRules);
+  const missingRules = REQUIRED_BIOME_RULES.filter((rule) => !activeRules.has(rule));
+  if (missingRules.length > 0) {
+    pushConfigIssue(
+      `${labelPrefix}biome.json missing recommended rules: ${missingRules.join(", ")}`,
+    );
+  }
+}
+
 async function checkStrictConfigs(
   targetRoot: string,
   meta: AgentStateMeta,
@@ -58,39 +157,31 @@ async function checkStrictConfigs(
   const strict = Boolean(options.strict);
   const pushConfigIssue = (msg: string) => (strict ? failures : warnings).push(msg);
 
-  const tsconfigFile = Bun.file(join(targetRoot, "tsconfig.json"));
-  if (await tsconfigFile.exists()) {
-    const text = await tsconfigFile.text();
-    const required = [
-      "strict",
-      "noUncheckedIndexedAccess",
-      "noImplicitReturns",
-      "noFallthroughCasesInSwitch",
-    ];
-    const missing = required.filter((flag) => !new RegExp(`"${flag}"\\s*:\\s*true`).test(text));
-    if (missing.length > 0)
-      pushConfigIssue(`tsconfig.json missing strict flags: ${missing.join(", ")}`);
+  const configRoot = meta.frontendRoot === "." ? targetRoot : join(targetRoot, meta.frontendRoot);
+  const labelPrefix = meta.frontendRoot === "." ? "" : `${meta.frontendRoot}/`;
+
+  const compilerOpts = await resolveMergedCompilerOptions(join(configRoot, "tsconfig.json"));
+  if (compilerOpts !== null) {
+    const missing = REQUIRED_TS_FLAGS.filter((flag) => compilerOpts[flag] !== true);
+    if (missing.length > 0) {
+      pushConfigIssue(`${labelPrefix}tsconfig.json missing strict flags: ${missing.join(", ")}`);
+    }
   }
 
-  const biomeFile = Bun.file(join(targetRoot, "biome.json"));
-  const biomeExists = await biomeFile.exists();
+  const biomeExists = await Bun.file(join(configRoot, "biome.json")).exists();
   if (meta.profile === "vite-plus") {
     if (biomeExists) {
       failures.push(
-        "toolchain_profile is 'vite-plus' but biome.json still exists (XOR rule: remove biome.json to avoid dual linters)",
+        `toolchain_profile is 'vite-plus' but ${labelPrefix}biome.json still exists (XOR rule: remove biome.json to avoid dual linters)`,
       );
     }
-    if (!(await Bun.file(join(targetRoot, "vite.config.ts")).exists())) {
-      pushConfigIssue("toolchain_profile is 'vite-plus' but vite.config.ts was not found");
+    if (!(await Bun.file(join(configRoot, "vite.config.ts")).exists())) {
+      pushConfigIssue(
+        `toolchain_profile is 'vite-plus' but ${labelPrefix}vite.config.ts was not found`,
+      );
     }
   } else if (biomeExists) {
-    const text = await biomeFile.text();
-    const missingRules = ["noExplicitAny", "noExcessiveCognitiveComplexity", "noConsole"].filter(
-      (rule) => !text.includes(`"${rule}"`),
-    );
-    if (missingRules.length > 0) {
-      pushConfigIssue(`biome.json missing recommended rules: ${missingRules.join(", ")}`);
-    }
+    await checkBiomeConfig(configRoot, labelPrefix, pushConfigIssue);
   }
   return { warnings, failures };
 }
@@ -128,10 +219,36 @@ function buildToolRequirements(meta: AgentStateMeta): ToolRequirement[] {
   return tools;
 }
 
-async function hasDeclaredVitePlus(targetRoot: string): Promise<boolean> {
-  const pkgFile = Bun.file(join(targetRoot, "package.json"));
+async function hasDeclaredVitePlus(configRoot: string): Promise<boolean> {
+  const pkgFile = Bun.file(join(configRoot, "package.json"));
   if (!(await pkgFile.exists())) return false;
   return /"vite-plus"\s*:/.test(await pkgFile.text());
+}
+
+async function checkSingleTool(
+  tool: ToolRequirement,
+  targetRoot: string,
+  feRoot: string,
+  strict: boolean,
+): Promise<number> {
+  const found =
+    (await resolveLocalBin(targetRoot, tool.name)) ??
+    (feRoot !== targetRoot ? await resolveLocalBin(feRoot, tool.name) : null) ??
+    Bun.which(tool.name);
+  if (found) {
+    console.log(`  [PASS] ${tool.name} (${found})`);
+    return 0;
+  }
+  if (tool.name === "vp" && (await hasDeclaredVitePlus(feRoot))) {
+    console.log("  [PASS] vp (declared in package.json; runnable via bunx vp)");
+    return 0;
+  }
+  if (strict && tool.reqStrict) {
+    console.log(`  [FAIL] ${tool.name} not found (${tool.hint})`);
+    return 1;
+  }
+  console.log(`  [WARN] ${tool.name} not in PATH (${tool.hint})`);
+  return 0;
 }
 
 async function checkExternalTools(
@@ -141,28 +258,19 @@ async function checkExternalTools(
 ): Promise<number> {
   let failures = 0;
   const strict = Boolean(options.strict);
-  const astGrepBin = await resolveAstGrepBinary(targetRoot);
+  const feRoot = meta.frontendRoot === "." ? targetRoot : join(targetRoot, meta.frontendRoot);
+  const astGrepBin =
+    (await resolveAstGrepBinary(targetRoot)) ??
+    (feRoot !== targetRoot ? await resolveAstGrepBinary(feRoot) : null);
   if (astGrepBin) {
     console.log(`  [PASS] ast-grep (${astGrepBin})`);
-  } else if (strict) {
-    console.log("  [FAIL] ast-grep not found (install @ast-grep/cli)");
-    failures += 1;
   } else {
-    console.log("  [WARN] ast-grep not found (install @ast-grep/cli)");
+    console.log(`  [${strict ? "FAIL" : "WARN"}] ast-grep not found (install @ast-grep/cli)`);
+    if (strict) failures += 1;
   }
 
   for (const tool of buildToolRequirements(meta)) {
-    const found = (await resolveLocalBin(targetRoot, tool.name)) ?? Bun.which(tool.name);
-    if (found) {
-      console.log(`  [PASS] ${tool.name} (${found})`);
-    } else if (tool.name === "vp" && (await hasDeclaredVitePlus(targetRoot))) {
-      console.log("  [PASS] vp (declared in package.json; runnable via bunx vp)");
-    } else if (strict && tool.reqStrict) {
-      console.log(`  [FAIL] ${tool.name} not found (${tool.hint})`);
-      failures += 1;
-    } else {
-      console.log(`  [WARN] ${tool.name} not in PATH (${tool.hint})`);
-    }
+    failures += await checkSingleTool(tool, targetRoot, feRoot, strict);
   }
   return failures;
 }
@@ -200,12 +308,29 @@ async function reportConfigAndEnvChecks(
   return failures;
 }
 
-async function reportDependencyFreshness(targetRoot: string): Promise<void> {
-  const dep = await checkDependencyFreshness(targetRoot);
+async function reportDependencyFreshness(targetRoot: string, meta: AgentStateMeta): Promise<void> {
+  const pkgRoot = meta.frontendRoot === "." ? targetRoot : join(targetRoot, meta.frontendRoot);
+  const dep = await checkDependencyFreshness(targetRoot, { pkgRoot });
   for (const pre of dep.prereleases) {
     console.log(
       `  [WARN] Prerelease dependency '${pre}' in package.json (STACK.md requires latest stable unless approved in docs/STACK_ADJUSTMENT.md)`,
     );
+  }
+  for (const pre of dep.goPrereleases) {
+    console.log(
+      `  [WARN] Prerelease Go module '${pre}' in go.mod (STACK.md requires latest stable unless approved in docs/STACK_ADJUSTMENT.md)`,
+    );
+  }
+  if (dep.exemptedPrereleases.length > 0) {
+    console.log(
+      `  [PASS] Exempted prerelease(s) via docs/STACK_ADJUSTMENT.md: ${dep.exemptedPrereleases.join(", ")}`,
+    );
+  }
+  if (dep.peerConstrained.length > 0) {
+    const info = dep.peerConstrained
+      .map((c) => `${c.pkg.name} ${c.pkg.current} (held by ${c.constrainedBy.join(", ")})`)
+      .join("; ");
+    console.log(`  [INFO] Peer-constrained major(s): ${info}`);
   }
   if (dep.status === "skipped") {
     console.log(`  [PASS] Dependency freshness (${dep.reason}; skipped)`);
@@ -221,7 +346,7 @@ async function reportDependencyFreshness(targetRoot: string): Promise<void> {
   }
   const majorNote =
     dep.majorUpgrades.length > 0
-      ? ` — ${dep.majorUpgrades.length} major upgrade(s): ${dep.majorUpgrades.map((m) => `${m.name} ${m.current}->${m.latest}`).join(", ")}`
+      ? ` — ${dep.majorUpgrades.length} actionable major upgrade(s): ${dep.majorUpgrades.map((m) => `${m.name} ${m.current}->${m.latest}`).join(", ")}`
       : "";
   console.log(
     `  [WARN] Dependency freshness (bun outdated: ${dep.outdated.length} outdated package(s)${majorNote}; prefer latest stable releases)`,
@@ -246,10 +371,13 @@ export async function runDoctor(
   }
 
   const meta = await readAgentStateMeta(targetRoot);
-  console.log(`  [PASS] Active toolchain profile (${meta.profile}, stack=${meta.stackLevel})`);
+  const rootNote = meta.frontendRoot !== "." ? `, frontend=${meta.frontendRoot}` : "";
+  console.log(
+    `  [PASS] Active toolchain profile (${meta.profile}, stack=${meta.stackLevel}${rootNote})`,
+  );
   blockingFailures += await checkExternalTools(targetRoot, meta, options);
   blockingFailures += await reportConfigAndEnvChecks(targetRoot, meta, options);
-  await reportDependencyFreshness(targetRoot);
+  await reportDependencyFreshness(targetRoot, meta);
 
   if (blockingFailures > 0) {
     console.error(`\nDoctor Result: FAIL (${blockingFailures} blocking environment issue(s)).`);

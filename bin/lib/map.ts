@@ -154,6 +154,7 @@ async function scanRoutes(targetRoot: string): Promise<string[]> {
     "src/routes/**/*.{ts,svelte,astro}",
     "src/pages/**/*.{astro,ts,md,mdx}",
     "frontend/src/routes/**/*.{ts,svelte,astro}",
+    "frontend/src/pages/**/*.{astro,ts,md,mdx}",
     "internal/transport/http/**/*.go",
   ];
   for (const pattern of patterns) {
