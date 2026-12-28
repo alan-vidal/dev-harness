@@ -68,7 +68,7 @@ Load ONLY the contracts required by the active lane and affected layers:
 3. Verify Git is initialized (`main`) and `.gitignore` excludes `.agents/` while tracking `.harness/`.
 
 ### Phase 1: Product Gate (Gate 1)
-- `BOOTSTRAP_PATH`: Complete `./docs/PRD.md` (scope, RBAC, languages, module map) and freeze Gate 1.
+- `BOOTSTRAP_PATH`: If `./.harness/kickoff/KICKOFF.md` exists and `gate_1_prd: pending`, execute its 3-round discovery interview (business rules, information flows, future feature horizon, Mermaid Information Flow Diagram approval gate) to populate `./docs/PRD.md`, `./DESIGN.md`, `./.harness/AGENT_STATE.md`, and `./docs/IMPLEMENTATION_PLAN.md` before writing code. Otherwise complete `./docs/PRD.md` (scope, RBAC, languages, module map) and freeze Gate 1.
 - `MODULE_PATH`: Create or verify `./docs/specs/<module>.md` using `./.harness/contracts/PRD_MODULO.md` (including async events, `ActorContext` rules, error modes, and *Given/When/Then* criteria).
 
 ### Phase 2: Architecture, Toolchain Profile, Hosting, `i18n` & Skills Gate (Gate 2 — `BOOTSTRAP_PATH` only)

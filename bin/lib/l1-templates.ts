@@ -19,7 +19,7 @@ related_contracts:
 | Lane | When | Execution |
 | :--- | :--- | :--- |
 | **\`FAST_PATH\`** | Copy, CSS, layout, component, or isolated form fix. | Edit -> lint + \`bunx astro check\` + \`dev-harness check --arch --changed\` -> commit. |
-| **\`BOOTSTRAP_PATH\`** | Initial site build, design lock, or upgrade to L2. | Read \`./.harness/AGENT.md\`, \`./DESIGN.md\`, \`./.harness/contracts/STACK.md\`; run \`dev-harness scaffold --visual-audit\`. |
+| **\`BOOTSTRAP_PATH\`** | Initial site build, design lock, or upgrade to L2. | Run \`.harness/kickoff/KICKOFF.md\` (3-round interview + Mermaid flow + \`docs/IMPLEMENTATION_PLAN.md\`), read \`AGENT.md\`/\`DESIGN.md\`/\`STACK.md\`, and run \`scaffold --visual-audit\`. |
 
 ## Unbreakable Invariants
 1. **Stack:** Bun-only, Astro + Tailwind v4 (\`@tailwindcss/vite\`) + Zod 4 + Astro \`i18n\`, ASCII English comments, zero \`eval\`/unsanitized \`set:html\`. (See \`.harness/ecosystem.json\`.)
