@@ -5,7 +5,7 @@
 [![Runtime: Bun](https://img.shields.io/badge/runtime-Bun%20%3E%3D1.0-f9f1e1?logo=bun&logoColor=14151a)](https://bun.sh)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-**Deterministic engineering governance, 5-lane AI orchestration, L1–L3 team memory, and 25 `ast-grep` guardrails — built exclusively on Bun for Day-1 speed and Day-2 maintainability.**
+**Deterministic engineering governance, 5-lane AI orchestration, L1–L3 team memory, and 27 `ast-grep` guardrails — built exclusively on Bun for Day-1 speed and Day-2 maintainability.**
 
 | Real Engineering Pain | How `dev-harness` Solves It | Measured Impact |
 | :--- | :--- | :--- |
@@ -43,7 +43,7 @@ IDE shims are **100% optional** (`AGENTS.md` works out of the box with any agent
 | **5-Lane Layer-Aware Triage** | Routes every task by highest-risk layer touched: `FAST_PATH` (bounded fix), `INCIDENT_PATH` (break-glass P0 + 72h post-mortem), `REFACTOR_PATH` (debt paydown / module split), `MODULE_PATH` (incremental feature), and `BOOTSTRAP_PATH` (Day-0 greenfield / level upgrade). |
 | **11-Layer Architecture & Compact Mode** | Strict path mapping for L2 (SvelteKit + Bun + PostgreSQL/Drizzle) and L3 (Go `internal/modules/` + SvelteKit/Astro + AI), **Unified Split Barrels** (`$modules/<d>` server-only vs `$modules/<d>/client` client-safe), plus **4-file Compact Module Mode** (`<= 250 LOC` CRUDs) to avoid DDD over-engineering. |
 | **Closed Loops & Disjoint Permissions** | Model-tiered sub-agents (`SA1`–`SA3`, `SA_BUILDER`, `SA_QA`, `SA_AUDITOR`) with hard retry circuit breakers (`max_loop_iterations`), disjoint `write_permissions`/`forbidden_writes`, and deterministic `verify-diff` enforcement. |
-| **Shift-Left Deterministic Security** | **25 `@ast-grep/cli` rules** (`18` TS/Svelte, `5` Go, `1` CSS, `1` HTML), SHA-256 `.harness/manifest.lock.json`, **hybrid external skill admission gate** (`skill-audit` + on-demand `SA_SKILL_AUDITOR` + SHA-256 adapters), multi-tenant `repository.ts` & unbounded `SELECT` checks, webhook HMAC check, conditional `i18n` check, `lefthook.yml`, `gitleaks`, SHA-40 pinned CI, `CODEOWNERS`, offline CycloneDX 1.5 SBOM, and transitive OSS license blocking. |
+| **Shift-Left Deterministic Security** | **27 `@ast-grep/cli` rules** (`19` TS/Svelte/Astro, `6` Go, `1` CSS, `1` HTML), SHA-256 `.harness/manifest.lock.json`, decoupled `.harness/ecosystem.json`, **hybrid external skill admission gate** (`skill-audit` + on-demand `SA_SKILL_AUDITOR` + SHA-256 adapters), multi-tenant `repository.ts`/compact `service.ts` & unbounded `SELECT` checks, webhook HMAC check, conditional `i18n` check, `lefthook.yml`, `gitleaks`, SHA-40 pinned CI, `CODEOWNERS`, offline CycloneDX 1.5 SBOM (`bun.lock` + `.bun/` + `go.mod`), audited `trustedDependencies` allowlist, and transitive OSS license blocking. |
 | **L1–L3 Zero-Conflict Memory & Graphs** | Gitignored local `.agents/handoff.md`, append-by-file `.harness/memory/{decisions,exemplars,lessons,escalations}/`, auto-indexed `docs/wiki/`, auto-generated `.agents/repo_map.md` (auto-compressed `> 40` modules + `--scope`), L3 `.agents/harness_map.md` (`<= 700` tokens), and `dev-harness learn` promotion ladder. |
 
 ---

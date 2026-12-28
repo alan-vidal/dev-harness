@@ -5,6 +5,21 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-28
+
+### Added
+- **Decoupled Ecosystem Capability Manifest (`.harness/ecosystem.json`):** Separated volatile modern tool versions/idioms (Svelte 5.63 `{@attach}`, SvelteKit 3.7 `vite.config.ts` / `$app/tsconfig` / `@opentelemetry/api` / native CSP, Astro 5/6 `astro check` / `set:html`, Tailwind v4 `@theme`, Zod 4 `.trim().pipe(z.email())`, Drizzle 0.45+ `error.cause`, Vite 8 Rolldown, Go `golangci-lint` v2, and audited `trustedDependencies`) from immutable `STACK.md` / `ARCHITECTURE.md` invariants.
+- **L1 Visual Audit Scaffold (`dev-harness scaffold --visual-audit` / `--level l1`):** Extended `scaffold` so Level 1 Astro and Level 3 Go+FE projects can generate the deterministic `scripts/visual-audit.ts` sensor (`@playwright/test` + `@axe-core/playwright` + real `PerformanceObserver` LCP/CLS/INP + genuine `reducedMotion` verification).
+- **2 New `ast-grep` Rules (`27` total) & Expanded Coverage:** Added `no-ai-sdk-outside-layer10.yml` (blocks LLM SDK imports in `domain/` and `src/routes/`) and `go-no-unjustified-nolint.yml`; mapped `*.astro` in `.harness/sgconfig.yml` with Astro `set:html` XSS and `<style>` layout-thrash rules; extended Compact Module Mode (`modules/*/service.ts`) coverage across N+1, global cache, `Promise.all.map`, and repository hygiene checks; added `oxlint-disable` / `eslint-disable` suppression checks for `vite-plus`.
+- **Weekly Ecosystem Canary CI (`.github/workflows/ecosystem-canary.yml`):** Automated smoke matrix verifying `init`, `scaffold`, `doctor`, `check --arch --strict --licenses`, and `sbom` against latest stable packages for L1, L2, and L3.
+
+### Changed
+- **Strict Harness Pinning & Floating-Ref Detection (`debt.ts`, `lifecycle-ops.ts`):** `checkHarnessVersionDrift` and `syncHarnessVersionPins` now audit `package.json`, `lefthook.yml`, and `.github/workflows/ci.yml` and fail/sync unpinned floating `github:alan-vidal/dev-harness` invocations.
+- **Smart Zero-Downtime SQL Rule (`verify-diff.ts`, `scan-sql-secrets.ts`):** Standard `CREATE INDEX` is now permitted when `CREATE TABLE` occurs in the same migration file (compatible with `drizzle-kit` initial migrations), while pre-existing tables still require non-transactional `CREATE INDEX CONCURRENTLY`. Expanded SQL scanning to L3 Go migration paths.
+- **Peer-Aware & Multi-Root `doctor` / `dep-freshness` / `supply-chain`:** `doctor` now parses `tsconfig.json` (all 5 strict flags + `extends`) and `biome.json` (verifying rule severity `!= "off"`) semantically via JSONC; `dep-freshness` distinguishes `peerDependencies`-constrained majors (`[INFO]`) and active `docs/STACK_ADJUSTMENT.md` exemptions from actionable upgrades and checks `go.mod` prereleases; `supply-chain` scans `node_modules/.bun/`, `bun.lock`, `frontend/node_modules`, and `go.mod` for complete SBOM/license checks and enforces an audited `trustedDependencies` allowlist (`@ast-grep/cli`, `esbuild`, `sharp`, `lefthook`, `@parcel/watcher`, `lightningcss`).
+- **Upgraded Gate 2B Scaffolds (TS & Go) & Astro Frontmatter Split (`scan-ts.ts`):** Fixed `.astro` frontmatter server imports falsely flagged as client-side; upgraded TS Gate 2B (`Zod 4` `env.ts`, `DomainError`/`InfrastructureError`, Drizzle 0.45+ `error.cause` unwrapping in `pg-error.ts`, single-source `security-headers.ts` preserving SvelteKit 3 CSP, `@opentelemetry/api` `telemetry.ts`, `/healthz`, `DEFAULT` partition in `0000_audit_logs_partitioned.sql`) and Go Gate 2B (`config`, `auth`, `observability`, `middleware/security.go`, `0000` SQL, expanded `.golangci.yml` v2); parameterized `template/.github/workflows/ci.yml` across L1/L2/L3 and added L3 `gomod` + `frontend` entries to `.github/dependabot.yml`.
+- **Modernized Sub-Agent Permissions, Contracts & Skill Friction Rules:** Updated `SA_BUILDER.md`, `SA2_DESIGN.md`, `SA3_DESIGN.md`, `STACK.md`, `ARCHITECTURE.md`, `DESIGN.md` (`ui-taste` -> `minimalist-ui`), `ui.md`, and `skill-audit.ts` for Svelte 5.63, SvelteKit 3.7, Astro 5/6, Tailwind v4, Zod 4, Vite 8, and L3 Go.
+
 ## [1.4.1] - 2026-12-26
 
 ### Added
