@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "harnessVersion": "1.5.0",
+  "harnessVersion": "1.5.1",
   "policy": "latest-stable-only",
   "description": "Decoupled ecosystem capability profile separating volatile tool versions/idioms from immutable STACK.md and ARCHITECTURE.md invariants.",
   "runtime": {

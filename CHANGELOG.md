@@ -5,6 +5,11 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-28
+
+### Added
+- **Level-Specific Kickoff Prompts & CLI (`dev-harness kickoff` + `.harness/kickoff/KICKOFF.md`):** Automatically deploys an editable, preserved (non-SHA-256-locked) level-specific kickoff prompt (`L1` Astro, `L2` SvelteKit/Bun/PG, `L3` Go+FE/AI) during `init`/`install` (with `0` cold-start or `harness_map.md` token overhead) and wires automatic discovery in `AGENT.md` (`BOOTSTRAP_PATH`) and `L1` slim router. Guides a 3-round discovery interview covering business rules, stack-neutral information flows, 6–12m future feature horizon, a mandatory Mermaid Information Flow Diagram approval gate (solid MVP vs dashed future seams), brownfield debt detection, and versioned `docs/IMPLEMENTATION_PLAN.md` generation before writing code.
+
 ## [1.5.0] - 2026-12-28
 
 ### Added
