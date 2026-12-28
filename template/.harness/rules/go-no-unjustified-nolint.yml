@@ -1,0 +1,15 @@
+id: go-no-unjustified-nolint
+language: go
+severity: error
+message: "Avoid bare or unjustified //nolint directives. Specify the linter and a concrete reason: //nolint:<linter> // <reason>."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: comment
+  all:
+    - regex: "//nolint\\b"
+    - not:
+        regex: "//nolint:[a-z0-9,_-]+\\s*//\\s*\\S+"

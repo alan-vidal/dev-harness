@@ -12,3 +12,17 @@ rule:
     - regex: "\\{@html\\s+"
     - not:
         regex: "\\{@html\\s+(?:DOMPurify\\.sanitize|sanitizeHtml)\\s*\\("
+---
+id: no-unsafe-astro-html
+language: html
+severity: error
+message: "Potential XSS via raw Astro set:html. Sanitize explicitly with sanitizeHtml(...) or DOMPurify.sanitize(...) before rendering."
+files:
+  - "src/**/*.astro"
+  - "frontend/src/**/*.astro"
+rule:
+  kind: attribute
+  all:
+    - regex: "set:html\\s*=\\s*\\{"
+    - not:
+        regex: "set:html\\s*=\\s*\\{\\s*(?:DOMPurify\\.sanitize|sanitizeHtml)\\s*\\("
