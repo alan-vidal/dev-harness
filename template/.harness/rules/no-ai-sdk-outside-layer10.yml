@@ -1,0 +1,14 @@
+id: no-ai-sdk-outside-layer10
+language: typescript
+severity: error
+message: "LLM SDKs must stay isolated inside Layer 10 (modules/ai/ or shared/ai/), never imported directly in domain/ or src/routes/."
+files:
+  - "modules/*/domain/**/*.ts"
+  - "src/routes/**/*.ts"
+  - "frontend/src/routes/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: import_statement
+  regex: "from\\s+[\"'](?:@google/genai|openai|@anthropic-ai/sdk|ai)(?:/[^\"']*)?[\"']"

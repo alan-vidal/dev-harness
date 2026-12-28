@@ -99,6 +99,10 @@ export async function buildTrackedHashes(
   return files;
 }
 
+const PIN_SYNC_FILES = ["package.json", "lefthook.yml", ".github/workflows/ci.yml"] as const;
+const FLOATING_HARNESS_PIN_RE =
+  /github:alan-vidal\/dev-harness(?![#@](?:v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|v\{\{HARNESS_VERSION\}\}|[0-9a-f]{40}))/g;
+
 export async function syncHarnessVersionPins(
   targetRoot: string,
   version: string,
@@ -106,12 +110,14 @@ export async function syncHarnessVersionPins(
 ): Promise<number> {
   let updated = 0;
   const expectedTag = `dev-harness#v${version}`;
-  for (const relPath of ["lefthook.yml", ".github/workflows/ci.yml"]) {
+  for (const relPath of PIN_SYNC_FILES) {
     const absPath = join(targetRoot, relPath);
     const file = Bun.file(absPath);
     if (!(await file.exists())) continue;
     const text = await file.text();
-    const next = text.replace(/dev-harness#v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/g, expectedTag);
+    const next = text
+      .replace(/dev-harness#v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/g, expectedTag)
+      .replace(FLOATING_HARNESS_PIN_RE, `github:alan-vidal/${expectedTag}`);
     if (next !== text) {
       if (!dryRun) await Bun.write(absPath, next);
       updated += 1;

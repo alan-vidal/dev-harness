@@ -1,7 +1,7 @@
 id: no-unjustified-suppression
 language: typescript
 severity: error
-message: "Avoid @ts-ignore/@ts-nocheck or unjustified biome-ignore. Fix the root cause or use @ts-expect-error / biome-ignore with a concrete reason."
+message: "Avoid @ts-ignore/@ts-nocheck or unjustified biome-ignore/oxlint-disable/eslint-disable. Fix the root cause or include a concrete reason."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -18,3 +18,7 @@ rule:
         - regex: "biome-ignore\\s+"
         - not:
             regex: "biome-ignore\\s+[^:\\n]+:\\s*\\S+"
+    - all:
+        - regex: "(?:oxlint|eslint)-disable(?:-next-line|-line)?\\b"
+        - not:
+            regex: "(?:oxlint|eslint)-disable(?:-next-line|-line)?\\s+[^:\\n]+(?:--|:)\\s*\\S+"

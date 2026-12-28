@@ -68,7 +68,7 @@ Load ONLY the contracts required by the active lane and affected layers:
 3. Verify Git is initialized (`main`) and `.gitignore` excludes `.agents/` while tracking `.harness/`.
 
 ### Phase 1: Product Gate (Gate 1)
-- `BOOTSTRAP_PATH`: Complete `./docs/PRD.md` (scope, RBAC, languages, module map) and freeze Gate 1.
+- `BOOTSTRAP_PATH`: If `./.harness/kickoff/KICKOFF.md` exists and `gate_1_prd: pending`, execute its 3-round discovery interview (business rules, information flows, future feature horizon, Mermaid Information Flow Diagram approval gate) to populate `./docs/PRD.md`, `./DESIGN.md`, `./.harness/AGENT_STATE.md`, and `./docs/IMPLEMENTATION_PLAN.md` before writing code. Otherwise complete `./docs/PRD.md` (scope, RBAC, languages, module map) and freeze Gate 1.
 - `MODULE_PATH`: Create or verify `./docs/specs/<module>.md` using `./.harness/contracts/PRD_MODULO.md` (including async events, `ActorContext` rules, error modes, and *Given/When/Then* criteria).
 
 ### Phase 2: Architecture, Toolchain Profile, Hosting, `i18n` & Skills Gate (Gate 2 — `BOOTSTRAP_PATH` only)
@@ -76,12 +76,12 @@ Load ONLY the contracts required by the active lane and affected layers:
 - Initialize scaffolding (`ARCHITECTURE.md` for L2–L3; minimal Astro for L1) and `docker-compose.yml` (L2–L3). Always resolve packages live via `bun create` / `bun add` targeting the **latest stable (non-beta)** release (never hand-type versions from memory) and verify freshness with `dev-harness doctor` (`bun outdated`).
 - *In `MODULE_PATH`: skip Phase 2 unless adding an external integration or stack exception.*
 
-### Phase 2B: Day-0 Foundations Gate (Gate 2B — `BOOTSTRAP_PATH` L2–L3 only)
-**Zero-token bootstrap first:** Run `dev-harness scaffold --gate2b` (L2 TS) or `dev-harness scaffold --gate2b --level go` (L3 Go) to generate baseline primitives in `15 ms` instead of hand-authoring boilerplate. Then customize and block Phase 4 until all 6 foundational primitives exist and `dev-harness doctor --strict && dev-harness check --arch --strict` exit `0`:
-1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + active `toolchain_profile` linter (`biome.json` for `bun-biome` **XOR** Oxlint/Oxfmt/Vitest in `vite.config.ts` for `vite-plus`, zero dual linter).
-2. **Fail-Fast Config:** `shared/config/env.ts` (Zod boot validation, zero hardcoded secret fallbacks in production) synced with `.env.example`.
-3. **Structured Logging & Observability:** `shared/logger/` (JSON, PII/secret redaction, `requestId` generated in `src/hooks.server.ts`) and `shared/observability/` (OpenTelemetry OTLP metrics/traces + `/healthz`).
-4. **Global Error & Edge Security:** `shared/errors/{app-error,pg-error}.ts`, `runAction()` / `runApiHandler()` / `guarded()` wrappers, styled `src/routes/+error.svelte`, and `src/hooks.server.ts` enforcing the 4 security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`), explicit CORS allowlist, and rate-limiting on auth/public routes.
+### Phase 2B: Day-0 Foundations Gate (Gate 2B — `BOOTSTRAP_PATH` L2–L3 only; L1 runs `scaffold --visual-audit`)
+**Zero-token bootstrap first:** Run `dev-harness scaffold --gate2b` (L2 TS) or `dev-harness scaffold --gate2b --level go` (L3 Go) to generate baseline primitives in `15 ms` instead of hand-authoring boilerplate (for L1 Astro, run `dev-harness scaffold --visual-audit`). Consult `./.harness/ecosystem.json` for decoupled modern framework capabilities (SvelteKit 3.7 `vite.config.ts`, Svelte 5.63 `{@attach}`, Zod 4, Drizzle 0.45+, Astro 5/6). Block Phase 4 until all 6 foundational primitives exist and `dev-harness doctor --strict && dev-harness check --arch --strict` exit `0`:
+1. **Strict Static Baseline:** `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noImplicitReturns`, `noFallthroughCasesInSwitch`) + active `toolchain_profile` linter (`biome.json` for `bun-biome` **XOR** Oxlint/Oxfmt/Vitest in `vite.config.ts` for `vite-plus`, zero dual linter).
+2. **Fail-Fast Config:** `shared/config/env.ts` (Zod 4 boot validation, zero hardcoded secret fallbacks in production) synced with `.env.example`.
+3. **Structured Logging & Observability:** `shared/logger/` (JSON, PII/secret redaction, `requestId` generated in `src/hooks.server.ts`) and `shared/observability/` (OpenTelemetry `@opentelemetry/api` OTLP metrics/traces + `/healthz`).
+4. **Global Error & Edge Security:** `shared/errors/{app-error,pg-error}.ts`, `runAction()` / `runApiHandler()` / `guarded()` wrappers, styled `src/routes/+error.svelte`, and `src/hooks.server.ts` + `shared/http/security-headers.ts` enforcing the 4 security headers (preserving framework-managed `CSP` in `vite.config.ts`), explicit CORS allowlist, and rate-limiting on auth/public routes.
 5. **Core Module (`modules/core/`):** `Bun.password` (`argon2id`), hashed sessions with TTL/rotation, secure cookies (`HttpOnly`, `Secure`, `SameSite`), CSRF (`Origin`), atomic RBAC (`requirePermission`), and single unified `schema_core.audit_logs` (`jsonb`, `bigint`).
 6. **Test & DB Isolation:** `docker-compose.yml` with `db-test` (`tmpfs`), separated `test:unit` (no DB) and `test:integration` (Postgres) scripts, and initial migration `0000` (zero `db:push`).
 

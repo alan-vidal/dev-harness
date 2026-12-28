@@ -3,3 +3,4 @@ ruleDirs:
 languageGlobs:
   html:
     - "*.svelte"
+    - "*.astro"

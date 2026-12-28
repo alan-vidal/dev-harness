@@ -23,14 +23,28 @@ write_permissions:
   - ./internal/**
   - ./cmd/**
   - ./frontend/**
+  - ./scripts/**
+  - ./tests/perf/**
   - ./docs/specs/{{MODULE}}.tasks.md
   - ./package.json
   - ./bun.lock
   - ./tsconfig.json
   - ./biome.json
+  - ./knip.json
+  - ./playwright.config.ts
   - ./drizzle.config.ts
   - ./vite.config.ts
   - ./svelte.config.js
+  - ./astro.config.mjs
+  - ./astro.config.ts
+  - ./.env.example
+  - ./docker-compose.yml
+  - ./docker-compose.prod.yml
+  - ./Dockerfile
+  - ./go.mod
+  - ./go.sum
+  - ./sqlc.yaml
+  - ./.golangci.yml
 forbidden_writes:
   - ./AGENTS.md
   - ./DESIGN.md
@@ -95,10 +109,10 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
 1. **Lint & Format:**
    - `bun-biome` profile: `bunx biome check .` (or `golangci-lint run` for Go L3)
    - `vite-plus` profile: `bunx vp lint && bunx vp fmt --check`
-2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `go vet ./...`
+2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `bunx astro check` / `go vet ./...`
 3. **Architecture, AST & Diff Scope:**
    - **Fast iteration:** `dev-harness check --arch --changed` (scans only modified/untracked files; short-circuits `ast-grep` on non-code diffs).
-   - **Final handoff gate:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (full barrel isolation, DAG cycles, 25 TS/Go `ast-grep` rules, module write scope, and destructive-change guardrails; in brownfield repos, commit `.harness/debt-budget.json` after `--snapshot-debt` before running `verify-diff`).
+   - **Final handoff gate:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (full barrel isolation, DAG cycles, 27 TS/Astro/Go `ast-grep` rules, module write scope, and destructive-change guardrails; in brownfield repos, commit `.harness/debt-budget.json` after `--snapshot-debt` before running `verify-diff`).
 4. **Unit & Contract Tests:**
    - `bun-biome` profile: `bun run test:unit` (`bun test`) / `go test -race ./...`
    - `vite-plus` profile: `bunx vp test run`

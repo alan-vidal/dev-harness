@@ -12,6 +12,7 @@ export interface AgentStateMeta {
   installLevel: InstallLevel;
   multitenancy: boolean;
   i18nEnabled: boolean;
+  frontendRoot: string;
 }
 
 function stripYamlValue(raw: string): string {
@@ -132,6 +133,20 @@ function parseStackLevel(raw: string | undefined): AgentStateMeta["stackLevel"] 
   return "uninitialized";
 }
 
+async function resolveFrontendRoot(
+  targetRoot: string,
+  stackLevel: AgentStateMeta["stackLevel"],
+  explicitRoot?: string,
+): Promise<string> {
+  if (explicitRoot && !explicitRoot.startsWith("[")) {
+    return explicitRoot.replace(/^\.\//, "").replace(/\/$/, "") || ".";
+  }
+  if (stackLevel === "L3" && (await Bun.file(join(targetRoot, "frontend/package.json")).exists())) {
+    return "frontend";
+  }
+  return ".";
+}
+
 export async function readAgentStateMeta(targetRoot: string): Promise<AgentStateMeta> {
   const stateFile = Bun.file(join(targetRoot, ".harness/AGENT_STATE.md"));
   if (!(await stateFile.exists())) {
@@ -141,17 +156,21 @@ export async function readAgentStateMeta(targetRoot: string): Promise<AgentState
       installLevel: "full",
       multitenancy: false,
       i18nEnabled: false,
+      frontendRoot: ".",
     };
   }
   const text = await stateFile.text();
   const profileMatch = text.match(/^toolchain_profile:\s*["']?(vite-plus|bun-biome)["']?/m);
   const levelMatch = text.match(/^stack_level:\s*["']?(L1|L2|L3|uninitialized)["']?/m);
+  const feMatch = text.match(/^frontend_root:\s*["']?([^\n"']+)["']?/m);
   const stackLevel = parseStackLevel(levelMatch?.[1]);
+  const frontendRoot = await resolveFrontendRoot(targetRoot, stackLevel, feMatch?.[1]?.trim());
   return {
     profile: profileMatch?.[1] === "vite-plus" ? "vite-plus" : "bun-biome",
     stackLevel,
     installLevel: stackLevel === "L1" ? "l1" : "full",
     multitenancy: /^multitenancy:\s*true\b/m.test(text),
     i18nEnabled: /^i18n_enabled:\s*true\b/m.test(text),
+    frontendRoot,
   };
 }

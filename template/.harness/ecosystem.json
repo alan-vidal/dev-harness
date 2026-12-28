@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "harnessVersion": "1.5.1",
+  "policy": "latest-stable-only",
+  "description": "Decoupled ecosystem capability profile separating volatile tool versions/idioms from immutable STACK.md and ARCHITECTURE.md invariants.",
+  "runtime": {
+    "bun": {
+      "trustedDependenciesAllowlist": [
+        "@ast-grep/cli",
+        "esbuild",
+        "sharp",
+        "lefthook",
+        "@parcel/watcher",
+        "lightningcss"
+      ],
+      "projectLifecycleHooksForbidden": ["preinstall", "install", "postinstall"]
+    },
+    "typescript": {
+      "supportedMajors": [6, 7],
+      "requiredStrictFlags": [
+        "strict",
+        "noUncheckedIndexedAccess",
+        "noImplicitOverride",
+        "noImplicitReturns",
+        "noFallthroughCasesInSwitch"
+      ]
+    }
+  },
+  "frameworks": {
+    "svelte": {
+      "modernSyntax": "runes-and-attachments",
+      "deprecatedPatterns": ["export let", "$:", "use:enhance"],
+      "preferredReplacements": {
+        "use:": "{@attach ...} / fromAction"
+      }
+    },
+    "sveltekit": {
+      "configFiles": ["vite.config.ts", "svelte.config.js"],
+      "tsconfigExtends": ["$app/tsconfig", ".svelte-kit/tsconfig.json"],
+      "requiredPeerDepsOnV3": ["@opentelemetry/api"],
+      "cspSingleSourceOfTruth": "Configure HTML CSP in vite.config.ts sveltekit({ csp: { mode: 'auto' } }); apply fallback CSP in hooks only when !response.headers.has('Content-Security-Policy')."
+    },
+    "astro": {
+      "configFiles": ["astro.config.ts", "astro.config.mjs"],
+      "typecheckCommand": "bunx astro check",
+      "xssDirective": "set:html",
+      "tailwindV4Integration": "@tailwindcss/vite"
+    },
+    "tailwindcss": {
+      "v4CssFirst": "@theme",
+      "deprecatedConfigFiles": ["tailwind.config.js", "tailwind.config.cjs", "tailwind.config.ts"]
+    },
+    "paraglide": {
+      "generatedDirs": ["src/lib/paraglide"]
+    }
+  },
+  "libraries": {
+    "zod": {
+      "v4TrimFormatPattern": "z.string().trim().pipe(z.email()) / z.string().trim().pipe(z.url())",
+      "v4ErrorFormatting": "z.treeifyError() / z.prettifyError()",
+      "deprecatedV3Methods": ["z.string().email()", "z.string().url()", ".format()", ".flatten()"]
+    },
+    "drizzle": {
+      "errorCauseUnwrapping": true,
+      "l2ApprovedDrivers": ["Bun.sql (Priority 1)", "drizzle-orm/postgres-js (Priority 2 for session timeouts & migrations)"],
+      "createIndexPolicy": "Standard CREATE INDEX allowed on tables created in the same migration; CONCURRENTLY required on pre-existing tables."
+    },
+    "playwright": {
+      "preferredImport": "@playwright/test",
+      "a11yPackage": "@axe-core/playwright"
+    }
+  },
+  "toolchains": {
+    "vite": {
+      "rolldownNativeMajor": 8
+    },
+    "biome": {
+      "sharedCoverageOverrides": ["**/*.svelte", "**/*.astro", "**/scripts/**", "**/*.test.ts", "**/*.spec.ts", "src/lib/paraglide/**"]
+    },
+    "vitePlus": {
+      "suppressionDirectivesGuarded": ["oxlint-disable", "eslint-disable"]
+    },
+    "go": {
+      "golangciLintVersion": 2,
+      "requiredLinters": ["errcheck", "govet", "staticcheck", "bodyclose", "noctx", "gocognit", "gosec", "errorlint", "exhaustive", "sqlclosecheck", "rowserrcheck"]
+    }
+  }
+}

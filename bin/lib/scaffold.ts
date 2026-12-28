@@ -6,7 +6,8 @@ import { GATE_2B_FILES } from "./scaffold-templates.ts";
 
 export interface ScaffoldOptions {
   force?: boolean;
-  level?: "ts" | "go";
+  level?: "ts" | "go" | "l1";
+  visualAuditOnly?: boolean;
 }
 
 export async function runScaffoldGate2B(
@@ -14,11 +15,19 @@ export async function runScaffoldGate2B(
   options: ScaffoldOptions = {},
 ): Promise<number> {
   const stack = options.level ?? "ts";
-  console.log(`Scaffolding Gate 2B Day-0 Foundations (${stack}) in ${targetRoot}\n`);
+  const label = options.visualAuditOnly ? "visual-audit" : stack;
+  console.log(`Scaffolding Day-0 Foundations (${label}) in ${targetRoot}\n`);
   let created = 0;
   let skipped = 0;
-  const allFiles: Record<string, string> =
-    stack === "go" ? { ...GATE_2B_GO_FILES } : { ...GATE_2B_FILES, ...GATE_2B_OPS_FILES };
+  let allFiles: Record<string, string>;
+  if (options.visualAuditOnly || stack === "l1") {
+    const visualScript = GATE_2B_OPS_FILES["scripts/visual-audit.ts"];
+    allFiles = visualScript ? { "scripts/visual-audit.ts": visualScript } : {};
+  } else if (stack === "go") {
+    allFiles = { ...GATE_2B_GO_FILES };
+  } else {
+    allFiles = { ...GATE_2B_FILES, ...GATE_2B_OPS_FILES };
+  }
 
   for (const [relPath, content] of Object.entries(allFiles)) {
     const dest = join(targetRoot, relPath);

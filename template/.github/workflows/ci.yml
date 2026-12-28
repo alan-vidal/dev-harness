@@ -24,8 +24,10 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Install dependencies (root & optional L3 frontend)
+        run: |
+          if [ -f package.json ]; then bun install --frozen-lockfile; fi
+          if [ -f frontend/package.json ]; then (cd frontend && bun install --frozen-lockfile); fi
 
       - name: Verify harness architecture, integrity, licenses & AST rules
         run: |
@@ -41,13 +43,25 @@ jobs:
           '
 
       - name: Detect unused files, exports & dependencies (knip)
-        run: bunx --no-install knip --no-progress || bunx knip@6 --no-progress
+        run: |
+          if [ -f package.json ]; then bunx --no-install knip --no-progress || bunx knip --no-progress; fi
+          if [ -f frontend/package.json ]; then (cd frontend && (bunx --no-install knip --no-progress || bunx knip --no-progress)); fi
 
-      - name: Check copy-paste code duplication (jscpd <= 5%)
-        run: bunx --no-install jscpd src modules shared --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts" || bunx jscpd@4 src modules shared --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts"
+      - name: Check copy-paste code duplication (jscpd <= 5%, level-aware)
+        run: |
+          DIRS=""
+          for d in src modules shared internal cmd frontend/src; do
+            if [ -d "$d" ]; then DIRS="$DIRS $d"; fi
+          done
+          if [ -n "$DIRS" ]; then
+            bunx --no-install jscpd $DIRS --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts,**/*_test.go,**/paraglide/**" || bunx jscpd $DIRS --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts,**/*_test.go,**/paraglide/**"
+          fi
 
-      - name: Audit dependencies
-        run: bun audit --audit-level=high
+      - name: Audit dependencies (Bun & Go L3)
+        run: |
+          if [ -f package.json ]; then bun audit --audit-level=high; fi
+          if [ -f frontend/package.json ]; then (cd frontend && bun audit --audit-level=high); fi
+          if [ -f go.mod ] && command -v go >/dev/null 2>&1; then go test -race ./...; fi
 
       - name: Scan Git history for secrets (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0

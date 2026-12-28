@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "1.4.1",
+  "version": "1.5.1",
   "description": "Multi-agent governance system, SSOT contracts, and orchestration for AI-assisted web and application development with Bun.",
   "type": "module",
   "bin": {
@@ -39,6 +39,9 @@
   "engines": {
     "bun": ">=1.0.0"
   },
+  "trustedDependencies": [
+    "@ast-grep/cli"
+  ],
   "devDependencies": {
     "@ast-grep/cli": "^0.51.4",
     "@biomejs/biome": "^2.6.12",

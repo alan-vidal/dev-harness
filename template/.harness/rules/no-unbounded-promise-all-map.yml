@@ -5,6 +5,7 @@ message: "Unbounded Promise.all(items.map(...)) risks DB pool exhaustion under h
 files:
   - "modules/*/infrastructure/**/*.ts"
   - "modules/*/application/**/*.ts"
+  - "modules/*/service.ts"
 ignores:
   - "**/*.test.ts"
   - "**/*.spec.ts"

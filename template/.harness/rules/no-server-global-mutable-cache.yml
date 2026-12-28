@@ -6,6 +6,7 @@ files:
   - "src/routes/**/*.ts"
   - "modules/*/application/**/*.ts"
   - "modules/*/infrastructure/**/*.ts"
+  - "modules/*/service.ts"
 ignores:
   - "**/*.test.ts"
   - "**/*.spec.ts"

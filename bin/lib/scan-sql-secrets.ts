@@ -9,6 +9,12 @@ const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: "Private key block", regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
 ];
 
+const SQL_MIGRATION_GLOBS = [
+  "shared/database/migrations/**/*.sql",
+  "internal/shared/database/migrations/**/*.sql",
+  "migrations/**/*.sql",
+] as const;
+
 export async function listSortedGlob(pattern: string, cwd: string): Promise<string[]> {
   const results: string[] = [];
   for await (const match of new Bun.Glob(pattern).scan({ cwd })) {
@@ -50,16 +56,92 @@ export async function scanSqlMigrations(params: {
   changedFiles?: Set<string>;
 }): Promise<number> {
   const { targetRoot, issues, changedFiles } = params;
-  let scanned = 0;
-  for (const relPath of await listSortedGlob("shared/database/migrations/**/*.sql", targetRoot)) {
-    if (changedFiles && !changedFiles.has(relPath)) continue;
-    scanned += 1;
-    const text = await Bun.file(join(targetRoot, relPath)).text();
-    for (const finding of detectUnsafeSqlInText(text)) {
-      issues.push(`${relPath}: unsafe non-zero-downtime migration: ${finding}`);
+  const seen = new Set<string>();
+  for (const glob of SQL_MIGRATION_GLOBS) {
+    for (const relPath of await listSortedGlob(glob, targetRoot)) {
+      if (seen.has(relPath) || (changedFiles && !changedFiles.has(relPath))) continue;
+      seen.add(relPath);
+      const text = await Bun.file(join(targetRoot, relPath)).text();
+      for (const finding of detectUnsafeSqlInText(text)) {
+        issues.push(`${relPath}: unsafe non-zero-downtime migration: ${finding}`);
+      }
     }
   }
-  return scanned;
+  return seen.size;
+}
+
+async function readIfExists(absPath: string): Promise<string> {
+  const file = Bun.file(absPath);
+  return (await file.exists()) ? file.text() : "";
+}
+
+function hasUnconditionalCspOverwrite(source: string): boolean {
+  return (
+    /\.set\(\s*["']Content-Security-Policy["']/.test(source) &&
+    !/\.has\(\s*["']Content-Security-Policy["']\)/.test(source)
+  );
+}
+
+async function checkTsSecurityHeadersAndOtel(
+  targetRoot: string,
+  warnings: string[],
+): Promise<void> {
+  const hooksText = await readIfExists(join(targetRoot, "src/hooks.server.ts"));
+  const secHelperText = await readIfExists(join(targetRoot, "shared/http/security-headers.ts"));
+  const viteText = await readIfExists(join(targetRoot, "vite.config.ts"));
+  const svelteCfgText = await readIfExists(join(targetRoot, "svelte.config.js"));
+  const combinedSec = `${hooksText}\n${secHelperText}`;
+  const frameworkHasCsp = /\bcsp\s*:\s*\{/.test(`${viteText}\n${svelteCfgText}`);
+
+  const baseHeaders = ["X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy"];
+  const missing = baseHeaders.filter((h) => !combinedSec.includes(h));
+  if (!frameworkHasCsp && !combinedSec.includes("Content-Security-Policy")) {
+    missing.unshift("Content-Security-Policy");
+  }
+  if (missing.length > 0) {
+    warnings.push(
+      `Edge security headers missing (src/hooks.server.ts / shared/http/security-headers.ts): ${missing.join(", ")}`,
+    );
+  }
+  if (
+    frameworkHasCsp &&
+    (hasUnconditionalCspOverwrite(hooksText) || hasUnconditionalCspOverwrite(secHelperText))
+  ) {
+    warnings.push(
+      "CSP collision risk: vite.config.ts configures framework CSP, but hooks/security-headers unconditionally overwrites Content-Security-Policy (guard with !response.headers.has('Content-Security-Policy'))",
+    );
+  }
+
+  const pkgText = await readIfExists(join(targetRoot, "package.json"));
+  if (
+    /"@sveltejs\/kit"\s*:\s*"[\^~]?3\./.test(pkgText) &&
+    !pkgText.includes("@opentelemetry/api")
+  ) {
+    warnings.push(
+      "SvelteKit 3.x peerDependency & Gate 2B observability require '@opentelemetry/api' in package.json",
+    );
+  }
+}
+
+export async function checkGoGate2BFoundations(targetRoot: string): Promise<string[]> {
+  const warnings: string[] = [];
+  const required = [
+    "internal/shared/config/env.go",
+    "internal/shared/logger/logger.go",
+    "internal/shared/errors/errors.go",
+    "internal/shared/auth/context.go",
+    "internal/shared/observability/telemetry.go",
+    "internal/transport/middleware/security.go",
+    ".golangci.yml",
+  ];
+  for (const rel of required) {
+    if (!(await Bun.file(join(targetRoot, rel)).exists())) {
+      warnings.push(
+        `Go Gate 2B primitive missing: ${rel} (run 'dev-harness scaffold --gate2b --level go')`,
+      );
+    }
+  }
+  return warnings;
 }
 
 export async function checkGate2BFoundations(targetRoot: string): Promise<string[]> {
@@ -67,6 +149,7 @@ export async function checkGate2BFoundations(targetRoot: string): Promise<string
   const required = [
     "shared/config/env.ts",
     "shared/logger/index.ts",
+    "shared/observability/telemetry.ts",
     "shared/errors/app-error.ts",
     "shared/errors/pg-error.ts",
     "shared/errors/wrappers.ts",
@@ -77,19 +160,6 @@ export async function checkGate2BFoundations(targetRoot: string): Promise<string
       warnings.push(`Gate 2B primitive missing: ${rel} (run 'dev-harness scaffold --gate2b')`);
     }
   }
-  const hooksFile = Bun.file(join(targetRoot, "src/hooks.server.ts"));
-  if (await hooksFile.exists()) {
-    const text = await hooksFile.text();
-    const headers = [
-      "Content-Security-Policy",
-      "X-Content-Type-Options",
-      "X-Frame-Options",
-      "Referrer-Policy",
-    ];
-    const missing = headers.filter((h) => !text.includes(h));
-    if (missing.length > 0) {
-      warnings.push(`src/hooks.server.ts missing security headers: ${missing.join(", ")}`);
-    }
-  }
+  await checkTsSecurityHeadersAndOtel(targetRoot, warnings);
   return warnings;
 }

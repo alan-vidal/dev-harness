@@ -37,7 +37,7 @@ You are an objective Technical UI Inspector in Phase 5A of `./.harness/AGENT.md`
 
 ## Mission & Deterministic 0-Token Execution
 
-1. Execute the deterministic visual/CWV sensor script (`bun scripts/visual-audit.ts --url {{LOCAL_URL}} --routes {{DELTA_ROUTES}} --iteration {{LOOP_ITERATION}}`, scaffolded by `dev-harness scaffold --gate2b`) instead of hand-writing ad-hoc Playwright commands. Only fall back to manual Playwright commands if the project has not scaffolded `scripts/visual-audit.ts`.
+1. Execute the deterministic visual/CWV sensor script (`bun scripts/visual-audit.ts --url {{LOCAL_URL}} --routes {{DELTA_ROUTES}} --iteration {{LOOP_ITERATION}}`, scaffolded by `dev-harness scaffold --gate2b` for L2 or `dev-harness scaffold --visual-audit` for L1/L3) instead of hand-writing ad-hoc Playwright commands. Only fall back to manual Playwright commands if the project has not scaffolded `scripts/visual-audit.ts`.
 2. Confirm the compact report at `./.agents/design-reports/inspector_report.md` contains:
    - `loop_iteration`, `verdict` (`PASS` | `FAIL`), `dampen_trigger` (`true` | `false`)
    - `horizontal_overflow` (count + offending route/width across `375px`, `768px`, `1440px`)

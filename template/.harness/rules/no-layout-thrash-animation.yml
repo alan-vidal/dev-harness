@@ -13,11 +13,13 @@ rule:
 id: no-layout-thrash-animation-svelte
 language: html
 severity: error
-message: "Avoid animating layout properties (top/left/width/height) or 'transition: all' inside Svelte <style>. Animate transform and opacity only."
+message: "Avoid animating layout properties (top/left/width/height) or 'transition: all' inside Svelte/Astro <style>. Animate transform and opacity only."
 files:
   - "src/**/*.svelte"
   - "modules/**/*.svelte"
   - "frontend/src/**/*.svelte"
+  - "src/**/*.astro"
+  - "frontend/src/**/*.astro"
 rule:
   kind: raw_text
   regex: "(?:transition(?:-property)?\\s*:\\s*all\\b|transition-property\\s*:[^;\\n]*\\b(?:top|left|right|bottom|width|height|margin)\\b)"

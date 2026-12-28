@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "./exec.ts";
 import { extractPromptWriteLists } from "./frontmatter.ts";
+import { TRUSTED_DEPENDENCY_ALLOWLIST } from "./supply-chain.ts";
 
 export interface VerifyDiffOptions {
   agent: string;
@@ -35,11 +36,24 @@ const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegEx
     label: "ADD COLUMN ... NOT NULL without DEFAULT",
     regex: /\bADD\s+(?:COLUMN\s+)?[\w."]+\s+[^;]*\bNOT\s+NULL\b(?![^;]*\bDEFAULT\b)/i,
   },
-  {
-    label: "CREATE INDEX without CONCURRENTLY",
-    regex: /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)/i,
-  },
 ];
+
+const NON_CONCURRENT_INDEX_RE =
+  /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)(?:IF\s+NOT\s+EXISTS\s+)?(?:[\w."'`]+\s+)?ON\s+(?:ONLY\s+)?([\w."'`]+)/gi;
+const CREATE_TABLE_RE =
+  /\bCREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w."'`]+)/gi;
+
+function normalizeSqlIdent(raw: string): string {
+  return raw.replace(/["'`]/g, "").trim().toLowerCase();
+}
+
+function extractCreatedTables(sqlText: string): Set<string> {
+  const tables = new Set<string>();
+  for (const match of sqlText.matchAll(CREATE_TABLE_RE)) {
+    if (match[1]) tables.add(normalizeSqlIdent(match[1]));
+  }
+  return tables;
+}
 
 function normalizeRelPath(input: string): string {
   return input.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -128,7 +142,56 @@ export function detectUnsafeSqlInText(sqlText: string): string[] {
       findings.push(`${rule.label} ('${snippet}')`);
     }
   }
+  const createdTables = extractCreatedTables(sqlText);
+  for (const match of sqlText.matchAll(NON_CONCURRENT_INDEX_RE)) {
+    const tableName = match[1] ? normalizeSqlIdent(match[1]) : "";
+    if (tableName && createdTables.has(tableName)) continue;
+    const snippet = match[0].replace(/\s+/g, " ").trim();
+    findings.push(`CREATE INDEX without CONCURRENTLY on existing table ('${snippet}')`);
+    break;
+  }
   return findings;
+}
+
+function findUnlistedTrustedDepsInDiff(addedBody: string): string[] {
+  const block = addedBody.match(/"trustedDependencies"\s*:\s*\[([\s\S]*?)\]/);
+  if (!block?.[1]) return [];
+  const unlisted: string[] = [];
+  for (const m of block[1].matchAll(/"([^"]+)"/g)) {
+    const pkg = m[1]?.trim();
+    if (pkg && !TRUSTED_DEPENDENCY_ALLOWLIST.has(pkg)) unlisted.push(pkg);
+  }
+  return unlisted;
+}
+
+function collectAddedDiffViolations(
+  changedFiles: string[],
+  diffText: string,
+  violations: string[],
+): void {
+  const addedBody = diffText
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+    .map((line) => line.slice(1))
+    .join("\n");
+  for (const finding of detectUnsafeSqlInText(addedBody)) {
+    violations.push(
+      `Unsafe/destructive SQL detected in diff: ${finding} without --approved-escalation <TICKET-ID>`,
+    );
+  }
+  const touchedPkg = changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"));
+  if (!touchedPkg) return;
+  if (/"(?:preinstall|install|postinstall)"\s*:/.test(addedBody)) {
+    violations.push(
+      "package.json: lifecycle install hook added without --approved-escalation <TICKET-ID>",
+    );
+  }
+  for (const pkg of findUnlistedTrustedDepsInDiff(addedBody)) {
+    violations.push(
+      `package.json: unlisted trustedDependencies '${pkg}' added without --approved-escalation <TICKET-ID>`,
+    );
+  }
 }
 
 function collectDiffViolations(params: {
@@ -155,27 +218,7 @@ function collectDiffViolations(params: {
       );
     }
   }
-  if (!hasEscalation) {
-    const addedBody = diffText
-      .replace(/\r\n/g, "\n")
-      .split("\n")
-      .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
-      .map((line) => line.slice(1))
-      .join("\n");
-    for (const finding of detectUnsafeSqlInText(addedBody)) {
-      violations.push(
-        `Unsafe/destructive SQL detected in diff: ${finding} without --approved-escalation <TICKET-ID>`,
-      );
-    }
-    if (
-      changedFiles.includes("package.json") &&
-      /"(?:preinstall|install|postinstall)"\s*:/.test(addedBody)
-    ) {
-      violations.push(
-        "package.json: lifecycle install hook added without --approved-escalation <TICKET-ID>",
-      );
-    }
-  }
+  if (!hasEscalation) collectAddedDiffViolations(changedFiles, diffText, violations);
   return violations;
 }
 
