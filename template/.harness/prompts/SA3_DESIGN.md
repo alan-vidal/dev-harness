@@ -19,6 +19,7 @@ write_permissions:
   - ./src/components/**
   - ./src/lib/components/**
   - ./frontend/src/**/*.svelte
+  - ./frontend/src/**/*.astro
   - ./frontend/src/lib/components/**
   - ./modules/*/client.ts
   - ./modules/*/ui/**

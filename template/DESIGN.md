@@ -75,7 +75,7 @@ This document is the Single Source of Truth (SSOT) for the project's **visual id
 
 ---
 
-## 3. Color palette, surfaces, and Tailwind tokens
+## 3. Color palette, surfaces, and Tailwind v4 CSS-first tokens (`@theme`)
 
 ### Mandatory questions (resolve before Phase 3)
 
@@ -133,7 +133,7 @@ This document is the Single Source of Truth (SSOT) for the project's **visual id
 
 ## 6. Conflict escalation protocol
 
-If an `SA1_DESIGN.md` proposal, a skill recommendation (`ui-ux-pro-max`, `distill`, `quieter`, `ui-taste`), or a functional requirement in `./docs/PRD.md` conflicts with this contract, **halt the current phase** and emit this exact block flush-left:
+If an `SA1_DESIGN.md` proposal, a skill recommendation (`ui-ux-pro-max`, `distill`, `quieter`, `minimalist-ui`), or a functional requirement in `./docs/PRD.md` conflicts with this contract, **halt the current phase** and emit this exact block flush-left:
 
 [ESCALATION_REQUIRED]
 

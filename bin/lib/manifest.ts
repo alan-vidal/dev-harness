@@ -12,6 +12,7 @@ export interface TemplateFileSet {
 const GOVERNANCE_FILES = [
   "AGENTS.md",
   ".harness/AGENT.md",
+  ".harness/ecosystem.json",
   ".harness/sgconfig.yml",
   ".harness/contracts/STACK.md",
   ".harness/contracts/ARCHITECTURE.md",
@@ -46,16 +47,19 @@ const GOVERNANCE_FILES = [
   ".harness/rules/no-unbounded-promise-all-map.yml",
   ".harness/rules/no-dynamic-code-exec.yml",
   ".harness/rules/no-global-process-escape.yml",
+  ".harness/rules/no-ai-sdk-outside-layer10.yml",
   ".harness/rules/go-no-fmt-print.yml",
   ".harness/rules/go-no-default-http-client.yml",
   ".harness/rules/go-no-naked-listen-and-serve.yml",
   ".harness/rules/go-no-unscoped-goroutine.yml",
   ".harness/rules/go-no-sql-concat.yml",
+  ".harness/rules/go-no-unjustified-nolint.yml",
 ] as const;
 
 const L1_GOVERNANCE_FILES = [
   "AGENTS.md",
   ".harness/AGENT.md",
+  ".harness/ecosystem.json",
   ".harness/sgconfig.yml",
   ".harness/contracts/STACK.md",
   ".harness/contracts/DESIGN_CURATOR.md",
