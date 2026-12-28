@@ -2,6 +2,7 @@ import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readAgentStateMeta } from "./frontmatter.ts";
 import { resolveUpdateTemplateDir } from "./git-ref.ts";
+import { KICKOFF_REL_PATH, writeKickoffPrompt } from "./kickoff.ts";
 import { L1_SLIM_AGENT_STATE_MD, L1_SLIM_AGENTS_MD } from "./l1-templates.ts";
 import {
   type IdeTarget,
@@ -136,6 +137,12 @@ export async function runInstall(
   }
   const shimHashes = await writeIdeShims(targetRoot, ides, { overwrite: false });
   await applyStackLevelState(targetRoot, level, options.stackLevel);
+  const kickoffLevel = level === "l1" ? "L1" : (options.stackLevel ?? "L2");
+  const kickoffStatus = await writeKickoffPrompt(targetRoot, kickoffLevel, { force: false });
+  if (kickoffStatus === "created") {
+    createdCount += 1;
+    console.log(`  [+] ${KICKOFF_REL_PATH} (${kickoffLevel} kickoff prompt, editable)`);
+  }
   if (await ensureMandatoryGitignoreEntries(targetRoot)) {
     console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");
   }
@@ -148,6 +155,9 @@ export async function runInstall(
     files: await buildTrackedHashes(targetRoot, set.governance, shimHashes),
   });
   console.log(`\nDone: ${createdCount} file(s) created, ${skippedCount} skipped.`);
+  console.log(
+    `Next step: fill your brief in ${KICKOFF_REL_PATH} and tell your agent to execute it (switch level anytime via 'dev-harness kickoff --level l1|l2|l3 --write --force').`,
+  );
 }
 
 async function applyUpdateGovernance(params: {

@@ -5,6 +5,7 @@ import { runCheck } from "./lib/check.ts";
 import { runDoctor } from "./lib/doctor.ts";
 import { pathExists, runInstall, runUpdate } from "./lib/fs-ops.ts";
 import { runIdes } from "./lib/ides.ts";
+import { runKickoff } from "./lib/kickoff.ts";
 import { runLearn } from "./lib/learn.ts";
 import { parseIdeList, runUninstall } from "./lib/lifecycle.ts";
 import { type InstallLevel, readManifest } from "./lib/manifest.ts";
@@ -41,6 +42,7 @@ Commands:
   learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
   scaffold --gate2b [dir] [--level l1|ts|go] [--force]                Generate Day-0 L2 (TS), L3 (Go) or L1 foundations
   scaffold --visual-audit [dir] [--force]                             Generate scripts/visual-audit.ts (Playwright + axe-core + CWV) for any level
+  kickoff [dir] [--level l1|l2|l3] [--write] [--force]                Print or regenerate level-specific .harness/kickoff/KICKOFF.md prompt
   verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
   --version, -v                                                       Show CLI version
   --help, -h                                                          Show this help message
@@ -284,6 +286,12 @@ async function dispatch(
         visualAuditOnly,
       });
     }
+    case "kickoff":
+      return runKickoff(target, {
+        level: parseStackLevelHint(getFlagValue(args, "--level")),
+        write: args.includes("--write"),
+        force: args.includes("--force"),
+      });
     case "verify-diff":
       return dispatchVerifyDiff(args);
     default:
