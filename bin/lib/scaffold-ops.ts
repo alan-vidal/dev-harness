@@ -89,10 +89,12 @@ export function registerGracefulShutdown(
   process.on("SIGINT", () => void handleSignal("SIGINT"));
 }
 `,
-  "scripts/visual-audit.ts": `// Deterministic 0-token visual, WCAG 2.2 AA & Core Web Vitals (LCP/INP/CLS) sensor for SA2_DESIGN.
+  "scripts/visual-audit.ts": `// Deterministic 0-token visual, WCAG 2.2 AA (@axe-core/playwright) & CWV (LCP/INP/CLS) sensor for SA2_DESIGN.
 // Usage: bun scripts/visual-audit.ts --url http://localhost:5173 --routes /,/dashboard --iteration 1
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { chromium } from "@playwright/test";
 
 const REPORT_PATH = ".agents/design-reports/inspector_report.md";
 const args = Bun.argv.slice(2);
@@ -106,56 +108,149 @@ const routes = readArg("--routes", "/").split(",").map((r) => r.trim()).filter(B
 const iteration = Number(readArg("--iteration", "1"));
 const viewports = [375, 768, 1440];
 
+interface AxeFinding {
+  route: string;
+  viewport: number;
+  id: string;
+  impact: string;
+  selector: string;
+}
+
 async function run(): Promise<void> {
-  const { chromium } = await import("playwright");
   const browser = await chromium.launch();
   const overflows: string[] = [];
   const screenshots: string[] = [];
+  const axeViolations: AxeFinding[] = [];
+  const contrastFailures: AxeFinding[] = [];
   let maxCls = 0;
   let maxLcpMs = 0;
+  let maxInpMs = 0;
+  let reducedMotionPass = true;
 
   try {
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    await context.addInitScript(() => {
+      const store = { lcp: 0, cls: 0, inp: 0 };
+      Reflect.set(globalThis, "__cwv", store);
+      try {
+        new PerformanceObserver((list) => {
+          const last = list.getEntries().at(-1);
+          if (last) store.lcp = Math.round(last.startTime);
+        }).observe({ type: "largest-contentful-paint", buffered: true });
+      } catch { /* unsupported */ }
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            const hadRecentInput = Reflect.get(entry, "hadRecentInput");
+            const val = Reflect.get(entry, "value");
+            if (!hadRecentInput && typeof val === "number") store.cls += val;
+          }
+        }).observe({ type: "layout-shift", buffered: true });
+      } catch { /* unsupported */ }
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (entry.duration > store.inp) store.inp = Math.round(entry.duration);
+          }
+        }).observe({ type: "event", buffered: true });
+      } catch { /* unsupported */ }
+    });
+
+    const page = await context.newPage();
     for (const route of routes) {
       for (const width of viewports) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(\`\${baseUrl}\${route}\`, { waitUntil: "networkidle" });
+
         const metrics = await page.evaluate(() => {
           const overflow = document.documentElement.scrollWidth > window.innerWidth;
-          const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-          const lcp = Math.round(nav?.domContentLoadedEventEnd ?? 0);
-          return { overflow, lcp };
+          const cwv = Reflect.get(globalThis, "__cwv") as
+            | { lcp: number; cls: number; inp: number }
+            | undefined;
+          const nav = performance.getEntriesByType("navigation")[0] as
+            | PerformanceNavigationTiming
+            | undefined;
+          return {
+            overflow,
+            lcp: cwv?.lcp || Math.round(nav?.domContentLoadedEventEnd ?? 0),
+            cls: Number((cwv?.cls ?? 0).toFixed(4)),
+            inp: cwv?.inp ?? 0,
+          };
         });
         if (metrics.overflow) overflows.push(\`\${route}@\${width}px\`);
         if (metrics.lcp > maxLcpMs) maxLcpMs = metrics.lcp;
+        if (metrics.cls > maxCls) maxCls = metrics.cls;
+        if (metrics.inp > maxInpMs) maxInpMs = metrics.inp;
+
+        const axe = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+          .analyze();
+        let routeFailed = metrics.overflow;
+        for (const v of axe.violations) {
+          if (v.impact !== "critical" && v.impact !== "serious") continue;
+          routeFailed = true;
+          const finding: AxeFinding = {
+            route,
+            viewport: width,
+            id: v.id,
+            impact: v.impact ?? "serious",
+            selector: v.nodes[0]?.target.join(" ") ?? "unknown",
+          };
+          axeViolations.push(finding);
+          if (v.id === "color-contrast") contrastFailures.push(finding);
+        }
+
         const shot = \`.agents/screenshots/\${route.replace(/[^a-z0-9]/gi, "_") || "root"}_\${width}.png\`;
         await mkdir(dirname(shot), { recursive: true });
         await page.screenshot({ path: shot, fullPage: true });
-        if (metrics.overflow) screenshots.push(shot);
+        if (routeFailed) screenshots.push(shot);
       }
+
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const activeLongAnimations = await page.evaluate(() => {
+        return document.getAnimations().filter((a) => {
+          const timing = a.effect?.getTiming();
+          const dur = typeof timing?.duration === "number" ? timing.duration : 0;
+          return a.playState === "running" && dur > 50;
+        }).length;
+      });
+      if (activeLongAnimations > 0) reducedMotionPass = false;
+      await page.emulateMedia({ reducedMotion: "no-preference" });
     }
-    await page.emulateMedia({ reducedMotion: "reduce" });
   } finally {
     await browser.close();
   }
 
-  const verdict = overflows.length === 0 && maxCls <= 0.05 && maxLcpMs <= 2500 ? "PASS" : "FAIL";
+  const verdict =
+    overflows.length === 0 &&
+    axeViolations.length === 0 &&
+    maxCls <= 0.05 &&
+    maxLcpMs <= 2500 &&
+    maxInpMs <= 200 &&
+    reducedMotionPass
+      ? "PASS"
+      : "FAIL";
   const report = {
     loop_iteration: iteration,
     verdict,
     dampen_trigger: false,
     horizontal_overflow: { count: overflows.length, items: overflows },
-    cwv_metrics: { lcp_ms: maxLcpMs, inp_ms: 0, cls_score: maxCls },
-    reduced_motion_audit: "PASS",
+    axe_wcag_violations: { count: axeViolations.length, items: axeViolations },
+    contrast_failures: { count: contrastFailures.length, items: contrastFailures },
+    cwv_metrics: { lcp_ms: maxLcpMs, inp_ms: maxInpMs, cls_score: maxCls },
+    reduced_motion_audit: reducedMotionPass ? "PASS" : "FAIL",
     attached_screenshots: screenshots,
   };
   await mkdir(dirname(REPORT_PATH), { recursive: true });
-  await Bun.write(REPORT_PATH, \`# Visual Inspector Report\\n\\n\\\`\\\`\\\`json\\n\${JSON.stringify(report, null, 2)}\\n\\\`\\\`\\\`\\n\`);
+  await Bun.write(
+    REPORT_PATH,
+    \`# Visual Inspector Report\\n\\n\\\`\\\`\\\`json\\n\${JSON.stringify(report, null, 2)}\\n\\\`\\\`\\\`\\n\`,
+  );
   if (verdict === "FAIL") process.exit(1);
 }
 
 run().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : String(err));
+  process.stderr.write(\`\${err instanceof Error ? err.message : String(err)}\\n\`);
   process.exit(1);
 });
 `,
