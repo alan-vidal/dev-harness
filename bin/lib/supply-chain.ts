@@ -5,9 +5,19 @@ interface DependencyEntry {
   name: string;
   version: string;
   license: string;
+  ecosystem: "npm" | "golang";
 }
 
-const DANGEROUS_LIFECYCLE_HOOKS = new Set(["preinstall", "install", "postinstall", "prepare"]);
+export const TRUSTED_DEPENDENCY_ALLOWLIST: ReadonlySet<string> = new Set([
+  "@ast-grep/cli",
+  "esbuild",
+  "sharp",
+  "lefthook",
+  "@parcel/watcher",
+  "lightningcss",
+]);
+
+const FORBIDDEN_PROJECT_HOOKS = new Set(["preinstall", "install", "postinstall"]);
 const DANGEROUS_SCRIPT_RE =
   /(?:\b(?:curl|wget|powershell|pwsh|iwr|invoke-webrequest|nc|ncat|base64)\b|\|\s*(?:sh|bash|zsh)\b|\beval\s*\()/i;
 const DISALLOWED_LICENSE_RE =
@@ -17,25 +27,63 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-export async function checkPackageScriptsSafety(targetRoot: string): Promise<string[]> {
-  const pkgFile = Bun.file(join(targetRoot, "package.json"));
-  if (!(await pkgFile.exists())) return [];
+function auditPackageScripts(
+  scripts: Record<string, unknown>,
+  relLabel: string,
+  issues: string[],
+): void {
+  for (const [name, scriptVal] of Object.entries(scripts)) {
+    if (typeof scriptVal !== "string") continue;
+    if (FORBIDDEN_PROJECT_HOOKS.has(name)) {
+      issues.push(
+        `${relLabel}: forbidden lifecycle hook '${name}' in package.json (use audited trustedDependencies for native binaries instead)`,
+      );
+    } else if (name === "prepare" && DANGEROUS_SCRIPT_RE.test(scriptVal)) {
+      issues.push(
+        `${relLabel}: dangerous lifecycle script 'prepare' detected (potential supply-chain RCE)`,
+      );
+    }
+  }
+}
+
+function auditTrustedDeps(entries: unknown[], relLabel: string, issues: string[]): void {
+  for (const entry of entries) {
+    if (typeof entry === "string" && !TRUSTED_DEPENDENCY_ALLOWLIST.has(entry.trim())) {
+      issues.push(
+        `${relLabel}: unlisted trustedDependencies entry '${entry}' (only audited native binaries are allowed without escalation)`,
+      );
+    }
+  }
+}
+
+async function auditSinglePackageJsonSafety(
+  pkgPath: string,
+  relLabel: string,
+  issues: string[],
+): Promise<void> {
+  const pkgFile = Bun.file(pkgPath);
+  if (!(await pkgFile.exists())) return;
   try {
     const raw: unknown = await pkgFile.json();
-    if (!isRecord(raw) || !isRecord(raw.scripts)) return [];
-    const issues: string[] = [];
-    for (const [name, scriptVal] of Object.entries(raw.scripts)) {
-      if (!DANGEROUS_LIFECYCLE_HOOKS.has(name) || typeof scriptVal !== "string") continue;
-      if (DANGEROUS_SCRIPT_RE.test(scriptVal)) {
-        issues.push(
-          `package.json: dangerous lifecycle script '${name}' detected (potential supply-chain RCE)`,
-        );
-      }
+    if (!isRecord(raw)) return;
+    if (isRecord(raw.scripts)) auditPackageScripts(raw.scripts, relLabel, issues);
+    if (Array.isArray(raw.trustedDependencies)) {
+      auditTrustedDeps(raw.trustedDependencies, relLabel, issues);
     }
-    return issues;
   } catch {
-    return ["package.json: malformed JSON"];
+    issues.push(`${relLabel}: malformed JSON`);
   }
+}
+
+export async function checkPackageScriptsSafety(targetRoot: string): Promise<string[]> {
+  const issues: string[] = [];
+  await auditSinglePackageJsonSafety(join(targetRoot, "package.json"), "package.json", issues);
+  await auditSinglePackageJsonSafety(
+    join(targetRoot, "frontend/package.json"),
+    "frontend/package.json",
+    issues,
+  );
+  return issues;
 }
 
 async function readPkgEntry(pkgJsonPath: string): Promise<DependencyEntry | null> {
@@ -52,7 +100,7 @@ async function readPkgEntry(pkgJsonPath: string): Promise<DependencyEntry | null
     } else if (isRecord(raw.license) && typeof raw.license.type === "string") {
       license = raw.license.type.trim();
     }
-    return { name: raw.name, version: raw.version, license };
+    return { name: raw.name, version: raw.version, license, ecosystem: "npm" };
   } catch {
     return null;
   }
@@ -73,25 +121,99 @@ async function readScopedDeps(scopeDir: string): Promise<DependencyEntry[]> {
   return out;
 }
 
-async function scanInstalledDependencies(targetRoot: string): Promise<DependencyEntry[]> {
-  const nmDir = join(targetRoot, "node_modules");
+async function scanBunCacheStore(
+  nmDir: string,
+  byKey: Map<string, DependencyEntry>,
+): Promise<void> {
+  const bunStoreDir = join(nmDir, ".bun");
+  let storeEntries: string[];
+  try {
+    storeEntries = (await readdir(bunStoreDir)).sort();
+  } catch {
+    return;
+  }
+  for (const entry of storeEntries) {
+    const nestedNm = join(bunStoreDir, entry, "node_modules");
+    await scanFlatNodeModules(nestedNm, byKey);
+  }
+}
+
+async function scanFlatNodeModules(
+  nmDir: string,
+  byKey: Map<string, DependencyEntry>,
+): Promise<void> {
   let entries: string[];
   try {
     entries = (await readdir(nmDir)).sort();
   } catch {
-    return [];
+    return;
   }
-  const results: DependencyEntry[] = [];
   for (const name of entries) {
     if (name.startsWith(".")) continue;
     if (name.startsWith("@")) {
-      results.push(...(await readScopedDeps(join(nmDir, name))));
+      for (const dep of await readScopedDeps(join(nmDir, name))) {
+        byKey.set(`npm:${dep.name}@${dep.version}`, dep);
+      }
     } else {
       const parsed = await readPkgEntry(join(nmDir, name, "package.json"));
-      if (parsed) results.push(parsed);
+      if (parsed) byKey.set(`npm:${parsed.name}@${parsed.version}`, parsed);
     }
   }
-  return results;
+}
+
+async function scanBunLockDeps(
+  pkgRoot: string,
+  byKey: Map<string, DependencyEntry>,
+): Promise<void> {
+  const lockFile = Bun.file(join(pkgRoot, "bun.lock"));
+  if (!(await lockFile.exists())) return;
+  const text = await lockFile.text();
+  // Extract "pkg@version" tuples from Bun's JSONC text lockfile without needing node_modules.
+  for (const match of text.matchAll(/"(@?[a-z0-9][a-z0-9._/-]*)@(\d+\.\d+\.\d+[^"]*)"/gi)) {
+    const name = match[1];
+    const version = match[2];
+    if (!name || !version) continue;
+    const key = `npm:${name}@${version}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, { name, version, license: "UNKNOWN", ecosystem: "npm" });
+    }
+  }
+}
+
+async function scanGoModDeps(
+  targetRoot: string,
+  byKey: Map<string, DependencyEntry>,
+): Promise<void> {
+  const goMod = Bun.file(join(targetRoot, "go.mod"));
+  if (!(await goMod.exists())) return;
+  const text = await goMod.text();
+  for (const rawLine of text.replace(/\r\n/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("//") || line.startsWith("module ") || line.startsWith("go ")) {
+      continue;
+    }
+    const clean = line.replace(/^require\s+/, "");
+    const m = clean.match(/^([A-Za-z0-9._/-]+\.[A-Za-z0-9._/-]+)\s+(v\d+\.\d+\.\d+[^\s]*)/);
+    if (!m?.[1] || !m[2]) continue;
+    byKey.set(`golang:${m[1]}@${m[2]}`, {
+      name: m[1],
+      version: m[2],
+      license: "UNKNOWN",
+      ecosystem: "golang",
+    });
+  }
+}
+
+async function scanInstalledDependencies(targetRoot: string): Promise<DependencyEntry[]> {
+  const byKey = new Map<string, DependencyEntry>();
+  for (const pkgRoot of [targetRoot, join(targetRoot, "frontend")]) {
+    const nmDir = join(pkgRoot, "node_modules");
+    await scanFlatNodeModules(nmDir, byKey);
+    await scanBunCacheStore(nmDir, byKey);
+    await scanBunLockDeps(pkgRoot, byKey);
+  }
+  await scanGoModDeps(targetRoot, byKey);
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function checkTransitiveLicenses(
@@ -107,6 +229,11 @@ export async function checkTransitiveLicenses(
     }
   }
   return { issues, scanned: deps.length };
+}
+
+function buildPurl(dep: DependencyEntry): string {
+  if (dep.ecosystem === "golang") return `pkg:golang/${dep.name}@${dep.version}`;
+  return `pkg:npm/${encodeURIComponent(dep.name)}@${dep.version}`;
 }
 
 export async function runGenerateSbom(
@@ -135,7 +262,7 @@ export async function runGenerateSbom(
       type: "library",
       name: dep.name,
       version: dep.version,
-      purl: `pkg:npm/${encodeURIComponent(dep.name)}@${dep.version}`,
+      purl: buildPurl(dep),
       licenses: dep.license !== "UNKNOWN" ? [{ license: { id: dep.license } }] : [],
     })),
   };

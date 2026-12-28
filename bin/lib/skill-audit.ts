@@ -79,6 +79,21 @@ const FRICTION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
     label: "suggests non-OSI Redis 7.4+ / Dragonfly without Valkey OSI alternative",
     regex: /\b(?:dragonflydb|redis\s+7\.[4-9]|redis\s+8)\b/i,
   },
+  {
+    label:
+      "references deprecated Svelte 4 reactivity / Svelte 5.63 action syntax (prefer Runes & {@attach})",
+    regex: /\b(?:export\s+let\s+\w+|use:enhance)\b/,
+  },
+  {
+    label:
+      "references deprecated Zod v3 chained format methods (use Zod 4 z.string().trim().pipe(z.email()/z.url()))",
+    regex: /\bz\.string\(\)(?:\.trim\(\))?(?:\.toLowerCase\(\))?\.(?:email|url|uuid)\(/,
+  },
+  {
+    label:
+      "references obsolete config files (svelte.config.js / tailwind.config.js; SvelteKit 3 & Tailwind v4 use vite.config.ts / CSS @theme)",
+    regex: /\b(?:svelte\.config\.js|tailwind\.config\.(?:js|cjs|mjs|ts))\b/,
+  },
 ];
 
 async function computeSkillDigest(targetRoot: string, skillDirRel: string): Promise<string> {

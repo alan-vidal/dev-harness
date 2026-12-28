@@ -28,10 +28,21 @@ export function hasUnsanitizedSvelteHtml(content: string): boolean {
   return false;
 }
 
+export function hasUnsanitizedAstroHtml(content: string): boolean {
+  for (const match of content.matchAll(/\bset:html\s*=\s*\{([^}]+)\}/g)) {
+    const expr = (match[1] ?? "").trim();
+    if (!/^(?:DOMPurify\.sanitize|sanitizeHtml)\s*\(/.test(expr)) return true;
+  }
+  return false;
+}
+
 export function checkWebAndCache(ctx: TsFileContext): void {
   const { relPath, content, issues, warnings } = ctx;
   if (relPath.endsWith(".svelte") && hasUnsanitizedSvelteHtml(content)) {
     issues.push(`${relPath}: unsanitized {@html} detected (potential XSS; sanitize explicitly)`);
+  }
+  if (relPath.endsWith(".astro") && hasUnsanitizedAstroHtml(content)) {
+    issues.push(`${relPath}: unsanitized set:html detected (potential XSS; sanitize explicitly)`);
   }
   const hasSqlInterp =
     /(?:sql\.raw|Bun\.sql\.unsafe)\s*\(\s*`[^`]*\$\{/.test(content) ||
@@ -64,6 +75,15 @@ export function checkDebtRules(ctx: TsFileContext): void {
   for (const line of content.replace(/\r\n/g, "\n").split("\n")) {
     if (/\/\/\s*biome-ignore\s+/.test(line) && !/biome-ignore\s+[^:\n]+:\s*\S+/.test(line)) {
       issues.push(`${relPath}: unjustified biome-ignore without ': <reason>' explanation`);
+      break;
+    }
+    if (
+      /\/\/\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?\b/.test(line) &&
+      !/(?:oxlint|eslint)-disable(?:-next-line|-line)?\s+[^:\n]+(?:--|:)\s*\S+/.test(line)
+    ) {
+      issues.push(
+        `${relPath}: unjustified oxlint/eslint-disable without '-- <reason>' or ': <reason>' explanation`,
+      );
       break;
     }
     if (
@@ -170,7 +190,8 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
   const isRepo =
     ownerModule !== null &&
     (relPath.startsWith(`modules/${ownerModule}/infrastructure/repository`) ||
-      relPath === `modules/${ownerModule}/repository.ts`);
+      relPath === `modules/${ownerModule}/repository.ts` ||
+      relPath === `modules/${ownerModule}/service.ts`);
   if (!isRepo) return;
 
   const hasDbQuery =

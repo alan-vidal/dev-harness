@@ -20,7 +20,7 @@ import { readAgentStateMeta } from "./frontmatter.ts";
 import { pathExists } from "./fs-ops.ts";
 import { verifyGovernanceIntegrity } from "./lifecycle.ts";
 import { COLD_START_MAX_TOKENS, getFilesForLevel, type InstallLevel } from "./manifest.ts";
-import { checkGate2BFoundations } from "./scan-sql-secrets.ts";
+import { checkGate2BFoundations, checkGoGate2BFoundations } from "./scan-sql-secrets.ts";
 import { auditInstalledSkills } from "./skill-audit.ts";
 import { checkTransitiveLicenses } from "./supply-chain.ts";
 import { readGitChangedAndUntrackedFiles } from "./verify-diff.ts";
@@ -97,23 +97,36 @@ async function reportBoundariesOrRatchet(params: {
 async function runArchSection(params: {
   targetRoot: string;
   level: InstallLevel;
+  stackLevel: "L1" | "L2" | "L3" | "uninitialized";
   multitenancy: boolean;
   i18nEnabled: boolean;
   options: CheckOptions;
   changedList?: string[];
   failures: string[];
 }): Promise<void> {
-  const { targetRoot, level, multitenancy, i18nEnabled, options, changedList, failures } = params;
+  const {
+    targetRoot,
+    level,
+    stackLevel,
+    multitenancy,
+    i18nEnabled,
+    options,
+    changedList,
+    failures,
+  } = params;
   const changed = Boolean(options.changed);
   const arch = await checkArchitectureBoundaries(targetRoot, {
     changedFiles: changedList ? new Set(changedList) : undefined,
     multitenancy,
     i18nEnabled,
   });
-  const gate2bWarnings =
-    level === "full" && (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists())
-      ? await checkGate2BFoundations(targetRoot)
-      : [];
+  const gate2bWarnings: string[] = [];
+  if (level === "full" && (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists())) {
+    gate2bWarnings.push(...(await checkGate2BFoundations(targetRoot)));
+  }
+  if (level === "full" && stackLevel === "L3" && (await pathExists(join(targetRoot, "internal")))) {
+    gate2bWarnings.push(...(await checkGoGate2BFoundations(targetRoot)));
+  }
   const allWarnings = [...arch.warnings, ...gate2bWarnings];
   const sgResult = await runAstGrepScan(targetRoot, {
     strict: Boolean(options.strict),
@@ -276,6 +289,7 @@ export async function runCheck(
     await runArchSection({
       targetRoot,
       level,
+      stackLevel: meta.stackLevel,
       multitenancy: meta.multitenancy,
       i18nEnabled: meta.i18nEnabled,
       options,

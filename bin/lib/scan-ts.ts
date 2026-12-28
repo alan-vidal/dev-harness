@@ -42,6 +42,22 @@ export function extractTsImports(source: string): string[] {
   return extractTsImportRefs(source).map((ref) => ref.spec);
 }
 
+const AI_SDK_SPEC_RE = /^(?:@google\/genai|openai|@anthropic-ai\/sdk|ai)(?:\/|$)/;
+
+function checkAiSdkImport(ctx: TsFileContext, spec: string, typeOnly: boolean): void {
+  if (typeOnly || !AI_SDK_SPEC_RE.test(spec)) return;
+  const { relPath, ownerModule, issues } = ctx;
+  const isForbiddenZone =
+    relPath.startsWith("src/routes/") ||
+    relPath.startsWith("frontend/src/routes/") ||
+    (ownerModule !== null && relPath.startsWith(`modules/${ownerModule}/domain/`));
+  if (isForbiddenZone) {
+    issues.push(
+      `${relPath}: forbidden LLM SDK import outside Layer 10 (modules/ai/ or shared/ai/) (${spec})`,
+    );
+  }
+}
+
 function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
   const { spec, typeOnly } = ref;
   const { relPath, ownerModule, isClientFile, graph, issues } = ctx;
@@ -63,6 +79,7 @@ function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
   ) {
     issues.push(`${relPath}: forbidden ORM import in src/ delivery layer (${spec})`);
   }
+  checkAiSdkImport(ctx, spec, typeOnly);
   if (
     ownerModule &&
     relPath.startsWith(`modules/${ownerModule}/domain/`) &&
@@ -122,6 +139,26 @@ function checkAuthAndEnv(ctx: TsFileContext): void {
   }
 }
 
+function extractAstroClientScripts(source: string): string {
+  const withoutFrontmatter = source.replace(/^---[\s\S]*?---/, "");
+  const scripts: string[] = [];
+  for (const match of withoutFrontmatter.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    if (match[1]) scripts.push(match[1]);
+  }
+  return scripts.join("\n");
+}
+
+function checkAstroImports(ctx: TsFileContext): void {
+  const frontmatter = ctx.content.match(/^---([\s\S]*?)---/)?.[1] ?? "";
+  const serverCtx: TsFileContext = { ...ctx, isClientFile: false };
+  for (const ref of extractTsImportRefs(frontmatter)) checkImportRef(serverCtx, ref);
+  const clientScripts = extractAstroClientScripts(ctx.content);
+  if (clientScripts.length > 0) {
+    const clientCtx: TsFileContext = { ...ctx, isClientFile: true };
+    for (const ref of extractTsImportRefs(clientScripts)) checkImportRef(clientCtx, ref);
+  }
+}
+
 async function auditSingleTsFile(params: {
   targetRoot: string;
   relPath: string;
@@ -134,9 +171,9 @@ async function auditSingleTsFile(params: {
   const { targetRoot, relPath, multitenancy, i18nEnabled, graph, issues, warnings } = params;
   const content = await Bun.file(join(targetRoot, relPath)).text();
   const ownerModule = relPath.match(/^modules\/([^/]+)\//)?.[1] ?? null;
+  const isAstroFile = relPath.endsWith(".astro");
   const isClientFile =
     relPath.endsWith(".svelte") ||
-    relPath.endsWith(".astro") ||
     (ownerModule !== null &&
       (relPath === `modules/${ownerModule}/client.ts` ||
         relPath.startsWith(`modules/${ownerModule}/ui/`)));
@@ -154,7 +191,11 @@ async function auditSingleTsFile(params: {
     issues,
     warnings,
   };
-  for (const ref of extractTsImportRefs(content)) checkImportRef(ctx, ref);
+  if (isAstroFile) {
+    checkAstroImports(ctx);
+  } else {
+    for (const ref of extractTsImportRefs(content)) checkImportRef(ctx, ref);
+  }
   checkAuthAndEnv(ctx);
   checkWebAndCache(ctx);
   checkDebtRules(ctx);
