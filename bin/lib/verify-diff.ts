@@ -191,6 +191,17 @@ function hasUnsafeSecurityDefiner(sqlText: string): boolean {
   return false;
 }
 
+function findNonConcurrentIndexViolation(sqlText: string): string | null {
+  const createdTables = extractCreatedTables(sqlText);
+  for (const match of sqlText.matchAll(NON_CONCURRENT_INDEX_RE)) {
+    const tableName = match[1] ? normalizeSqlIdent(match[1]) : "";
+    if (tableName && createdTables.has(tableName)) continue;
+    const snippet = match[0].replace(/\s+/g, " ").trim();
+    return `CREATE INDEX without CONCURRENTLY on existing table ('${snippet}')`;
+  }
+  return null;
+}
+
 function collectRelationalPatternMatches(
   sqlText: string,
   databaseEngine: DatabaseEngine,
@@ -205,14 +216,8 @@ function collectRelationalPatternMatches(
     }
   }
   if (databaseEngine === "postgresql") {
-    const createdTables = extractCreatedTables(sqlText);
-    for (const match of sqlText.matchAll(NON_CONCURRENT_INDEX_RE)) {
-      const tableName = match[1] ? normalizeSqlIdent(match[1]) : "";
-      if (tableName && createdTables.has(tableName)) continue;
-      const snippet = match[0].replace(/\s+/g, " ").trim();
-      findings.push(`CREATE INDEX without CONCURRENTLY on existing table ('${snippet}')`);
-      break;
-    }
+    const indexIssue = findNonConcurrentIndexViolation(sqlText);
+    if (indexIssue) findings.push(indexIssue);
   }
   return findings;
 }
@@ -310,7 +315,9 @@ function collectDiffViolations(params: {
       );
     }
   }
-  if (!hasEscalation) collectAddedDiffViolations(changedFiles, diffText, databaseEngine, violations);
+  if (!hasEscalation) {
+    collectAddedDiffViolations(changedFiles, diffText, databaseEngine, violations);
+  }
   return violations;
 }
 
