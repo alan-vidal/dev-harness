@@ -7,6 +7,7 @@ updated_by: master-agent-orchestrator
 project_name: "[Project Name]"
 stack_level: "[uninitialized | L1 | L2 | L3]"
 toolchain_profile: "[bun-biome | vite-plus]"
+database_engine: "postgresql" # postgresql | mysql | sqlite | mongodb | none
 hosting_provider: "[pending-gate-2]"
 i18n_enabled: false
 i18n_languages: ["en"]

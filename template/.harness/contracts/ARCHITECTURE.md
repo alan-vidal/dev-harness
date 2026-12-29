@@ -7,6 +7,7 @@ authority: "Immutable - Read-only for all agents and skills"
 orchestrator: ./.harness/AGENT.md
 related_contracts:
   engineering: ./.harness/contracts/STACK.md
+  database_backup: ./.harness/contracts/DATABASE_BACKUP.md
   stack_adjustment: ./docs/STACK_ADJUSTMENT.md
   product_module: ./.harness/contracts/PRD_MODULO.md
 supported_levels:
@@ -131,6 +132,7 @@ Compact modules obey the exact same split-barrel, RBAC, Zod, error taxonomy, and
 4. **Immutable Audit Trail, Partitioning & Advanced Privacy (DSAR / Field Encryption):** Record all critical mutations in the single monthly range-partitioned `schema_core.audit_logs` table protected by a `BEFORE UPDATE OR DELETE` append-only trigger (never create parallel per-module audit tables). Redact secrets and sensitive PII before writing `audit_logs.metadata` (`jsonb`), enforce retention/TTL partition drop schedules per module, support DSAR subject export/erasure (`subject_id`) where personal data is stored, and version field-level encryption envelopes (`key_version`) for sensitive columns.
 5. **Local transactions & pool safety:** Scope `db.transaction` to a single module. Never fire more concurrent DB queries in one request than `Math.floor(pool.max / 2)`.
 6. **Dedicated read-only SQL Views:** Allowed only when in-memory batch composition hits measured latency/pagination limits; must be read-only, formally migrated, and approved in `./docs/STACK_ADJUSTMENT.md`.
+7. **Backup, PITR, `search_path` & Role Isolation:** Follow `./.harness/contracts/DATABASE_BACKUP.md` (adapts to `database_engine` in `AGENT_STATE.md`). Fix `SET search_path = ''` on all PostgreSQL functions/triggers, separate `app_rw` / `app_migrator` / `app_backup` roles (`pg_read_all_data` + audited `BYPASSRLS` so RLS never yields empty dumps), and coordinate historical restores with DSAR erasure records.
 
 ---
 

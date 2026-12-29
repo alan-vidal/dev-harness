@@ -11,6 +11,7 @@ immutable_contracts:
   wiki_memory: ./.harness/contracts/WIKI_MEMORY.md
   engineering: ./.harness/contracts/STACK.md
   architecture: ./.harness/contracts/ARCHITECTURE.md
+  database_backup: ./.harness/contracts/DATABASE_BACKUP.md
   design_invariants: ./DESIGN.md
 orchestrated_curators:
   design_curator: ./.harness/contracts/DESIGN_CURATOR.md
@@ -48,7 +49,7 @@ Load ONLY the contracts required by the active lane and affected layers:
 - **Surgical Contract Jump (`./.agents/harness_map.md`, L3 On-Demand):**
   - **USE** in `FAST_PATH` / `MODULE_PATH` to jump directly to exact contract line ranges (`L<start>-L<end>`, e.g., `CachePort`, `RBAC`, `pg-error.ts`, migrations, `i18n`, `prefers-reduced-motion`, `SA3` permissions), to triage active `ast-grep` / scoped rules before editing, or when maintaining the harness itself.
   - **DO NOT USE** at cold-start, as a replacement for `./.agents/repo_map.md` (business modules/facades/routes), during `BOOTSTRAP_PATH` Gates 1–3 (read foundational contracts in full once), or when the exact file and section are already known.
-- **Backend / Data / IAM / Events / AI tasks:** Load only needed `STACK.md` / `ARCHITECTURE.md` ranges (or full in `BOOTSTRAP_PATH`) + matching `.harness/memory/rules/{domain,persistence,iam}.md`. **Do NOT load `DESIGN.md` or `DESIGN_CURATOR.md`.**
+- **Backend / Data / IAM / Events / AI tasks:** Load only needed `STACK.md` / `ARCHITECTURE.md` / `DATABASE_BACKUP.md` ranges (or full in `BOOTSTRAP_PATH`) + matching `.harness/memory/rules/{domain,persistence,iam}.md`. **Do NOT load `DESIGN.md` or `DESIGN_CURATOR.md`.**
 - **Presentation (UI) tasks:** Load `DESIGN.md` + `DESIGN_CURATOR.md` + `DESIGN_BRIEF.md` + `.harness/memory/rules/ui.md`. **Do NOT load DB/SQL sections.**
 
 ### Conflict Precedence
@@ -122,9 +123,14 @@ Use when splitting a module (>500 LOC service or >250 LOC compact service), remo
 
 ### Pre-Production Hardening Gate (On-Demand — Before First Production Cutover)
 Run once before initial production release (L2–L3):
-- **Infra & DB:** Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` PostgreSQL role, private network, `sslmode=require`, `NODE_ENV=production` (zero stack traces/debug), `.dockerignore` (excluding `.git`, `.env`, `*.sql`, `*.bak`), and injected secrets (zero defaults).
-- **HTTPS, Supply Chain & Security Audits:** Confirm forced HTTPS + HSTS (`Strict-Transport-Security`), run `dev-harness check --arch --strict --licenses`, generate CycloneDX SBOM via `dev-harness sbom --out .agents/sbom.cdx.json`, run `bun audit` (zero critical/high vulnerabilities), prune unused packages, scan full Git history with `gitleaks`, and verify compromised-key rotation runbook (revoke secret -> invalidate sessions -> redeploy -> inspect `audit_logs`).
-- **Backups, Rollback & Observability:** Verify real `pg_dump -Fc` -> `pg_restore` on a clean DB; verify application + reversible migration rollback runbook; enable OpenTelemetry OTLP metrics/traces/alerts, `pg_stat_statements`, `log_min_duration_statement`, and role timeouts (`statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout`).
+- **Infra & DB:** Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` DB role, private network, verified TLS (`sslmode=verify-full` for PG / engine equivalent per `DATABASE_BACKUP.md`), explicit `NODE_ENV=production`, `.dockerignore` (excluding `.git`, `.env`, `*.sql`, `*.bak`, `*.dump`), and injected secrets (zero defaults).
+- **HTTPS, Supply Chain & Security Audits:** Confirm forced HTTPS + HSTS (`Strict-Transport-Security`), run `dev-harness check --arch --strict --licenses --db-policy --prod`, generate CycloneDX SBOM via `dev-harness sbom --out .agents/sbom.cdx.json`, run `bun audit` (zero critical/high vulnerabilities), prune unused packages, scan full Git history with `gitleaks`, and verify compromised-key rotation runbook (revoke secret -> invalidate sessions -> redeploy -> inspect `audit_logs`).
+- **Backups, Rollback & Observability:** Scaffold/configure `dev-harness scaffold --backup`, attest live production controls in `.harness/memory/prod-readiness.json` (3-2-1, WORM/Object Lock, PITR, KMS, `deletion_protection`, dedicated backup role, alerts, isolated restore drill per `DATABASE_BACKUP.md`), verify rollback runbook, and enable OTLP metrics/traces/alerts plus DB timeouts.
+- **Deployed & Production Security Verification (Staging -> Prod Cutover):** Before promoting to production, execute and attest in `.harness/memory/prod-readiness.json` (`dev-harness check --arch --strict --licenses --db-policy --prod`):
+  1. **Deep SAST / Taint Analysis (`deepSastTaint`):** Run CodeQL or Semgrep in CI for inter-procedural taint tracking (SQLi, SSRF, CmdI, XSS across modules/functions).
+  2. **Staging DAST (`stagingDastZap`):** Run OWASP ZAP (`zap-baseline.py` or full active scan) against the live staging deployment.
+  3. **Live RLS & IDOR Endpoint Suite (`liveRlsIdorTests`):** Run negative cross-tenant and cross-user integration tests per endpoint against the real DB verifying `403` and zero cross-tenant leakage under active RLS/ACLs.
+  4. **Periodic Isolated Restore Drills (`periodicRestoreDrill`):** Run scheduled `.github/workflows/db-restore-drill.yml` (or equivalent isolated restore) validating schema, data, roles/RLS, and measured RTO.
 - **UI & E2E:** Run full WCAG 2.2 AA (`@axe-core/playwright`) visual/keyboard/`prefers-reduced-motion` audit and critical E2E Playwright flows.
 
 ---

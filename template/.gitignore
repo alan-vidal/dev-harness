@@ -27,8 +27,13 @@ coverage/
 playwright-report/
 test-results/
 
-# 7. Secrets / Logs
+# 7. Secrets / Logs / Database Backup Artifacts
 .env
 .env.*
 !.env.example
 *.log
+*.dump
+*.bak
+*.pgdump
+*.sql.gz
+*.sqlite-bak
