@@ -6,6 +6,10 @@ rule:
   any:
     - kind: call_expression
       pattern: eval($$$ARGS)
+    - kind: call_expression
+      pattern: globalThis.eval($$$ARGS)
+    - kind: call_expression
+      pattern: Function($$$ARGS)
     - kind: new_expression
       pattern: new Function($$$ARGS)
 ignores:

@@ -12,3 +12,16 @@ rule:
 constraints:
   FMT:
     regex: "(?i)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b"
+---
+id: go-no-sql-string-plus
+language: go
+severity: error
+message: "Potential Go SQL injection via string concatenation with SQL keywords. Use parameterized sqlc/pgx placeholders ($1, $2)."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: binary_expression
+  regex: "\"[^\"]*\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b[^\"]*\"\\s*\\+"
