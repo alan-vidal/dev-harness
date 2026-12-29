@@ -6,10 +6,13 @@ export interface FrontmatterReference {
   rawPath: string;
 }
 
+export type DatabaseEngine = "postgresql" | "mysql" | "sqlite" | "mongodb" | "none";
+
 export interface AgentStateMeta {
   profile: "bun-biome" | "vite-plus";
   stackLevel: "L1" | "L2" | "L3" | "uninitialized";
   installLevel: InstallLevel;
+  databaseEngine: DatabaseEngine;
   multitenancy: boolean;
   i18nEnabled: boolean;
   frontendRoot: string;
@@ -147,6 +150,22 @@ async function resolveFrontendRoot(
   return ".";
 }
 
+function parseDatabaseEngine(
+  raw: string | undefined,
+  stackLevel: AgentStateMeta["stackLevel"],
+): DatabaseEngine {
+  if (
+    raw === "postgresql" ||
+    raw === "mysql" ||
+    raw === "sqlite" ||
+    raw === "mongodb" ||
+    raw === "none"
+  ) {
+    return raw;
+  }
+  return stackLevel === "L1" ? "none" : "postgresql";
+}
+
 export async function readAgentStateMeta(targetRoot: string): Promise<AgentStateMeta> {
   const stateFile = Bun.file(join(targetRoot, ".harness/AGENT_STATE.md"));
   if (!(await stateFile.exists())) {
@@ -154,6 +173,7 @@ export async function readAgentStateMeta(targetRoot: string): Promise<AgentState
       profile: "bun-biome",
       stackLevel: "uninitialized",
       installLevel: "full",
+      databaseEngine: "postgresql",
       multitenancy: false,
       i18nEnabled: false,
       frontendRoot: ".",
@@ -163,12 +183,16 @@ export async function readAgentStateMeta(targetRoot: string): Promise<AgentState
   const profileMatch = text.match(/^toolchain_profile:\s*["']?(vite-plus|bun-biome)["']?/m);
   const levelMatch = text.match(/^stack_level:\s*["']?(L1|L2|L3|uninitialized)["']?/m);
   const feMatch = text.match(/^frontend_root:\s*["']?([^\n"']+)["']?/m);
+  const dbMatch = text.match(
+    /^database_engine:\s*["']?(postgresql|mysql|sqlite|mongodb|none)["']?/m,
+  );
   const stackLevel = parseStackLevel(levelMatch?.[1]);
   const frontendRoot = await resolveFrontendRoot(targetRoot, stackLevel, feMatch?.[1]?.trim());
   return {
     profile: profileMatch?.[1] === "vite-plus" ? "vite-plus" : "bun-biome",
     stackLevel,
     installLevel: stackLevel === "L1" ? "l1" : "full",
+    databaseEngine: parseDatabaseEngine(dbMatch?.[1], stackLevel),
     multitenancy: /^multitenancy:\s*true\b/m.test(text),
     i18nEnabled: /^i18n_enabled:\s*true\b/m.test(text),
     frontendRoot,

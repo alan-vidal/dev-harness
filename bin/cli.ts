@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { runCheck } from "./lib/check.ts";
 import { runDoctor } from "./lib/doctor.ts";
+import type { DatabaseEngine } from "./lib/frontmatter.ts";
 import { pathExists, runInstall, runUpdate } from "./lib/fs-ops.ts";
 import { runIdes } from "./lib/ides.ts";
 import { runKickoff } from "./lib/kickoff.ts";
@@ -10,7 +11,7 @@ import { runLearn } from "./lib/learn.ts";
 import { parseIdeList, runUninstall } from "./lib/lifecycle.ts";
 import { type InstallLevel, readManifest } from "./lib/manifest.ts";
 import { runMap } from "./lib/map.ts";
-import { runScaffoldGate2B } from "./lib/scaffold.ts";
+import { runScaffoldBackup, runScaffoldGate2B } from "./lib/scaffold.ts";
 import { runSkillAudit, type SkillApprovalStatus } from "./lib/skill-audit.ts";
 import { runGenerateSbom } from "./lib/supply-chain.ts";
 import { runVerifyDiff } from "./lib/verify-diff.ts";
@@ -30,11 +31,11 @@ Usage:
   bunx github:alan-vidal/dev-harness <command> [options]
 
 Commands:
-  init / install [dir] [--level l1|l2|l3|full] [--ides ...] [--yes]   Interactive 1-step setup (runs map + doctor; pin via #vX.Y.Z when needed)
+  init / install [dir] [--level l1|l2|l3|full] [--db <engine>] [--ides ...] [--yes]  Interactive setup (db: postgresql|mysql|sqlite|mongodb|none)
   ides [dir] [claude,gemini,copilot,cursor,windsurf|all|none]         Add, switch, or remove IDE shims anytime after install (interactive in TTY)
   update [--local] [--ref <tag|sha>] [--dry-run] [--ides ...]         Refresh governance, backup customizations, migrate & prune orphans
   uninstall [dir] [--dry-run] [--include-memory]                      Remove tracked harness files safely via manifest.lock.json
-  check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses]  Validate SHA-256 integrity, arch, AST & OSS licenses
+  check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses] [--db-policy] [--prod]  Validate SHA-256, arch, AST, licenses & DB policy
   sbom [dir] [--out <path>]                                           Generate offline CycloneDX 1.5 SBOM JSON
   map [dir] [--wiki] [--harness] [--self] [--scope <slug>]            Generate .agents/repo_map.md & L3 .agents/harness_map.md jump index
   doctor [dir] [--strict]                                             Zero-token environment preflight (Bun, git, linter, ast-grep)
@@ -42,6 +43,7 @@ Commands:
   learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
   scaffold --gate2b [dir] [--level l1|ts|go] [--force]                Generate Day-0 L2 (TS), L3 (Go) or L1 foundations
   scaffold --visual-audit [dir] [--force]                             Generate scripts/visual-audit.ts (Playwright + axe-core + CWV) for any level
+  scaffold --backup [dir] [--force]                                   Generate backup verifier, DR drill workflow & prod-readiness ledger
   kickoff [dir] [--level l1|l2|l3] [--write] [--force]                Print or regenerate level-specific .harness/kickoff/KICKOFF.md prompt
   verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
   --version, -v                                                       Show CLI version
@@ -62,6 +64,21 @@ function parseLevel(raw: string | undefined): InstallLevel | undefined {
   if (lower === "l1") return "l1";
   if (lower === "l2" || lower === "l3" || lower === "full") return "full";
   throw new Error(`Invalid --level '${raw}'. Expected l1, l2, l3, or full.`);
+}
+
+function parseDatabaseEngineFlag(raw: string | undefined): DatabaseEngine | undefined {
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (
+    lower === "postgresql" ||
+    lower === "mysql" ||
+    lower === "sqlite" ||
+    lower === "mongodb" ||
+    lower === "none"
+  ) {
+    return lower;
+  }
+  throw new Error(`Invalid --db '${raw}'. Expected postgresql, mysql, sqlite, mongodb, or none.`);
 }
 
 function parseStackLevelHint(raw: string | undefined): SelectedStackLevel | undefined {
@@ -106,6 +123,7 @@ function resolveTargetDir(args: string[], command: string): string {
     "--module",
     "--modules",
     "--level",
+    "--db",
     "--ides",
     "--set",
     "--path",
@@ -155,11 +173,13 @@ async function dispatchInstallOrInit(
 ): Promise<number> {
   const target = resolveTargetDir(args, command);
   const rawLevel = getFlagValue(args, "--level");
+  const databaseEngine = parseDatabaseEngineFlag(getFlagValue(args, "--db"));
   const idesFlag = getFlagValue(args, "--ides");
   const nonInteractive =
     args.includes("--yes") ||
     args.includes("-y") ||
     rawLevel !== undefined ||
+    databaseEngine !== undefined ||
     idesFlag !== undefined ||
     !isInteractiveTerminal();
 
@@ -176,7 +196,7 @@ async function dispatchInstallOrInit(
     runScaffold = wizard.runScaffold;
   }
 
-  await runInstall(target, version, { level, stackLevel, ides });
+  await runInstall(target, version, { level, stackLevel, databaseEngine, ides });
   if (runScaffold) {
     console.log("");
     await runScaffoldGate2B(target, { level: stackLevel === "L3" ? "go" : "ts" });
@@ -254,6 +274,8 @@ async function dispatch(
         changed: args.includes("--changed"),
         snapshotDebt: args.includes("--snapshot-debt"),
         licenses: args.includes("--licenses"),
+        dbPolicy: args.includes("--db-policy"),
+        prod: args.includes("--prod"),
       });
     case "sbom":
       return runGenerateSbom(target, { outPath: getFlagValue(args, "--out") });
@@ -275,9 +297,12 @@ async function dispatch(
     case "learn":
       return runLearn(target, { prune: args.includes("--prune") });
     case "scaffold": {
+      if (args.includes("--backup")) {
+        return runScaffoldBackup(target, { force: args.includes("--force") });
+      }
       const visualAuditOnly = args.includes("--visual-audit");
       if (!args.includes("--gate2b") && !visualAuditOnly) {
-        console.error("Error: scaffold supports `--gate2b` or `--visual-audit`");
+        console.error("Error: scaffold supports `--gate2b`, `--visual-audit`, or `--backup`");
         return 1;
       }
       return runScaffoldGate2B(target, {

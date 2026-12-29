@@ -9,6 +9,7 @@ import {
   checkTokenBudgets,
   checkWikiIntegrity,
 } from "./check-integrity.ts";
+import { runDbPolicyScan } from "./db-policy.ts";
 import {
   checkExemplarsIntegrity,
   checkHarnessVersionDrift,
@@ -16,7 +17,7 @@ import {
   checkSunsetDates,
   evaluateDebtRatchet,
 } from "./debt.ts";
-import { readAgentStateMeta } from "./frontmatter.ts";
+import { type DatabaseEngine, readAgentStateMeta } from "./frontmatter.ts";
 import { pathExists } from "./fs-ops.ts";
 import { verifyGovernanceIntegrity } from "./lifecycle.ts";
 import { COLD_START_MAX_TOKENS, getFilesForLevel, type InstallLevel } from "./manifest.ts";
@@ -31,6 +32,8 @@ export interface CheckOptions {
   changed?: boolean;
   snapshotDebt?: boolean;
   licenses?: boolean;
+  dbPolicy?: boolean;
+  prod?: boolean;
 }
 
 function reportSection(label: string, passMsg: string, issues: string[], failures: string[]): void {
@@ -98,6 +101,7 @@ async function runArchSection(params: {
   targetRoot: string;
   level: InstallLevel;
   stackLevel: "L1" | "L2" | "L3" | "uninitialized";
+  databaseEngine: DatabaseEngine;
   multitenancy: boolean;
   i18nEnabled: boolean;
   options: CheckOptions;
@@ -108,6 +112,7 @@ async function runArchSection(params: {
     targetRoot,
     level,
     stackLevel,
+    databaseEngine,
     multitenancy,
     i18nEnabled,
     options,
@@ -119,7 +124,9 @@ async function runArchSection(params: {
     changedFiles: changedList ? new Set(changedList) : undefined,
     multitenancy,
     i18nEnabled,
+    databaseEngine,
   });
+  const archDebtCount = Math.max(0, arch.issues.length - arch.securityIssues.length);
   const gate2bWarnings: string[] = [];
   if (level === "full" && (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists())) {
     gate2bWarnings.push(...(await checkGate2BFoundations(targetRoot)));
@@ -138,12 +145,29 @@ async function runArchSection(params: {
       : 0;
   const ratchet = await evaluateDebtRatchet(
     targetRoot,
-    { archIssues: arch.issues.length, softWarnings: allWarnings.length, astGrepIssues },
+    { archIssues: archDebtCount, softWarnings: allWarnings.length, astGrepIssues },
     { snapshotDebt: Boolean(options.snapshotDebt) },
   );
   const hasBudgetFile = await Bun.file(join(targetRoot, ".harness/debt-budget.json")).exists();
   const ratchetActive = hasBudgetFile && !changed;
-  await reportBoundariesOrRatchet({ ratchetActive, changed, arch, ratchet, failures });
+  if (arch.securityIssues.length > 0) {
+    reportSection(
+      "Security & schema blockers (never ratcheted)",
+      "0 critical blockers",
+      arch.securityIssues,
+      failures,
+    );
+  }
+  await reportBoundariesOrRatchet({
+    ratchetActive,
+    changed,
+    arch: {
+      issues: arch.issues.filter((i) => !arch.securityIssues.includes(i)),
+      scannedFiles: arch.scannedFiles,
+    },
+    ratchet,
+    failures,
+  });
 
   if (allWarnings.length > 0) {
     console.log(
@@ -157,6 +181,7 @@ async function runArchSection(params: {
 async function runMemoryAndWikiChecks(
   targetRoot: string,
   version: string,
+  strict: boolean,
   failures: string[],
 ): Promise<void> {
   const antiRotIssues = [
@@ -187,7 +212,7 @@ async function runMemoryAndWikiChecks(
     );
   }
   if (await pathExists(join(targetRoot, ".agents/skills"))) {
-    const skillAudit = await auditInstalledSkills(targetRoot);
+    const skillAudit = await auditInstalledSkills(targetRoot, { strict });
     if (skillAudit.skills.length > 0) {
       reportSection(
         "Installed skills security gate (.agents/skills/)",
@@ -208,6 +233,7 @@ async function runMemoryAndWikiChecks(
 async function runCoreIntegrityChecks(
   targetRoot: string,
   level: InstallLevel,
+  databaseEngine: DatabaseEngine,
   changedSet: Set<string> | undefined,
   failures: string[],
 ): Promise<void> {
@@ -243,8 +269,8 @@ async function runCoreIntegrityChecks(
     );
     reportSection(
       ".gitignore policy",
-      ".agents/, docs/raw/private/, .env ignored; .harness/ tracked",
-      await checkGitignorePolicy(targetRoot),
+      ".agents/, docs/raw/private/, .env, backup files ignored; .harness/ tracked",
+      await checkGitignorePolicy(targetRoot, databaseEngine),
       failures,
     );
     reportSection(
@@ -253,6 +279,39 @@ async function runCoreIntegrityChecks(
       await checkLessonsInbox(targetRoot),
       failures,
     );
+  }
+}
+
+async function runDbPolicySection(
+  targetRoot: string,
+  databaseEngine: DatabaseEngine,
+  options: CheckOptions,
+  failures: string[],
+): Promise<void> {
+  const res = await runDbPolicyScan(targetRoot, databaseEngine, { prod: Boolean(options.prod) });
+  if (res.skipped) {
+    console.log("  [PASS] Database backup & security policy (database_engine=none; skipped)");
+    return;
+  }
+  reportSection(
+    `Database policy Layer A (${res.engine})`,
+    `${res.scannedConfigs} config/IaC file(s) inspected`,
+    res.issues,
+    failures,
+  );
+  if (res.warnings.length > 0) {
+    console.log(`  [WARN] Database policy advisories (${res.warnings.length} item(s))`);
+    for (const w of res.warnings) console.log(`         - ${w}`);
+  }
+  if (options.prod) {
+    reportSection(
+      `Production readiness attestation Layer B (${res.engine})`,
+      "prod-readiness.json verified & fresh (<=90d)",
+      res.prodAttestationIssues,
+      failures,
+    );
+  } else {
+    for (const notice of res.prodOnlyNotices) console.log(`  [INFO] ${notice}`);
   }
 }
 
@@ -270,8 +329,10 @@ export async function runCheck(
   console.log(`Checking dev-harness v${version} (${level}) integrity in ${targetRoot}\n`);
   const failures: string[] = [];
 
-  await runCoreIntegrityChecks(targetRoot, level, changedSet, failures);
-  if (!changedSet) await runMemoryAndWikiChecks(targetRoot, version, failures);
+  await runCoreIntegrityChecks(targetRoot, level, meta.databaseEngine, changedSet, failures);
+  if (!changedSet) {
+    await runMemoryAndWikiChecks(targetRoot, version, Boolean(options.strict), failures);
+  }
   if (options.licenses) {
     const lic = await checkTransitiveLicenses(targetRoot);
     reportSection(
@@ -290,12 +351,16 @@ export async function runCheck(
       targetRoot,
       level,
       stackLevel: meta.stackLevel,
+      databaseEngine: meta.databaseEngine,
       multitenancy: meta.multitenancy,
       i18nEnabled: meta.i18nEnabled,
       options,
       changedList,
       failures,
     });
+  }
+  if (options.dbPolicy || options.prod) {
+    await runDbPolicySection(targetRoot, meta.databaseEngine, options, failures);
   }
 
   if (failures.length > 0) {

@@ -86,6 +86,7 @@ For each MVP requirement, define: **Module**, **Actor**, **Main Flow**, **Busine
 - **Resulting stack level (`./.harness/contracts/STACK.md`):** `[Level 1 | Level 2 | Level 3 + justification]`
 - **Languages and internationalization (`i18n`):** `[Specify default language and whether bilingual/multilingual support is required]`
 - **Planned hosting service:** `[Ask and confirm with the user in Phase 2 according to stack level]`
+- **Database engine & recovery targets (`DATABASE_BACKUP.md`):** `[database_engine: postgresql | mysql | sqlite | mongodb | none] | [RPO: e.g., <= 15m] | [RTO: e.g., <= 1h]`
 - **Concurrency, security, and devices:** `[Fill in]`
 
 ## 7. External integrations and delivery phases

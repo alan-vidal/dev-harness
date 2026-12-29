@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { DatabaseEngine } from "./frontmatter.ts";
 import { detectUnsafeSqlInText } from "./verify-diff.ts";
 
 const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
@@ -6,6 +7,12 @@ const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: "GitHub token", regex: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
   { label: "AWS access key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
   { label: "Postgres credential URI", regex: /\bpostgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
+  { label: "MySQL credential URI", regex: /\bmysql:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
+  { label: "MongoDB credential URI", regex: /\bmongodb(?:\+srv)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
+  {
+    label: "Inline DB password assignment",
+    regex: /\b(?:PGPASSWORD|MYSQL_PWD)\s*=\s*["']?(?!\$)[^\s"';]{4,}/,
+  },
   { label: "Private key block", regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
 ];
 
@@ -54,15 +61,21 @@ export async function scanSqlMigrations(params: {
   targetRoot: string;
   issues: string[];
   changedFiles?: Set<string>;
+  databaseEngine?: DatabaseEngine;
 }): Promise<number> {
-  const { targetRoot, issues, changedFiles } = params;
+  const { targetRoot, issues, changedFiles, databaseEngine = "postgresql" } = params;
+  if (databaseEngine === "none") return 0;
+  const patterns =
+    databaseEngine === "mongodb"
+      ? ["shared/database/migrations/**/*.{ts,js}", "migrations/**/*.{ts,js}"]
+      : SQL_MIGRATION_GLOBS;
   const seen = new Set<string>();
-  for (const glob of SQL_MIGRATION_GLOBS) {
-    for (const relPath of await listSortedGlob(glob, targetRoot)) {
+  for (const pattern of patterns) {
+    for (const relPath of await listSortedGlob(pattern, targetRoot)) {
       if (seen.has(relPath) || (changedFiles && !changedFiles.has(relPath))) continue;
       seen.add(relPath);
       const text = await Bun.file(join(targetRoot, relPath)).text();
-      for (const finding of detectUnsafeSqlInText(text)) {
+      for (const finding of detectUnsafeSqlInText(text, databaseEngine)) {
         issues.push(`${relPath}: unsafe non-zero-downtime migration: ${finding}`);
       }
     }

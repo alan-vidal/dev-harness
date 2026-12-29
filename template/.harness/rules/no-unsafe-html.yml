@@ -26,3 +26,22 @@ rule:
     - regex: "set:html\\s*=\\s*\\{"
     - not:
         regex: "set:html\\s*=\\s*\\{\\s*(?:DOMPurify\\.sanitize|sanitizeHtml)\\s*\\("
+---
+id: no-unsafe-dom-html
+language: typescript
+severity: error
+message: "Potential DOM XSS via innerHTML/outerHTML/document.write. Use textContent or explicit sanitization."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  any:
+    - kind: assignment_expression
+      regex: "\\.(?:innerHTML|outerHTML)\\s*="
+    - kind: call_expression
+      pattern: document.write($$$ARGS)

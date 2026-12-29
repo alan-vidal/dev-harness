@@ -36,7 +36,7 @@ jobs:
           import { join } from "node:path";
           const localBin = join("node_modules", ".bin", process.platform === "win32" ? "dev-harness.cmd" : "dev-harness");
           const base = existsSync(localBin) ? [localBin] : ["bunx", "github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}"];
-          const check = Bun.spawnSync([...base, "check", "--arch", "--strict", "--licenses"], { stdout: "inherit", stderr: "inherit" });
+          const check = Bun.spawnSync([...base, "check", "--arch", "--strict", "--licenses", "--db-policy"], { stdout: "inherit", stderr: "inherit" });
           if (check.exitCode !== 0) process.exit(check.exitCode);
           const sbom = Bun.spawnSync([...base, "sbom", "--out", ".agents/sbom.cdx.json"], { stdout: "inherit", stderr: "inherit" });
           process.exit(sbom.exitCode);
@@ -62,6 +62,15 @@ jobs:
           if [ -f package.json ]; then bun audit --audit-level=high; fi
           if [ -f frontend/package.json ]; then (cd frontend && bun audit --audit-level=high); fi
           if [ -f go.mod ] && command -v go >/dev/null 2>&1; then go test -race ./...; fi
+
+      - name: Audit Go vulnerabilities (Level 3)
+        if: hashFiles('go.mod') != ''
+        run: |
+          if command -v go >/dev/null 2>&1; then
+            go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+          else
+            echo "Go toolchain not installed; skipping govulncheck"
+          fi
 
       - name: Scan Git history for secrets (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0

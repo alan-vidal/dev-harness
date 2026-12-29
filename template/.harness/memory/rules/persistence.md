@@ -16,3 +16,4 @@ max_bullets: 15
 - Put all tables, SQL views, and `EXCLUDE` constraints in formal migrations (never `db:push`); register new constraints in `shared/errors/pg-error.ts`.
 - Keep concurrent queries per request `<= Math.floor(pool.max / 2)` and write audit entries into `schema_core.audit_logs` within the same transaction.
 - Use covering indexes (`CREATE INDEX ... INCLUDE (...)`) for hot read-only queries and `REFRESH MATERIALIZED VIEW CONCURRENTLY` for approved analytical views.
+- Fix `SET search_path = ''` on all PostgreSQL functions/triggers and follow `DATABASE_BACKUP.md` (3-role split, engine-adapted backups, DSAR restore safety).

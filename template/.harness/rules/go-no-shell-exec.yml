@@ -1,0 +1,12 @@
+id: go-no-shell-exec
+language: go
+severity: error
+message: "Potential Go command injection via shell invocation (exec.Command/CommandContext with sh/bash -c). Invoke the target binary directly with explicit argument slices."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: call_expression
+  regex: "^exec\\.Command(?:Context)?\\s*\\([^\\n]*\"(?:/bin/)?(?:sh|bash|zsh)\"\\s*,\\s*\"-c\""

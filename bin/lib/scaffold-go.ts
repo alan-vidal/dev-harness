@@ -4,46 +4,91 @@ export const GATE_2B_GO_FILES: Readonly<Record<string, string>> = {
   "internal/shared/config/env.go": `package config
 
 import (
-	"errors"
+	"fmt"
 	"os"
 	"strings"
 )
 
-// Config holds fail-fast validated runtime settings (Gate 2B, Layer 11).
+// Config holds fail-fast validated runtime settings with Layer B production safeguards (Gate 2B, Layer 11).
 type Config struct {
-	AppEnv        string
-	ListenAddr    string
-	DatabaseURL   string
-	SessionSecret string
-}
-
-func requireEnv(key string) (string, error) {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return "", errors.New("missing required environment variable: " + key)
-	}
-	return v, nil
+	AppEnv         string
+	ListenAddr     string
+	DatabaseEngine string
+	DatabaseURL    string
+	SessionSecret  string
 }
 
 // Load validates all mandatory environment variables at startup.
 func Load() (Config, error) {
-	dbURL, err := requireEnv("DATABASE_URL")
-	if err != nil {
-		return Config{}, err
+	return LoadFromEnv()
+}
+
+// LoadFromEnv validates required env vars fail-fast and enforces TLS in production.
+func LoadFromEnv() (Config, error) {
+	appEnv := strings.TrimSpace(os.Getenv("APP_ENV"))
+	if appEnv == "" {
+		appEnv = "development"
 	}
-	secret, err := requireEnv("SESSION_SECRET")
-	if err != nil {
-		return Config{}, err
+	if appEnv != "development" && appEnv != "test" && appEnv != "production" {
+		return Config{}, fmt.Errorf("invalid APP_ENV %q", appEnv)
 	}
 	addr := strings.TrimSpace(os.Getenv("LISTEN_ADDR"))
 	if addr == "" {
 		addr = ":8080"
 	}
-	appEnv := strings.TrimSpace(os.Getenv("APP_ENV"))
-	if appEnv == "" {
-		appEnv = "development"
+	engine := strings.ToLower(strings.TrimSpace(os.Getenv("DATABASE_ENGINE")))
+	if engine == "" {
+		engine = "postgresql"
 	}
-	return Config{AppEnv: appEnv, ListenAddr: addr, DatabaseURL: dbURL, SessionSecret: secret}, nil
+	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
+	if secret == "" {
+		return Config{}, fmt.Errorf("missing required env SESSION_SECRET")
+	}
+	if appEnv == "production" && len(secret) < 32 {
+		return Config{}, fmt.Errorf("production SESSION_SECRET must be at least 32 characters")
+	}
+	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	if engine != "none" && dsn == "" {
+		return Config{}, fmt.Errorf("missing required env DATABASE_URL")
+	}
+	if err := validateProdDSN(appEnv, engine, dsn); err != nil {
+		return Config{}, err
+	}
+	return Config{AppEnv: appEnv, ListenAddr: addr, DatabaseEngine: engine, DatabaseURL: dsn, SessionSecret: secret}, nil
+}
+
+func validateProdDSN(appEnv, engine, dsn string) error {
+	if appEnv != "production" || engine == "none" {
+		return nil
+	}
+	lower := strings.ToLower(dsn)
+	switch engine {
+	case "postgresql":
+		if os.Getenv("ALLOW_INSECURE_DB_TLS") != "true" &&
+			!strings.Contains(lower, "sslmode=verify-full") &&
+			!strings.Contains(lower, "sslmode=require") {
+			return fmt.Errorf("production PostgreSQL DATABASE_URL must enforce sslmode=verify-full or require")
+		}
+		if os.Getenv("ALLOW_DB_SUPERUSER") != "true" &&
+			(strings.HasPrefix(lower, "postgres://postgres:") || strings.HasPrefix(lower, "postgresql://postgres:")) {
+			return fmt.Errorf("production PostgreSQL DATABASE_URL must not use superuser 'postgres' role")
+		}
+	case "mysql":
+		if !strings.Contains(lower, "tls=true") && !strings.Contains(lower, "ssl-mode=verify") {
+			return fmt.Errorf("production MySQL DATABASE_URL must enforce TLS")
+		}
+	case "mongodb":
+		if !strings.HasPrefix(lower, "mongodb+srv://") && !strings.Contains(lower, "tls=true") {
+			return fmt.Errorf("production MongoDB DATABASE_URL must enforce TLS")
+		}
+	case "sqlite":
+		if strings.Contains(lower, "/tmp/") || strings.Contains(lower, ":memory:") {
+			return fmt.Errorf("production SQLite DATABASE_URL must not use ephemeral /tmp/ or :memory:")
+		}
+	default:
+		return fmt.Errorf("unsupported DATABASE_ENGINE %q", engine)
+	}
+	return nil
 }
 `,
   "internal/shared/auth/context.go": `package auth
@@ -236,13 +281,41 @@ func RunWithGracefulShutdown(ctx context.Context, addr string, handler http.Hand
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
 
 var ErrCircuitOpen = errors.New("upstream circuit breaker open")
+
+// ValidateOutboundURL blocks non-HTTP(S) schemes and private/loopback/metadata hosts (SSRF guard).
+func ValidateOutboundURL(rawURL string, allowPrivate bool) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return err
+	}
+	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return fmt.Errorf("ssrf guard blocked disallowed scheme %q", parsed.Scheme)
+	}
+	if allowPrivate {
+		return nil
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
+		return fmt.Errorf("ssrf guard blocked local host %q", host)
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsUnspecified() {
+			return fmt.Errorf("ssrf guard blocked private/loopback address %q", host)
+		}
+	}
+	return nil
+}
 
 // CircuitBreaker guards external HTTP/LLM dependencies against cascading failures.
 type CircuitBreaker struct {

@@ -47,6 +47,11 @@ const CRITICAL_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
     regex: /\b(?:eval\s*\(|new\s+Function\s*\()/,
   },
   {
+    label: "shell/subprocess execution command (Bun.spawn / child_process.exec / sh -c)",
+    regex:
+      /\b(?:Bun\.spawn(?:Sync)?\s*\(|child_process\.(?:exec|execSync|spawn)\s*\(|(?:sh|bash|zsh)\s+-c\b)/,
+  },
+  {
     label: "git hook bypass (--no-verify)",
     regex: /\bgit\s+(?:commit|push|merge)\b[^\n]*--no-verify\b/i,
   },
@@ -188,6 +193,7 @@ async function discoverSkillDirs(targetRoot: string, targetPath?: string): Promi
 async function evaluateSingleSkill(
   targetRoot: string,
   skillDirRel: string,
+  strict: boolean,
 ): Promise<SkillAuditItem> {
   const slug = basename(skillDirRel);
   const sha256 = await computeSkillDigest(targetRoot, skillDirRel);
@@ -200,9 +206,9 @@ async function evaluateSingleSkill(
 
   let adapterStatus: SkillAuditItem["adapterStatus"] = "unapproved";
   if (!adapter.exists) {
-    warnings.push(
-      `skill '${slug}': unapproved (run SA_SKILL_AUDITOR, then 'dev-harness skill-audit --approve ${slug}')`,
-    );
+    const msg = `skill '${slug}': unapproved (run SA_SKILL_AUDITOR, then 'dev-harness skill-audit --approve ${slug}')`;
+    warnings.push(msg);
+    if (strict) blockers.push(msg);
   } else if (adapter.status === "quarantined") {
     adapterStatus = "quarantined";
     blockers.push(
@@ -210,9 +216,9 @@ async function evaluateSingleSkill(
     );
   } else if (adapter.sha256 !== sha256) {
     adapterStatus = "drifted";
-    warnings.push(
-      `skill '${slug}': SHA-256 changed since last approval (re-run SA_SKILL_AUDITOR and re-approve)`,
-    );
+    const msg = `skill '${slug}': SHA-256 changed since last approval (re-run SA_SKILL_AUDITOR and re-approve)`;
+    warnings.push(msg);
+    if (strict) blockers.push(msg);
   } else {
     adapterStatus = adapter.status ?? "approved";
   }
@@ -228,15 +234,16 @@ async function evaluateSingleSkill(
 
 export async function auditInstalledSkills(
   targetRoot: string,
-  options: { targetPath?: string } = {},
+  options: { targetPath?: string; strict?: boolean } = {},
 ): Promise<SkillAuditSummary> {
   const dirs = await discoverSkillDirs(targetRoot, options.targetPath);
   const skills: SkillAuditItem[] = [];
   const blockers: string[] = [];
   const warnings: string[] = [];
+  const strict = Boolean(options.strict);
 
   for (const dirRel of dirs) {
-    const item = await evaluateSingleSkill(targetRoot, dirRel);
+    const item = await evaluateSingleSkill(targetRoot, dirRel, strict);
     skills.push(item);
     blockers.push(...item.blockers);
     warnings.push(...item.warnings);

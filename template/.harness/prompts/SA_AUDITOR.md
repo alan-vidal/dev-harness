@@ -9,6 +9,7 @@ context_isolation: clean-context-required
 immutable_contracts:
   - ./.harness/contracts/STACK.md
   - ./.harness/contracts/ARCHITECTURE.md
+  - ./.harness/contracts/DATABASE_BACKUP.md
 inputs_required:
   - ./.harness/AGENT_STATE.md
   - ./.agents/repo_map.md
@@ -45,7 +46,7 @@ You run **in parallel with `SA_QA`** in a clean context with **zero write permis
    - Verify `requirePermission` checks resource **ownership and tenant scope** (preventing IDOR, not merely role/permission presence).
    - Verify business invariants live in `domain/` with zero hidden side effects, and state transitions are atomic and idempotent.
 3. **Database, RLS & Zero-Downtime Migration Semantics:**
-   - Confirm no cross-module `JOIN`s or `FOREIGN KEY`s, B-Tree indexes exist on internal FKs, multi-tenant tables enforce real PostgreSQL RLS policies, and schema changes follow reversible *expand-and-contract* with safe lock impact.
+   - Confirm no cross-module `JOIN`s or `FOREIGN KEY`s, B-Tree indexes exist on internal FKs, multi-tenant tables enforce real RLS policies, schema changes follow reversible *expand-and-contract* with safe lock impact, functions/triggers declare `SET search_path = ''` (PostgreSQL), and backup/recovery compliance matches `DATABASE_BACKUP.md` for the active `database_engine` (3-role separation `app_rw`/`app_migrator`/`app_backup`, no inline DSN credentials).
    - Verify cache invalidation/versioning semantics, single-flight behavior, and `Cache-Control: private, no-store` on sensitive responses.
 4. **Resilience, Async Events, AI & Test Quality:**
    - Verify cross-module side effects use outbox/events with idempotency keys, webhooks enforce replay protection + idempotency (beyond HMAC signature check), and AI calls validate output with Zod + graceful fallback.

@@ -31,6 +31,7 @@ const DEEP_SUBHEADING_FILES = new Set([
 const CONTRACT_FILES = [
   ".harness/AGENT.md",
   ".harness/contracts/ARCHITECTURE.md",
+  ".harness/contracts/DATABASE_BACKUP.md",
   ".harness/contracts/STACK.md",
   ".harness/contracts/DESIGN_CURATOR.md",
   ".harness/contracts/PRD_MODULO.md",
@@ -58,6 +59,7 @@ function compactPath(raw: string): string {
 function compactRefName(name: string): string {
   const map: Record<string, string> = {
     ARCHITECTURE: "ARCH",
+    DATABASE_BACKUP: "DB_BAK",
     DESIGN_CURATOR: "CURATOR",
     DESIGN_BRIEF: "BRIEF",
     STACK_ADJUSTMENT: "STACK_ADJ",
@@ -128,7 +130,10 @@ async function collectContractRows(
       ? sections.filter((s, idx) => s.level === 3 || sections[idx + 1]?.level !== 3)
       : sections;
     count += filtered.length;
-    const label = rel.replace(/^\.harness\/contracts\//, "c/").replace(/^\.harness\//, ".h/");
+    const label = rel
+      .replace(/^\.harness\/contracts\/DATABASE_BACKUP\.md$/, "c/DB_BAK.md")
+      .replace(/^\.harness\/contracts\//, "c/")
+      .replace(/^\.harness\//, ".h/");
     const compact = filtered.map((s) => `${s.shortTitle}:${s.startLine}-${s.endLine}`).join(",");
     rows.push(`|${label}|${compact || "-"}|`);
   }
@@ -215,8 +220,7 @@ export async function generateHarnessMap(
 
   const md = [
     `# Harness Map (\`.agents/harness_map.md\`, ${now.toISOString().slice(0, 10)})`,
-    "> L3 on-demand (`0` cold-start). **USE:** line jumps (`FAST`/`MODULE`), sensor/perm triage, maintenance. **SKIP:** cold-start, `repo_map`, `BOOTSTRAP` G1-3, known lines.",
-    "> `.h/`=`.harness/`, `c/`=`.h/contracts/`; all deny `AGENTS,DESIGN,.h/**`.",
+    "> L3 on-demand (`0` cold). `.h/`=`.harness/`, `c/`=`.h/contracts/`; all deny `AGENTS,DESIGN,.h/**`.",
     "",
     "## 1. Contracts (`Topic:Start-End`)",
     "|File|Sections|",
@@ -228,7 +232,7 @@ export async function generateHarnessMap(
     "|---|---|---|---|---|",
     ...(prompts.length > 0 ? prompts : ["|*(none)*|-|-|-|-|"]),
     "",
-    `## 3. Sensors (${sensors.ruleCount} ast-grep: c=cmd fe=fe i=int m=mod sh=sh s=src)`,
+    `## 3. Sensors (${sensors.ruleCount} ast-grep)`,
     ...(sensors.lines.length > 0 ? sensors.lines : ["- *(none)*"]),
     ...metaLines,
     "",

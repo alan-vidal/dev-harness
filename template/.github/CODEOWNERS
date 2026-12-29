@@ -1,7 +1,13 @@
-# Protect governance contracts, agent rules, and CI workflows
+# Protect governance contracts, agent rules, auth, migrations, backup scripts, and CI workflows
 # Replace @project-maintainers with your GitHub team or handle
 /AGENTS.md @project-maintainers
 /DESIGN.md @project-maintainers
 /.harness/ @project-maintainers
 /.github/ @project-maintainers
 /lefthook.yml @project-maintainers
+/shared/auth/ @project-maintainers
+/shared/database/migrations/ @project-maintainers
+/modules/core/ @project-maintainers
+/internal/modules/core/ @project-maintainers
+/migrations/ @project-maintainers
+/scripts/db-backup* @project-maintainers

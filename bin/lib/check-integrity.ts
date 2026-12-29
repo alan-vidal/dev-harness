@@ -15,6 +15,7 @@ import { listSortedGlob, scanSecretsInFiles } from "./scan-sql-secrets.ts";
 
 const L1_OPTIONAL_OMITTED_REFS = new Set([
   "ARCHITECTURE.md",
+  "DATABASE_BACKUP.md",
   "PRD_MODULO.md",
   "PRD_TASKS.md",
   "WIKI_MEMORY.md",
@@ -154,7 +155,10 @@ export async function checkTokenBudgets(
   return { issues, coldStartTokens };
 }
 
-export async function checkGitignorePolicy(targetRoot: string): Promise<string[]> {
+export async function checkGitignorePolicy(
+  targetRoot: string,
+  databaseEngine = "postgresql",
+): Promise<string[]> {
   const gitignoreFile = Bun.file(join(targetRoot, ".gitignore"));
   if (!(await gitignoreFile.exists())) {
     return [".gitignore is missing (must exclude `.agents/`, `docs/raw/private/`, and `.env`)"];
@@ -172,6 +176,13 @@ export async function checkGitignorePolicy(targetRoot: string): Promise<string[]
   }
   if (!evaluateGitignoreDirectoryStatus(text, ".env")) {
     issues.push(".gitignore must exclude `.env` (never commit environment secrets)");
+  }
+  if (databaseEngine !== "none") {
+    for (const pat of ["*.dump", "*.bak"]) {
+      if (!evaluateGitignoreDirectoryStatus(text, pat)) {
+        issues.push(`.gitignore must exclude \`${pat}\` (prevent committing database backups)`);
+      }
+    }
   }
   return issues;
 }

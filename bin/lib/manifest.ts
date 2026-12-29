@@ -16,6 +16,7 @@ const GOVERNANCE_FILES = [
   ".harness/sgconfig.yml",
   ".harness/contracts/STACK.md",
   ".harness/contracts/ARCHITECTURE.md",
+  ".harness/contracts/DATABASE_BACKUP.md",
   ".harness/contracts/DESIGN_CURATOR.md",
   ".harness/contracts/PRD_MODULO.md",
   ".harness/contracts/PRD_TASKS.md",
@@ -48,12 +49,14 @@ const GOVERNANCE_FILES = [
   ".harness/rules/no-dynamic-code-exec.yml",
   ".harness/rules/no-global-process-escape.yml",
   ".harness/rules/no-ai-sdk-outside-layer10.yml",
+  ".harness/rules/no-command-injection.yml",
   ".harness/rules/go-no-fmt-print.yml",
   ".harness/rules/go-no-default-http-client.yml",
   ".harness/rules/go-no-naked-listen-and-serve.yml",
   ".harness/rules/go-no-unscoped-goroutine.yml",
   ".harness/rules/go-no-sql-concat.yml",
   ".harness/rules/go-no-unjustified-nolint.yml",
+  ".harness/rules/go-no-shell-exec.yml",
 ] as const;
 
 const L1_GOVERNANCE_FILES = [
@@ -69,8 +72,10 @@ const L1_GOVERNANCE_FILES = [
   ".harness/prompts/SA_QA.md",
   ".harness/prompts/SA_SKILL_AUDITOR.md",
   ".harness/rules/no-empty-catch.yml",
+  ".harness/rules/no-raw-env.yml",
   ".harness/rules/no-console-prod.yml",
   ".harness/rules/no-unsafe-html.yml",
+  ".harness/rules/no-sql-string-interp.yml",
   ".harness/rules/no-layout-thrash-animation.yml",
   ".harness/rules/no-unjustified-suppression.yml",
   ".harness/rules/no-unticketed-todo.yml",
@@ -78,6 +83,7 @@ const L1_GOVERNANCE_FILES = [
   ".harness/rules/no-fetch-without-signal.yml",
   ".harness/rules/no-dynamic-code-exec.yml",
   ".harness/rules/no-global-process-escape.yml",
+  ".harness/rules/no-command-injection.yml",
 ] as const;
 
 const PROJECT_FILES = [

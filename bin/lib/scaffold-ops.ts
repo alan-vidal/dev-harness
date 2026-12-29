@@ -4,6 +4,26 @@ export interface RetryOptions {
   retries?: number;
   baseDelayMs?: number;
   timeoutMs?: number;
+  allowPrivateNetwork?: boolean;
+}
+
+const BLOCKED_HOST_RE =
+  /^(?:localhost|0\\.0\\.0\\.0|127\\.|10\\.|169\\.254\\.|192\\.168\\.|172\\.(?:1[6-9]|2[0-9]|3[0-1])\\.)|\\.(?:localhost|local)$/i;
+
+export function assertSafeOutboundUrl(rawUrl: string, allowPrivate = false): URL {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(\`SSRF guard blocked disallowed protocol '\${parsed.protocol}'\`);
+  }
+  if (!allowPrivate) {
+    const host = parsed.hostname.toLowerCase();
+    const isIpv6Private =
+      host === "[::1]" || host === "::1" || /^\\[?(?:fc|fd|fe80)/i.test(host);
+    if (isIpv6Private || BLOCKED_HOST_RE.test(host)) {
+      throw new Error(\`SSRF guard blocked private/loopback host '\${host}'\`);
+    }
+  }
+  return parsed;
 }
 
 export class CircuitBreaker {
@@ -39,6 +59,7 @@ export async function fetchWithRetry(
   const retries = options.retries ?? 2;
   const baseDelayMs = options.baseDelayMs ?? 200;
   const timeoutMs = options.timeoutMs ?? 8_000;
+  assertSafeOutboundUrl(url, Boolean(options.allowPrivateNetwork));
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt += 1) {

@@ -19,7 +19,7 @@ export const TRUSTED_DEPENDENCY_ALLOWLIST: ReadonlySet<string> = new Set([
 
 const FORBIDDEN_PROJECT_HOOKS = new Set(["preinstall", "install", "postinstall"]);
 const DANGEROUS_SCRIPT_RE =
-  /(?:\b(?:curl|wget|powershell|pwsh|iwr|invoke-webrequest|nc|ncat|base64)\b|\|\s*(?:sh|bash|zsh)\b|\beval\s*\()/i;
+  /(?:\b(?:curl|wget|powershell|pwsh|iwr|invoke-webrequest|nc|ncat|base64|child_process)\b|\b(?:bun|node|deno|python3?)\s+-[ec]\b|\b(?:sh|bash|zsh)\s+-c\b|\|\s*(?:sh|bash|zsh)\b|\b(?:eval|fetch)\s*\()/i;
 const DISALLOWED_LICENSE_RE =
   /\b(?:A?GPL(?:-[0-9.]+)?|SSPL(?:-[0-9.]+)?|BSL(?:-[0-9.]+)?|BUSL(?:-[0-9.]+)?|RSAL(?:v[0-9.]+)?)\b/i;
 
@@ -106,58 +106,75 @@ async function readPkgEntry(pkgJsonPath: string): Promise<DependencyEntry | null
   }
 }
 
-async function readScopedDeps(scopeDir: string): Promise<DependencyEntry[]> {
-  let scoped: string[];
+async function readDirSortedOrEmpty(dir: string): Promise<string[]> {
   try {
-    scoped = (await readdir(scopeDir)).sort();
+    return (await readdir(dir)).sort();
   } catch {
     return [];
   }
+}
+
+async function readScopedDeps(scopeDir: string): Promise<DependencyEntry[]> {
   const out: DependencyEntry[] = [];
-  for (const pkg of scoped) {
+  for (const pkg of await readDirSortedOrEmpty(scopeDir)) {
     const parsed = await readPkgEntry(join(scopeDir, pkg, "package.json"));
     if (parsed) out.push(parsed);
   }
   return out;
 }
 
-async function scanBunCacheStore(
+async function collectNodeModulesEntry(
   nmDir: string,
+  name: string,
+  depth: number,
   byKey: Map<string, DependencyEntry>,
 ): Promise<void> {
-  const bunStoreDir = join(nmDir, ".bun");
-  let storeEntries: string[];
-  try {
-    storeEntries = (await readdir(bunStoreDir)).sort();
-  } catch {
+  if (name === ".bun") {
+    await collectBunStorePackages(join(nmDir, ".bun"), byKey);
     return;
   }
-  for (const entry of storeEntries) {
-    const nestedNm = join(bunStoreDir, entry, "node_modules");
-    await scanFlatNodeModules(nestedNm, byKey);
+  if (name.startsWith(".")) return;
+  if (name.startsWith("@")) {
+    const scopeDir = join(nmDir, name);
+    for (const parsed of await readScopedDeps(scopeDir)) {
+      byKey.set(`npm:${parsed.name}@${parsed.version}`, parsed);
+    }
+    await collectScopedNested(scopeDir, depth, byKey);
+    return;
+  }
+  const pkgDir = join(nmDir, name);
+  const parsed = await readPkgEntry(join(pkgDir, "package.json"));
+  if (parsed) byKey.set(`npm:${parsed.name}@${parsed.version}`, parsed);
+  await collectNodeModulesRecursive(join(pkgDir, "node_modules"), depth + 1, byKey);
+}
+
+async function collectNodeModulesRecursive(
+  nmDir: string,
+  depth: number,
+  byKey: Map<string, DependencyEntry>,
+): Promise<void> {
+  if (depth > 4) return;
+  for (const name of await readDirSortedOrEmpty(nmDir)) {
+    await collectNodeModulesEntry(nmDir, name, depth, byKey);
   }
 }
 
-async function scanFlatNodeModules(
-  nmDir: string,
+async function collectScopedNested(
+  scopeDir: string,
+  depth: number,
   byKey: Map<string, DependencyEntry>,
 ): Promise<void> {
-  let entries: string[];
-  try {
-    entries = (await readdir(nmDir)).sort();
-  } catch {
-    return;
+  for (const pkg of await readDirSortedOrEmpty(scopeDir)) {
+    await collectNodeModulesRecursive(join(scopeDir, pkg, "node_modules"), depth + 1, byKey);
   }
-  for (const name of entries) {
-    if (name.startsWith(".")) continue;
-    if (name.startsWith("@")) {
-      for (const dep of await readScopedDeps(join(nmDir, name))) {
-        byKey.set(`npm:${dep.name}@${dep.version}`, dep);
-      }
-    } else {
-      const parsed = await readPkgEntry(join(nmDir, name, "package.json"));
-      if (parsed) byKey.set(`npm:${parsed.name}@${parsed.version}`, parsed);
-    }
+}
+
+async function collectBunStorePackages(
+  bunDir: string,
+  byKey: Map<string, DependencyEntry>,
+): Promise<void> {
+  for (const entry of await readDirSortedOrEmpty(bunDir)) {
+    await collectNodeModulesRecursive(join(bunDir, entry, "node_modules"), 2, byKey);
   }
 }
 
@@ -208,8 +225,7 @@ async function scanInstalledDependencies(targetRoot: string): Promise<Dependency
   const byKey = new Map<string, DependencyEntry>();
   for (const pkgRoot of [targetRoot, join(targetRoot, "frontend")]) {
     const nmDir = join(pkgRoot, "node_modules");
-    await scanFlatNodeModules(nmDir, byKey);
-    await scanBunCacheStore(nmDir, byKey);
+    await collectNodeModulesRecursive(nmDir, 0, byKey);
     await scanBunLockDeps(pkgRoot, byKey);
   }
   await scanGoModDeps(targetRoot, byKey);
