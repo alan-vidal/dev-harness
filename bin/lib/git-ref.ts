@@ -104,5 +104,10 @@ export async function resolveUpdateTemplateDir(
     };
   }
   await rm(tempCloneDir, { recursive: true, force: true });
+  if (options.ref) {
+    throw new Error(
+      `Failed to fetch explicit pinned ref '${targetRef}' from ${repoUrl} (refusing silent fallback to local template).`,
+    );
+  }
   return localFallback("local bundled template (remote fetch unavailable)");
 }

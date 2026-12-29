@@ -1,6 +1,6 @@
 export const AUDIT_LOGS_MIGRATION_SQL = `-- Monthly range-partitioned immutable append-only audit log table (Gate 2B).
--- Schedule quarterly partition creation and drop partitions older than retention TTL (e.g. 12-24 months).
--- A DEFAULT partition guarantees inserts succeed on Day 0 before scheduled monthly partitions are created.
+-- Create monthly partitions proactively and drop partitions older than retention TTL (e.g. 12-24 months).
+-- Monitor schema_core.audit_logs_default row count; it exists only to prevent Day-0 INSERT failures.
 CREATE SCHEMA IF NOT EXISTS schema_core;
 
 CREATE TABLE IF NOT EXISTS schema_core.audit_logs (
@@ -19,7 +19,10 @@ CREATE TABLE IF NOT EXISTS schema_core.audit_logs_default
   PARTITION OF schema_core.audit_logs DEFAULT;
 
 CREATE OR REPLACE FUNCTION schema_core.prevent_audit_log_mutation()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
 BEGIN
   RAISE EXCEPTION 'schema_core.audit_logs is append-only (UPDATE/DELETE forbidden)';
 END;
@@ -32,19 +35,105 @@ CREATE TRIGGER trg_audit_logs_append_only
 `;
 
 export const GATE_2B_FILES: Readonly<Record<string, string>> = {
-  "shared/config/env.ts": `import { z } from "zod";
+  "shared/config/env.ts": `// Fail-fast environment validation with Layer B production safeguards (Gate 2B).
+// Extend this schema with Zod v4 in real projects and keep synced with .env.example.
+export type NodeEnv = "development" | "test" | "production";
+export type DatabaseEngine = "postgresql" | "mysql" | "sqlite" | "mongodb" | "none";
 
-// Fail-fast Zod v4 environment validation (Gate 2B). Keep synced with .env.example.
-// Note: in Zod 4, pair .trim() with .pipe(z.url()) / .pipe(z.email()) for format checks.
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  DATABASE_URL: z.string().trim().min(1, "DATABASE_URL is required"),
-  SESSION_SECRET: z.string().trim().min(32, "SESSION_SECRET must be >= 32 characters"),
-  OTEL_EXPORTER_OTLP_ENDPOINT: z.string().trim().pipe(z.url()).optional(),
-});
+function requireEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(\`Missing required environment variable: \${name}\`);
+  }
+  return value;
+}
 
-export type AppEnv = z.infer<typeof envSchema>;
-export const env: AppEnv = envSchema.parse(process.env);
+function parseNodeEnv(raw: string | undefined): NodeEnv {
+  const val = raw?.trim() || "development";
+  if (val === "development" || val === "test" || val === "production") return val;
+  throw new Error(\`Invalid NODE_ENV '\${val}'. Expected development, test, or production.\`);
+}
+
+function parseDbEngine(raw: string | undefined): DatabaseEngine {
+  const val = raw?.trim().toLowerCase() || "postgresql";
+  if (
+    val === "postgresql" ||
+    val === "mysql" ||
+    val === "sqlite" ||
+    val === "mongodb" ||
+    val === "none"
+  ) {
+    return val;
+  }
+  throw new Error(\`Invalid DATABASE_ENGINE '\${val}'.\`);
+}
+
+export function validateProductionDatabaseUrl(
+  url: string,
+  engine: DatabaseEngine,
+  nodeEnv: NodeEnv,
+): void {
+  if (nodeEnv !== "production" || engine === "none") return;
+  if (engine === "postgresql") {
+    const allowInsecure = process.env.ALLOW_INSECURE_DB_TLS === "true";
+    if (!allowInsecure && !/[?&]sslmode=(?:verify-full|verify-ca|require)\\b/i.test(url)) {
+      throw new Error("Production PostgreSQL DATABASE_URL must enforce sslmode=verify-full or require");
+    }
+    if (
+      process.env.ALLOW_DB_SUPERUSER !== "true" &&
+      /^postgres(?:ql)?:\\/\\/postgres(?::|@)/i.test(url)
+    ) {
+      throw new Error("Production PostgreSQL DATABASE_URL must not use superuser 'postgres' role");
+    }
+  } else if (engine === "mysql") {
+    if (!/[?&](?:ssl-mode=(?:VERIFY_IDENTITY|VERIFY_CA|REQUIRED)|tls=true)\\b/i.test(url)) {
+      throw new Error("Production MySQL DATABASE_URL must enforce TLS (ssl-mode=VERIFY_IDENTITY)");
+    }
+  } else if (engine === "mongodb") {
+    const isSrv = /^mongodb\\+srv:\\/\\//i.test(url);
+    if (!isSrv && !/[?&](?:tls|ssl)=true\\b/i.test(url)) {
+      throw new Error("Production MongoDB DATABASE_URL must enforce tls=true or mongodb+srv://");
+    }
+  } else if (engine === "sqlite") {
+    if (/^\\s*(?:file:)?\\/tmp\\/|:memory:/i.test(url)) {
+      throw new Error("Production SQLite DATABASE_URL must not use ephemeral /tmp/ or :memory:");
+    }
+    if (process.env.SQLITE_REQUIRE_ENCRYPTION === "true" && !process.env.DATABASE_ENCRYPTION_KEY?.trim()) {
+      throw new Error("DATABASE_ENCRYPTION_KEY is required when SQLITE_REQUIRE_ENCRYPTION=true");
+    }
+  }
+}
+
+function parseAllowedOrigins(raw: string | undefined, nodeEnv: NodeEnv): ReadonlyArray<string> {
+  if (!raw?.trim()) return [];
+  const origins = raw
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (nodeEnv === "production" && origins.includes("*")) {
+    throw new Error("Production ALLOWED_ORIGINS must not contain wildcard '*'");
+  }
+  return origins;
+}
+
+const NODE_ENV = parseNodeEnv(process.env.NODE_ENV);
+const DATABASE_ENGINE = parseDbEngine(process.env.DATABASE_ENGINE);
+const DATABASE_URL = DATABASE_ENGINE === "none" ? "" : requireEnv("DATABASE_URL");
+const SESSION_SECRET = requireEnv("SESSION_SECRET");
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS, NODE_ENV);
+
+if (NODE_ENV === "production" && SESSION_SECRET.length < 32) {
+  throw new Error("Production SESSION_SECRET must be at least 32 characters long");
+}
+validateProductionDatabaseUrl(DATABASE_URL, DATABASE_ENGINE, NODE_ENV);
+
+export const env = {
+  NODE_ENV,
+  DATABASE_ENGINE,
+  DATABASE_URL,
+  SESSION_SECRET,
+  ALLOWED_ORIGINS,
+} as const;
 `,
   "shared/logger/index.ts": `import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -55,19 +144,53 @@ export interface LogContext {
   actorId?: string;
 }
 
-const REDACTED_KEYS = new Set(["password", "token", "secret", "authorization", "cookie", "email"]);
+const REDACTED_KEYS = new Set([
+  "password",
+  "token",
+  "secret",
+  "authorization",
+  "cookie",
+  "email",
+  "database_url",
+  "dsn",
+  "connectionstring",
+  "pgpassword",
+  "mysql_pwd",
+  "apikey",
+  "api_key",
+  "privatekey",
+  "private_key",
+  "encryption_key",
+  "access_token",
+  "refresh_token",
+]);
+const URI_CRED_RE = /\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?):\\/\\/[^:\\s"']+:[^@\\s"']+@/gi;
+const MAX_REDACT_DEPTH = 6;
 const logContextStore = new AsyncLocalStorage<LogContext>();
 
 export function runWithLogContext<T>(ctx: LogContext, fn: () => T): T {
   return logContextStore.run(ctx, fn);
 }
 
-function sanitize(meta: Record<string, unknown>): Record<string, unknown> {
+function sanitizeValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") {
+    return value.replace(URI_CRED_RE, (m) => \`\${m.slice(0, m.indexOf("://") + 3)}[REDACTED]@\`);
+  }
+  if (depth >= MAX_REDACT_DEPTH || value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeValue(item, depth + 1));
+  }
   const clean: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(meta)) {
-    clean[key] = REDACTED_KEYS.has(key.toLowerCase()) ? "[REDACTED]" : value;
+  for (const [key, entry] of Object.entries(value)) {
+    clean[key] = REDACTED_KEYS.has(key.toLowerCase()) ? "[REDACTED]" : sanitizeValue(entry, depth + 1);
   }
   return clean;
+}
+
+function sanitize(meta: Record<string, unknown>): Record<string, unknown> {
+  return sanitizeValue(meta, 0) as Record<string, unknown>;
 }
 
 function writeLog(
@@ -278,16 +401,20 @@ export async function runApiHandler<T>(fn: () => Promise<T>): Promise<Response> 
   );
 }
 
+export interface GuardedOptions {
+  readonly audit?: (actor: ActorContext) => Promise<void>;
+}
+
 export function guarded<T>(
   actor: ActorContext | null | undefined,
   permission: string,
   fn: (verifiedActor: ActorContext) => Promise<T>,
-  audit?: (verifiedActor: ActorContext, result: T) => Promise<void>,
+  options?: GuardedOptions,
 ): Promise<ActionResult<T>> {
   return runAction(async () => {
     const verified = requirePermission(actor, permission);
     const result = await fn(verified);
-    if (audit) await audit(verified, result);
+    if (options?.audit) await options.audit(verified);
     return result;
   });
 }
@@ -341,14 +468,20 @@ export function applySecurityHeaders(response: Response, requestId: string): Res
   return response;
 }
 `,
-  "src/hooks.server.ts": `import { applySecurityHeaders } from "../shared/http/security-headers.ts";
+  "src/hooks.server.ts": `import { env } from "../shared/config/env.ts";
+import { applySecurityHeaders } from "../shared/http/security-headers.ts";
 import { runWithLogContext } from "../shared/logger/index.ts";
 
-// Edge middleware enforcing security headers and AsyncLocalStorage request correlation (Gate 2B).
-// Configure HTML CSP in vite.config.ts (SvelteKit 3 sveltekit({ csp: { mode: "auto" } }));
-// applySecurityHeaders preserves framework CSP and applies a strict fallback on API/error responses.
+// Edge middleware enforcing security headers, HSTS, CORS allowlist, CSRF Origin check & request correlation (Gate 2B).
 interface HandleEvent {
   locals: Record<string, unknown>;
+  request?: Request;
+}
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function isAllowedOrigin(origin: string, requestOrigin: string): boolean {
+  return origin === requestOrigin || env.ALLOWED_ORIGINS.includes(origin);
 }
 
 export async function handle({
@@ -360,9 +493,29 @@ export async function handle({
 }): Promise<Response> {
   const requestId = crypto.randomUUID();
   event.locals.requestId = requestId;
+  const req = event.request;
+  const origin = req?.headers.get("origin") ?? null;
+
+  if (req && origin) {
+    const url = new URL(req.url);
+    const isWebhook = url.pathname.startsWith("/api/webhooks/");
+    if (MUTATING_METHODS.has(req.method.toUpperCase()) && !isWebhook && !isAllowedOrigin(origin, url.origin)) {
+      return new Response("Forbidden: CSRF origin mismatch", { status: 403 });
+    }
+  }
+
   return runWithLogContext({ requestId }, async () => {
     const response = await resolve(event);
-    return applySecurityHeaders(response, requestId);
+    applySecurityHeaders(response, requestId);
+    if (env.NODE_ENV === "production") {
+      response.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    if (origin && env.ALLOWED_ORIGINS.includes(origin)) {
+      response.headers.set("Access-Control-Allow-Origin", origin);
+      response.headers.set("Access-Control-Allow-Credentials", "true");
+      response.headers.set("Vary", "Origin");
+    }
+    return response;
   });
 }
 `,

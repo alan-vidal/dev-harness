@@ -1,6 +1,6 @@
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { readAgentStateMeta } from "./frontmatter.ts";
+import { type DatabaseEngine, readAgentStateMeta } from "./frontmatter.ts";
 import { resolveUpdateTemplateDir } from "./git-ref.ts";
 import { KICKOFF_REL_PATH, writeKickoffPrompt } from "./kickoff.ts";
 import { L1_SLIM_AGENT_STATE_MD, L1_SLIM_AGENTS_MD } from "./l1-templates.ts";
@@ -24,6 +24,7 @@ import { type InstallLevel, loadTemplateManifest, TEMPLATE_DIR } from "./manifes
 export interface InstallOptions {
   level?: InstallLevel;
   stackLevel?: "L1" | "L2" | "L3";
+  databaseEngine?: DatabaseEngine;
   ides?: IdeTarget[];
 }
 
@@ -62,6 +63,9 @@ export async function ensureMandatoryGitignoreEntries(targetRoot: string): Promi
     missing.push("docs/raw/private/");
   }
   if (!evaluateGitignoreDirectoryStatus(current, ".env")) missing.push(".env");
+  for (const pat of ["*.dump", "*.bak", "*.pgdump", "*.sql.gz"]) {
+    if (!evaluateGitignoreDirectoryStatus(current, pat)) missing.push(pat);
+  }
   if (missing.length === 0) return false;
 
   const separator = current.endsWith("\n") ? "\n" : "\n\n";
@@ -83,28 +87,42 @@ async function appendL3DependabotEntries(targetRoot: string): Promise<void> {
   await Bun.write(depPath, `${depText.trimEnd()}\n${l3Block}`);
 }
 
-async function applyStackLevelState(
+async function applyInstallStateMeta(
   targetRoot: string,
   level: InstallLevel,
-  stackLevel: InstallOptions["stackLevel"],
+  options: InstallOptions,
 ): Promise<void> {
   const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
   if (level === "l1") {
     await Bun.write(join(targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
     const existingState = await Bun.file(statePath).text();
     if (existingState.includes('stack_level: "[uninitialized | L1 | L2 | L3]"')) {
-      await Bun.write(statePath, L1_SLIM_AGENT_STATE_MD);
+      const nextState = options.databaseEngine
+        ? L1_SLIM_AGENT_STATE_MD.replace(
+            'database_engine: "none"',
+            `database_engine: "${options.databaseEngine}"`,
+          )
+        : L1_SLIM_AGENT_STATE_MD;
+      await Bun.write(statePath, nextState);
     }
     return;
   }
-  if (!stackLevel || !(await Bun.file(statePath).exists())) return;
-  const existingState = await Bun.file(statePath).text();
-  const updatedState = existingState.replace(
-    'stack_level: "[uninitialized | L1 | L2 | L3]"',
-    `stack_level: "${stackLevel}"`,
-  );
+  if (!(await Bun.file(statePath).exists())) return;
+  let updatedState = await Bun.file(statePath).text();
+  if (options.stackLevel) {
+    updatedState = updatedState.replace(
+      'stack_level: "[uninitialized | L1 | L2 | L3]"',
+      `stack_level: "${options.stackLevel}"`,
+    );
+  }
+  if (options.databaseEngine) {
+    updatedState = updatedState.replace(
+      /^database_engine:\s*["']?[a-z]+["']?/m,
+      `database_engine: "${options.databaseEngine}"`,
+    );
+  }
   await Bun.write(statePath, updatedState);
-  if (stackLevel === "L3") await appendL3DependabotEntries(targetRoot);
+  if (options.stackLevel === "L3") await appendL3DependabotEntries(targetRoot);
 }
 
 export async function runInstall(
@@ -136,7 +154,7 @@ export async function runInstall(
     }
   }
   const shimHashes = await writeIdeShims(targetRoot, ides, { overwrite: false });
-  await applyStackLevelState(targetRoot, level, options.stackLevel);
+  await applyInstallStateMeta(targetRoot, level, options);
   const kickoffLevel = level === "l1" ? "L1" : (options.stackLevel ?? "L2");
   const kickoffStatus = await writeKickoffPrompt(targetRoot, kickoffLevel, { force: false });
   if (kickoffStatus === "created") {

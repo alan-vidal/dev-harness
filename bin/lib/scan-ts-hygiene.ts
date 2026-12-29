@@ -218,13 +218,14 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
 export function checkWebhookSecurity(ctx: TsFileContext): void {
   const { relPath, content, issues } = ctx;
   if (!/^(?:frontend\/)?src\/routes\/api\/webhooks\/.+\/\+server\.ts$/.test(relPath)) return;
-  const hasSigCheck =
-    /\b(?:hmac|signature|verifyWebhook|verifySignature|CryptoHasher|timingSafeEqual|constructEvent)\b/i.test(
-      content,
+  const stripped = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, "");
+  const hasSigCall =
+    /\b(?:verifyWebhook|verifySignature|timingSafeEqual|CryptoHasher|createHmac|constructEvent)\s*\(/i.test(
+      stripped,
     );
-  if (!hasSigCheck) {
+  if (!hasSigCall) {
     issues.push(
-      `${relPath}: webhook handler missing HMAC/signature verification (verify webhook signature before processing)`,
+      `${relPath}: webhook handler missing HMAC/signature verification call (comments/variable names do not satisfy this check)`,
     );
   }
 }

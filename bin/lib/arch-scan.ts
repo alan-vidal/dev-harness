@@ -1,3 +1,4 @@
+import type { DatabaseEngine } from "./frontmatter.ts";
 import { scanGoBoundaries } from "./scan-go.ts";
 import { scanSecretsInFiles, scanSqlMigrations } from "./scan-sql-secrets.ts";
 import { scanTypeScriptBoundaries } from "./scan-ts.ts";
@@ -7,6 +8,7 @@ export interface ArchScanOptions {
   changedFiles?: Set<string>;
   multitenancy?: boolean;
   i18nEnabled?: boolean;
+  databaseEngine?: DatabaseEngine;
 }
 
 const SECRET_SCAN_PATTERNS = [
@@ -14,8 +16,14 @@ const SECRET_SCAN_PATTERNS = [
   "frontend/src/**/*.{ts,js,svelte}",
   "modules/**/*.{ts,js,svelte}",
   "shared/**/*.{ts,js}",
+  "shared/database/migrations/**/*.sql",
+  "migrations/**/*.sql",
   "internal/**/*.go",
   "cmd/**/*.go",
+  "scripts/**/*.{ts,js,sh}",
+  "Dockerfile*",
+  "docker-compose*.yml",
+  ".github/workflows/*.yml",
   "tests/**/*.{ts,js,go}",
   "fixtures/**/*",
   "docs/PRD.md",
@@ -50,8 +58,14 @@ export function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
 export async function checkArchitectureBoundaries(
   targetRoot: string,
   options: ArchScanOptions = {},
-): Promise<{ issues: string[]; warnings: string[]; scannedFiles: number }> {
+): Promise<{
+  issues: string[];
+  securityIssues: string[];
+  warnings: string[];
+  scannedFiles: number;
+}> {
   const issues: string[] = [];
+  const securityIssues: string[] = [];
   const warnings: string[] = [];
   const graph = new Map<string, Set<string>>();
 
@@ -72,17 +86,19 @@ export async function checkArchitectureBoundaries(
   });
   const sqlCount = await scanSqlMigrations({
     targetRoot,
-    issues,
+    issues: securityIssues,
     changedFiles: options.changedFiles,
+    databaseEngine: options.databaseEngine,
   });
   await scanSecretsInFiles({
     targetRoot,
     patterns: SECRET_SCAN_PATTERNS,
-    issues,
+    issues: securityIssues,
     changedFiles: options.changedFiles,
   });
-  issues.push(...(await checkPackageScriptsSafety(targetRoot)));
+  securityIssues.push(...(await checkPackageScriptsSafety(targetRoot)));
+  issues.push(...securityIssues);
   issues.push(...detectModuleCycles(graph));
 
-  return { issues, warnings, scannedFiles: tsCount + goCount + sqlCount };
+  return { issues, securityIssues, warnings, scannedFiles: tsCount + goCount + sqlCount };
 }

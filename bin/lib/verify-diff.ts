@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "./exec.ts";
-import { extractPromptWriteLists } from "./frontmatter.ts";
+import { type DatabaseEngine, extractPromptWriteLists, readAgentStateMeta } from "./frontmatter.ts";
 import { TRUSTED_DEPENDENCY_ALLOWLIST } from "./supply-chain.ts";
 
 export interface VerifyDiffOptions {
@@ -20,12 +20,34 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   "src/hooks.server.ts",
   "Dockerfile",
   "docker-compose.prod.yml",
+  "postgresql.conf",
+  "pg_hba.conf",
+  "my.cnf",
+  "mongod.conf",
+  "scripts/db-backup*",
+  ".github/workflows/db-restore-drill.yml",
 ] as const;
 
 const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   {
     label: "DROP TABLE/COLUMN or TRUNCATE",
     regex: /\b(?:DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE(?:\s+TABLE)?)\b/i,
+  },
+  {
+    label: "DROP SCHEMA/DATABASE",
+    regex: /\bDROP\s+(?:SCHEMA|DATABASE)\b/i,
+  },
+  {
+    label: "DROP POLICY or DISABLE ROW LEVEL SECURITY",
+    regex: /\b(?:DROP\s+POLICY|DISABLE\s+ROW\s+LEVEL\s+SECURITY)\b/i,
+  },
+  {
+    label: "DISABLE TRIGGER (bypasses audit/integrity trigger)",
+    regex: /\bALTER\s+TABLE\s+[\w."]+\s+DISABLE\s+TRIGGER\b/i,
+  },
+  {
+    label: "GRANT/ALTER/CREATE SUPERUSER role",
+    regex: /\b(?:ALTER|CREATE)\s+(?:ROLE|USER)\b[^;]*\bSUPERUSER\b|\bGRANT\s+SUPERUSER\b/i,
   },
   { label: "RENAME COLUMN/TABLE (breaks zero-downtime)", regex: /\bRENAME\s+(?:COLUMN|TO)\b/i },
   {
@@ -54,6 +76,20 @@ function extractCreatedTables(sqlText: string): Set<string> {
   }
   return tables;
 }
+
+const MYSQL_UNSAFE_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  {
+    label: "MySQL DROP DATABASE or GRANT ALL PRIVILEGES ON *.*",
+    regex: /\bGRANT\s+ALL\s+PRIVILEGES\s+ON\s+\*\.\*/i,
+  },
+];
+
+const MONGO_UNSAFE_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  {
+    label: "MongoDB dropDatabase()/dropCollection()",
+    regex: /\.\s*(?:dropDatabase|dropCollection)\s*\(/,
+  },
+];
 
 function normalizeRelPath(input: string): string {
   return input.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -133,22 +169,73 @@ async function readGitCombinedDiffText(targetRoot: string, files: string[]): Pro
   return parts.join("\n");
 }
 
-export function detectUnsafeSqlInText(sqlText: string): string[] {
+function hasUnpairedDropTrigger(sqlText: string): boolean {
+  for (const match of sqlText.matchAll(/\bDROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?([\w."]+)/gi)) {
+    const rawName = (match[1] ?? "").split(".").pop() ?? "";
+    if (!rawName) continue;
+    const escaped = rawName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const recreated = new RegExp(`\\bCREATE\\s+TRIGGER\\s+${escaped}\\b`, "i").test(sqlText);
+    if (!recreated) return true;
+  }
+  return false;
+}
+
+function hasUnsafeSecurityDefiner(sqlText: string): boolean {
+  const fnRe = /\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b[\s\S]*?(?:\$\$[\s\S]*?\$\$|;)/gi;
+  for (const match of sqlText.matchAll(fnRe)) {
+    const block = match[0] ?? "";
+    if (/\bSECURITY\s+DEFINER\b/i.test(block) && !/\bSET\s+search_path\s*=/i.test(block)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectRelationalPatternMatches(
+  sqlText: string,
+  databaseEngine: DatabaseEngine,
+): string[] {
   const findings: string[] = [];
   for (const rule of UNSAFE_SQL_MIGRATION_PATTERNS) {
+    if (databaseEngine !== "postgresql" && rule.label.includes("CONCURRENTLY")) continue;
     const match = sqlText.match(rule.regex);
     if (match?.[0]) {
       const snippet = match[0].replace(/\s+/g, " ").trim();
       findings.push(`${rule.label} ('${snippet}')`);
     }
   }
-  const createdTables = extractCreatedTables(sqlText);
-  for (const match of sqlText.matchAll(NON_CONCURRENT_INDEX_RE)) {
-    const tableName = match[1] ? normalizeSqlIdent(match[1]) : "";
-    if (tableName && createdTables.has(tableName)) continue;
-    const snippet = match[0].replace(/\s+/g, " ").trim();
-    findings.push(`CREATE INDEX without CONCURRENTLY on existing table ('${snippet}')`);
-    break;
+  if (databaseEngine === "postgresql") {
+    const createdTables = extractCreatedTables(sqlText);
+    for (const match of sqlText.matchAll(NON_CONCURRENT_INDEX_RE)) {
+      const tableName = match[1] ? normalizeSqlIdent(match[1]) : "";
+      if (tableName && createdTables.has(tableName)) continue;
+      const snippet = match[0].replace(/\s+/g, " ").trim();
+      findings.push(`CREATE INDEX without CONCURRENTLY on existing table ('${snippet}')`);
+      break;
+    }
+  }
+  return findings;
+}
+
+export function detectUnsafeSqlInText(
+  sqlText: string,
+  databaseEngine: DatabaseEngine = "postgresql",
+): string[] {
+  if (databaseEngine === "none") return [];
+  if (databaseEngine === "mongodb") {
+    return MONGO_UNSAFE_PATTERNS.filter((r) => r.regex.test(sqlText)).map((r) => r.label);
+  }
+  const findings = collectRelationalPatternMatches(sqlText, databaseEngine);
+  if (databaseEngine === "mysql") {
+    findings.push(
+      ...MYSQL_UNSAFE_PATTERNS.filter((r) => r.regex.test(sqlText)).map((r) => r.label),
+    );
+  }
+  if (hasUnpairedDropTrigger(sqlText)) {
+    findings.push("DROP TRIGGER without matching CREATE TRIGGER in same migration");
+  }
+  if (databaseEngine === "postgresql" && hasUnsafeSecurityDefiner(sqlText)) {
+    findings.push("SECURITY DEFINER function without fixed SET search_path");
   }
   return findings;
 }
@@ -167,6 +254,7 @@ function findUnlistedTrustedDepsInDiff(addedBody: string): string[] {
 function collectAddedDiffViolations(
   changedFiles: string[],
   diffText: string,
+  databaseEngine: DatabaseEngine,
   violations: string[],
 ): void {
   const addedBody = diffText
@@ -175,7 +263,7 @@ function collectAddedDiffViolations(
     .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
     .map((line) => line.slice(1))
     .join("\n");
-  for (const finding of detectUnsafeSqlInText(addedBody)) {
+  for (const finding of detectUnsafeSqlInText(addedBody, databaseEngine)) {
     violations.push(
       `Unsafe/destructive SQL detected in diff: ${finding} without --approved-escalation <TICKET-ID>`,
     );
@@ -199,26 +287,30 @@ function collectDiffViolations(params: {
   diffText: string;
   writePermissions: string[];
   forbiddenWrites: string[];
+  databaseEngine: DatabaseEngine;
   options: VerifyDiffOptions;
 }): string[] {
-  const { changedFiles, diffText, writePermissions, forbiddenWrites, options } = params;
+  const { changedFiles, diffText, writePermissions, forbiddenWrites, databaseEngine, options } =
+    params;
   const hasEscalation = Boolean(options.approvedEscalation);
   const violations: string[] = [];
   for (const file of changedFiles) {
+    const isSensitive = SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file));
     const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.modules));
     const isAllowed = writePermissions.some((pat) => globMatches(pat, file, options.modules));
-    if (isForbidden || !isAllowed) {
+    const allowedByEscalation = hasEscalation && isSensitive && !isForbidden;
+    if (isForbidden || (!isAllowed && !allowedByEscalation)) {
       violations.push(
         `${file}: outside write_permissions or inside forbidden_writes for ${options.agent}`,
       );
     }
-    if (!hasEscalation && SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file))) {
+    if (!hasEscalation && isSensitive) {
       violations.push(
         `${file}: sensitive auth/infra foundation modified without --approved-escalation <TICKET-ID> ([ESCALATION_REQUIRED])`,
       );
     }
   }
-  if (!hasEscalation) collectAddedDiffViolations(changedFiles, diffText, violations);
+  if (!hasEscalation) collectAddedDiffViolations(changedFiles, diffText, databaseEngine, violations);
   return violations;
 }
 
@@ -274,11 +366,13 @@ export async function runVerifyDiff(
     );
     return 1;
   }
+  const { databaseEngine } = await readAgentStateMeta(targetRoot);
   const violations = collectDiffViolations({
     changedFiles,
     diffText,
     writePermissions,
     forbiddenWrites,
+    databaseEngine,
     options,
   });
   if (violations.length > 0) {
