@@ -110,11 +110,17 @@ describe("dev-harness core runtime, AST rules & security unit tests", () => {
     expect(bySha.sourceLabel).toContain(sha);
     await bySha.cleanup();
 
+    await expect(
+      resolveUpdateTemplateDir("file:///nonexistent-repo-for-test", {
+        forceLocal: false,
+        ref: "v0.4.0",
+      }),
+    ).rejects.toThrow("refusing silent fallback");
+
     const fallback = await resolveUpdateTemplateDir("file:///nonexistent-repo-for-test", {
       forceLocal: false,
-      ref: "v0.4.0",
     });
-    expect(fallback.sourceLabel).toContain("remote fetch unavailable");
+    expect(fallback.sourceLabel).toContain("no remote SemVer tag available");
     await fallback.cleanup();
   });
 
