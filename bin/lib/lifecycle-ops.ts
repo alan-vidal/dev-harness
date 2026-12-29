@@ -1,6 +1,6 @@
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { computeSha256, IDE_SHIMS, type IdeTarget } from "./lifecycle.ts";
+import { computeSha256, IDE_SHIMS, type IdeTarget, isSafeProjectRelPath } from "./lifecycle.ts";
 
 const VERSION_STAMPED_FILES = new Set(["lefthook.yml", ".github/workflows/ci.yml"]);
 
@@ -140,6 +140,11 @@ export async function cleanupOrphansAndDeprecated(params: {
   }
   let removed = 0;
   for (const relPath of [...toRemove].sort()) {
+    if (!isSafeProjectRelPath(params.targetRoot, relPath)) {
+      throw new Error(
+        `Refusing to delete unsafe path '${relPath}' outside project root during cleanup.`,
+      );
+    }
     const absPath = join(params.targetRoot, relPath);
     if (!(await Bun.file(absPath).exists())) continue;
     if (!params.dryRun) await rm(absPath, { force: true });

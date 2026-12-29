@@ -37,6 +37,7 @@ updated_by: master-agent-orchestrator
 project_name: "[Project Name]"
 stack_level: "L1"
 toolchain_profile: "[bun-biome | vite-plus]"
+database_engine: "none"
 hosting_provider: "[pending-gate-2]"
 i18n_enabled: false
 i18n_languages: ["en"]

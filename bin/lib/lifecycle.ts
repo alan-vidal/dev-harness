@@ -1,5 +1,5 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { InstallLevel } from "./manifest.ts";
 
 export type IdeTarget = "claude" | "gemini" | "cursor" | "copilot" | "windsurf";
@@ -10,6 +10,7 @@ export interface HarnessLockfile {
   level: InstallLevel;
   ides: IdeTarget[];
   files: Record<string, string>;
+  unsafePaths?: string[];
 }
 
 export interface UninstallOptions {
@@ -81,6 +82,16 @@ export function computeSha256(content: string | Uint8Array): string {
   return new Bun.CryptoHasher("sha256").update(content).digest("hex");
 }
 
+export function isSafeProjectRelPath(targetRoot: string, relPath: string): boolean {
+  if (!relPath || relPath.includes("\0")) return false;
+  if (isAbsolute(relPath) || relPath.startsWith("/") || relPath.startsWith("\\")) return false;
+  if (/^[A-Za-z]:/.test(relPath)) return false;
+  const rootAbs = resolve(targetRoot);
+  const resolved = resolve(rootAbs, relPath);
+  const rel = relative(rootAbs, resolved);
+  return rel.length > 0 && rel !== "." && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
 export async function readLockfile(targetRoot: string): Promise<HarnessLockfile | null> {
   const file = Bun.file(join(targetRoot, LOCKFILE_REL_PATH));
   if (!(await file.exists())) return null;
@@ -90,8 +101,14 @@ export async function readLockfile(targetRoot: string): Promise<HarnessLockfile 
       return null;
     }
     const files: Record<string, string> = {};
+    const unsafePaths: string[] = [];
     for (const [k, v] of Object.entries(raw.files)) {
-      if (typeof v === "string") files[k] = v;
+      if (typeof v !== "string") continue;
+      if (!isSafeProjectRelPath(targetRoot, k)) {
+        unsafePaths.push(k);
+        continue;
+      }
+      files[k] = v;
     }
     const ides = Array.isArray(raw.ides)
       ? raw.ides.filter((item): item is IdeTarget => typeof item === "string" && isIdeTarget(item))
@@ -102,6 +119,7 @@ export async function readLockfile(targetRoot: string): Promise<HarnessLockfile 
       level: raw.level === "l1" ? "l1" : "full",
       ides,
       files,
+      ...(unsafePaths.length > 0 ? { unsafePaths } : {}),
     };
   } catch {
     return null;
@@ -118,9 +136,26 @@ export async function verifyGovernanceIntegrity(
   targetRoot: string,
   changedFiles?: Set<string>,
 ): Promise<string[]> {
+  const lockExists = await Bun.file(join(targetRoot, LOCKFILE_REL_PATH)).exists();
+  if (!lockExists) {
+    const isRawTemplate = await Bun.file(join(targetRoot, "manifest.json")).exists();
+    if (isRawTemplate) return [];
+    return [
+      `${LOCKFILE_REL_PATH}: missing governance lockfile (fail-closed; run 'dev-harness update' to restore)`,
+    ];
+  }
   const lock = await readLockfile(targetRoot);
-  if (!lock) return [];
+  if (!lock) {
+    return [
+      `${LOCKFILE_REL_PATH}: malformed governance lockfile (possible tampering; run 'dev-harness update')`,
+    ];
+  }
   const issues: string[] = [];
+  for (const unsafe of lock.unsafePaths ?? []) {
+    issues.push(
+      `${LOCKFILE_REL_PATH}: unsafe path '${unsafe}' escapes project root (possible path traversal tampering)`,
+    );
+  }
   for (const [relPath, expectedHash] of Object.entries(lock.files).sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
@@ -171,6 +206,23 @@ async function removeEmptyDir(dirPath: string): Promise<void> {
   }
 }
 
+function validateUninstallPaths(targetRoot: string, lock: HarnessLockfile): string[] | null {
+  if ((lock.unsafePaths?.length ?? 0) > 0) {
+    console.error(
+      `Cannot uninstall: lockfile contains unsafe path(s) escaping project root (${lock.unsafePaths?.join(", ")}).`,
+    );
+    return null;
+  }
+  const paths = [...Object.keys(lock.files).sort(), LOCKFILE_REL_PATH];
+  for (const rel of paths) {
+    if (!isSafeProjectRelPath(targetRoot, rel)) {
+      console.error(`Cannot uninstall: unsafe path '${rel}' escapes project root.`);
+      return null;
+    }
+  }
+  return paths;
+}
+
 export async function runUninstall(
   targetRoot: string,
   options: UninstallOptions = {},
@@ -178,11 +230,12 @@ export async function runUninstall(
   const lock = await readLockfile(targetRoot);
   if (!lock) {
     console.error(
-      "Cannot uninstall: missing .harness/manifest.lock.json (refusing blind deletion).",
+      "Cannot uninstall: missing or invalid .harness/manifest.lock.json (refusing blind deletion).",
     );
     return 1;
   }
-  const paths = [...Object.keys(lock.files).sort(), LOCKFILE_REL_PATH];
+  const paths = validateUninstallPaths(targetRoot, lock);
+  if (!paths) return 1;
   console.log(
     `${options.dryRun ? "[DRY-RUN] Would remove" : "Uninstalling"} ${paths.length} tracked dev-harness file(s) from ${targetRoot}\n`,
   );
