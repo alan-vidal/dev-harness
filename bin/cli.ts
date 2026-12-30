@@ -11,12 +11,14 @@ import { runLearn } from "./lib/learn.ts";
 import { parseIdeList, runUninstall } from "./lib/lifecycle.ts";
 import { type InstallLevel, readManifest } from "./lib/manifest.ts";
 import { runMap } from "./lib/map.ts";
-import { runScaffoldBackup, runScaffoldGate2B } from "./lib/scaffold.ts";
+import { runScaffoldBackup, runScaffoldCutover, runScaffoldGate2B } from "./lib/scaffold.ts";
+import type { CloudProvider } from "./lib/scaffold-cutover.ts";
 import { runSkillAudit, type SkillApprovalStatus } from "./lib/skill-audit.ts";
 import { runGenerateSbom } from "./lib/supply-chain.ts";
 import { runVerifyDiff } from "./lib/verify-diff.ts";
 import {
   isInteractiveTerminal,
+  parseCodeownerChoice,
   promptInstallWizard,
   type SelectedStackLevel,
 } from "./lib/wizard.ts";
@@ -31,7 +33,7 @@ Usage:
   bunx github:alan-vidal/dev-harness <command> [options]
 
 Commands:
-  init / install [dir] [--level l1|l2|l3|full] [--db <engine>] [--ides ...] [--yes]  Interactive setup (db: postgresql|mysql|sqlite|mongodb|none)
+  init / install [dir] [--level l1|l2|l3|full] [--db <engine>] [--ides ...] [--codeowner @org/team] [--yes]  Interactive setup
   ides [dir] [claude,gemini,copilot,cursor,windsurf|all|none]         Add, switch, or remove IDE shims anytime after install (interactive in TTY)
   update [--local] [--ref <tag|sha>] [--dry-run] [--ides ...]         Refresh governance, backup customizations, migrate & prune orphans
   uninstall [dir] [--dry-run] [--include-memory]                      Remove tracked harness files safely via manifest.lock.json
@@ -44,6 +46,7 @@ Commands:
   scaffold --gate2b [dir] [--level l1|ts|go] [--force]                Generate Day-0 L2 (TS), L3 (Go) or L1 foundations
   scaffold --visual-audit [dir] [--force]                             Generate scripts/visual-audit.ts (Playwright + axe-core + CWV) for any level
   scaffold --backup [dir] [--force]                                   Generate backup verifier, DR drill workflow & prod-readiness ledger
+  scaffold --cutover [dir] [--provider aws|gcp|generic] [--force]     Generate GitHub protection script, escalation workflow, cloud verifier & runbook
   kickoff [dir] [--level l1|l2|l3] [--write] [--force]                Print or regenerate level-specific .harness/kickoff/KICKOFF.md prompt
   verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
   --version, -v                                                       Show CLI version
@@ -115,6 +118,13 @@ function parseModulesFlag(args: string[]): string[] | undefined {
     .filter((m) => m.length > 0);
 }
 
+function parseCloudProvider(raw: string | undefined): CloudProvider {
+  if (!raw) return "generic";
+  const lower = raw.toLowerCase();
+  if (lower === "aws" || lower === "gcp" || lower === "generic") return lower;
+  throw new Error(`Invalid --provider '${raw}'. Expected aws, gcp, or generic.`);
+}
+
 function resolveTargetDir(args: string[], command: string): string {
   const valueFlags = new Set([
     "--ref",
@@ -125,6 +135,8 @@ function resolveTargetDir(args: string[], command: string): string {
     "--level",
     "--db",
     "--ides",
+    "--codeowner",
+    "--provider",
     "--set",
     "--path",
     "--approve",
@@ -175,17 +187,20 @@ async function dispatchInstallOrInit(
   const rawLevel = getFlagValue(args, "--level");
   const databaseEngine = parseDatabaseEngineFlag(getFlagValue(args, "--db"));
   const idesFlag = getFlagValue(args, "--ides");
+  const codeownerFlag = parseCodeownerChoice(getFlagValue(args, "--codeowner") ?? "");
   const nonInteractive =
     args.includes("--yes") ||
     args.includes("-y") ||
     rawLevel !== undefined ||
     databaseEngine !== undefined ||
     idesFlag !== undefined ||
+    codeownerFlag !== undefined ||
     !isInteractiveTerminal();
 
   let level = parseLevel(rawLevel);
   let stackLevel = parseStackLevelHint(rawLevel);
   let ides = idesFlag !== undefined ? parseIdeList(idesFlag) : undefined;
+  let codeowner = codeownerFlag;
   let runScaffold = args.includes("--scaffold");
 
   if (!nonInteractive) {
@@ -193,10 +208,11 @@ async function dispatchInstallOrInit(
     level = wizard.installLevel;
     stackLevel = wizard.stackLevel;
     ides = wizard.ides;
+    codeowner = wizard.codeowner;
     runScaffold = wizard.runScaffold;
   }
 
-  await runInstall(target, version, { level, stackLevel, databaseEngine, ides });
+  await runInstall(target, version, { level, stackLevel, databaseEngine, ides, codeowner });
   if (runScaffold) {
     console.log("");
     await runScaffoldGate2B(target, { level: stackLevel === "L3" ? "go" : "ts" });
@@ -300,9 +316,17 @@ async function dispatch(
       if (args.includes("--backup")) {
         return runScaffoldBackup(target, { force: args.includes("--force") });
       }
+      if (args.includes("--cutover")) {
+        return runScaffoldCutover(target, {
+          force: args.includes("--force"),
+          provider: parseCloudProvider(getFlagValue(args, "--provider")),
+        });
+      }
       const visualAuditOnly = args.includes("--visual-audit");
       if (!args.includes("--gate2b") && !visualAuditOnly) {
-        console.error("Error: scaffold supports `--gate2b`, `--visual-audit`, or `--backup`");
+        console.error(
+          "Error: scaffold supports `--gate2b`, `--visual-audit`, `--backup`, or `--cutover`",
+        );
         return 1;
       }
       return runScaffoldGate2B(target, {

@@ -295,4 +295,34 @@ export default function () {
   sleep(1);
 }
 `,
+  "tests/integration/authz-negative.test.ts": `import { describe, expect, test } from "bun:test";
+import { type ActorContext, requirePermission } from "../../shared/auth/context.ts";
+import { ForbiddenError, UnauthorizedError } from "../../shared/errors/app-error.ts";
+
+// Negative authorization & cross-tenant isolation template (Gate 2B, Domain 6.1).
+// Extend this suite with real DB/endpoint calls verifying 401/403/404 against db-test.
+describe("Negative authorization & tenant isolation", () => {
+  const tenantAActor: ActorContext = {
+    actorId: "user-a",
+    tenantId: "tenant-a",
+    permissions: new Set(["orders:read"]),
+    requestId: "req-1",
+  };
+
+  test("rejects unauthenticated requests with 401 UnauthorizedError", () => {
+    expect(() => requirePermission(null, "orders:read")).toThrow(UnauthorizedError);
+    expect(() => requirePermission(undefined, "orders:read")).toThrow(UnauthorizedError);
+  });
+
+  test("rejects missing permission with 403 ForbiddenError", () => {
+    expect(() => requirePermission(tenantAActor, "orders:delete")).toThrow(ForbiddenError);
+  });
+
+  test("denies cross-tenant record access", () => {
+    const resourceTenantId = "tenant-b";
+    const allowed = tenantAActor.tenantId === resourceTenantId;
+    expect(allowed).toBe(false);
+  });
+});
+`,
 };

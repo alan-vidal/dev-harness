@@ -26,6 +26,7 @@ export interface InstallOptions {
   stackLevel?: "L1" | "L2" | "L3";
   databaseEngine?: DatabaseEngine;
   ides?: IdeTarget[];
+  codeowner?: string;
 }
 
 export interface UpdateOptions {
@@ -125,6 +126,27 @@ async function applyInstallStateMeta(
   if (options.stackLevel === "L3") await appendL3DependabotEntries(targetRoot);
 }
 
+async function applyCodeownerReplacement(targetRoot: string, codeowner?: string): Promise<void> {
+  if (!codeowner) return;
+  const coPath = join(targetRoot, ".github/CODEOWNERS");
+  if (!(await Bun.file(coPath).exists())) return;
+  const updated = (await Bun.file(coPath).text()).replaceAll("@project-maintainers", codeowner);
+  await Bun.write(coPath, updated);
+  console.log(`  [~] .github/CODEOWNERS (owner set to ${codeowner})`);
+}
+
+function printPostInstallHints(codeowner?: string): void {
+  const lefthookHint = Bun.which("lefthook")
+    ? "lefthook install"
+    : "install lefthook then run 'lefthook install'";
+  console.log(`  [NEXT] Activate local pre-commit hooks: ${lefthookHint}`);
+  if (!codeowner) {
+    console.log(
+      "  [NEXT] Before prod cutover, replace '@project-maintainers' in .github/CODEOWNERS (or re-run with --codeowner @org/team) and run 'dev-harness scaffold --cutover'.",
+    );
+  }
+}
+
 export async function runInstall(
   targetRoot: string,
   version: string,
@@ -164,6 +186,7 @@ export async function runInstall(
   if (await ensureMandatoryGitignoreEntries(targetRoot)) {
     console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");
   }
+  await applyCodeownerReplacement(targetRoot, options.codeowner);
   for (const dir of set.dirs) await mkdir(join(targetRoot, dir), { recursive: true });
   await writeLockfile(targetRoot, {
     schemaVersion: 1,
@@ -176,6 +199,7 @@ export async function runInstall(
   console.log(
     `Next step: fill your brief in ${KICKOFF_REL_PATH} and tell your agent to execute it (switch level anytime via 'dev-harness kickoff --level l1|l2|l3 --write --force').`,
   );
+  printPostInstallHints(options.codeowner);
 }
 
 async function applyUpdateGovernance(params: {

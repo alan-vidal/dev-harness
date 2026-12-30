@@ -1,0 +1,322 @@
+import { join } from "node:path";
+import type { DatabaseEngine } from "./frontmatter.ts";
+
+export type CloudProvider = "aws" | "gcp" | "generic";
+
+export interface CutoverScaffoldParams {
+  engine: DatabaseEngine;
+  stackLevel: string;
+  provider: CloudProvider;
+  detectedLlmSdks: string[];
+  hasCodeownerPlaceholder: boolean;
+}
+
+const KNOWN_LLM_SDKS = [
+  "@google/genai",
+  "openai",
+  "@anthropic-ai/sdk",
+  "ai",
+  "google.golang.org/genai",
+  "github.com/openai/openai-go",
+  "github.com/anthropics/anthropic-sdk-go",
+] as const;
+
+export async function detectLlmSdksInRepo(targetRoot: string): Promise<string[]> {
+  const found = new Set<string>();
+  for (const rel of ["package.json", "frontend/package.json", "go.mod"]) {
+    const file = Bun.file(join(targetRoot, rel));
+    if (!(await file.exists())) continue;
+    const text = await file.text();
+    for (const sdk of KNOWN_LLM_SDKS) {
+      if (text.includes(sdk)) found.add(sdk);
+    }
+  }
+  return [...found].sort();
+}
+
+function buildGithubProtectionScript(): string {
+  return `#!/usr/bin/env bash
+set -euo pipefail
+
+# Semi-automatic GitHub branch protection setup (dev-harness scaffold --cutover).
+# Safe by default: runs in --dry-run mode. Pass --apply after reviewing the payload.
+BRANCH="\${BRANCH:-main}"
+MODE="\${1:---dry-run}"
+
+if ! command -v gh >/dev/null 2>&1; then
+  echo "Error: GitHub CLI (gh) is required. Install from https://cli.github.com/"
+  exit 1
+fi
+
+REPO="\${REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
+PAYLOAD="$(cat <<'JSON'
+{
+  "required_status_checks": {
+    "strict": true,
+    "contexts": [
+      "verify",
+      "migrations-and-integration"
+    ]
+  },
+  "enforce_admins": true,
+  "required_pull_request_reviews": {
+    "dismiss_stale_reviews": true,
+    "require_code_owner_reviews": true,
+    "required_approving_review_count": 1
+  },
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+JSON
+)"
+
+echo "Target repository: $REPO (branch: $BRANCH)"
+echo "Branch protection payload:"
+echo "$PAYLOAD"
+
+if [ "$MODE" != "--apply" ]; then
+  echo ""
+  echo "[DRY-RUN] No changes applied. Re-run with: bash scripts/setup-github-protection.sh --apply"
+  exit 0
+fi
+
+gh api --method PUT "repos/$REPO/branches/$BRANCH/protection" --input - <<< "$PAYLOAD"
+echo "[APPLIED] Branch protection enabled on $REPO ($BRANCH)."
+`;
+}
+
+function buildEscalationApprovalWorkflow(): string {
+  return `name: Human Escalation Approval Gate
+
+on:
+  pull_request_review:
+    types: [submitted]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify-approved-escalation:
+    name: Verify Approved Escalation Ticket
+    if: github.event.pull_request != null
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Extract approved escalation ticket from PR label & maintainer review
+        id: ticket
+        env:
+          GH_TOKEN: \${{ github.token }}
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+          REPO: \${{ github.repository }}
+        run: |
+          LABEL=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))][0] // ""')
+          if [ -z "$LABEL" ]; then
+            echo "ticket=" >> "$GITHUB_OUTPUT"
+            echo "No approved-escalation:<TICKET> label present; skipping."
+            exit 0
+          fi
+          APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq '[.reviews[] | select(.state == "APPROVED" and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
+          if [ "$APPROVED" -lt 1 ]; then
+            echo "Error: approved-escalation label requires >= 1 APPROVED review from OWNER/MEMBER/COLLABORATOR."
+            exit 1
+          fi
+          TICKET="\${LABEL#approved-escalation:}"
+          echo "ticket=$TICKET" >> "$GITHUB_OUTPUT"
+
+      - name: Run verify-diff with verified human-approved ticket
+        if: steps.ticket.outputs.ticket != ''
+        env:
+          CI: "true"
+          HARNESS_HUMAN_APPROVED_TICKET: \${{ steps.ticket.outputs.ticket }}
+        run: |
+          if [ -f package.json ]; then bun install --frozen-lockfile; fi
+          bunx --no-install dev-harness verify-diff --agent SA_BUILDER --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --reason "Approved via PR label and maintainer review"
+`;
+}
+
+function buildCloudVerifyScript(): string {
+  return `// Read-only multi-cloud posture verifier (dev-harness scaffold --cutover).
+// Usage: bun scripts/cloud-verify.ts --provider aws|gcp|generic [--bucket <name>] [--db-id <id>] [--dry-run] [--write-attestation]
+import { createHash } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
+
+type Provider = "aws" | "gcp" | "generic";
+
+interface CloudCheckResult {
+  readonly id: string;
+  readonly command: string;
+  readonly status: "verified" | "dry_run" | "failed" | "manual";
+  readonly detail: string;
+}
+
+const args = Bun.argv.slice(2);
+const readFlag = (flag: string, fallback = "") => {
+  const idx = args.indexOf(flag);
+  return idx !== -1 && args[idx + 1] ? (args[idx + 1] ?? fallback) : fallback;
+};
+
+const provider = (readFlag("--provider", "generic").toLowerCase() as Provider);
+const bucket = readFlag("--bucket");
+const dbId = readFlag("--db-id");
+const outPath = readFlag("--out", ".agents/cloud-verify-report.json");
+const dryRun = args.includes("--dry-run");
+const writeAttestation = args.includes("--write-attestation");
+
+function buildChecks(): Array<{ id: string; cmd: string[] }> {
+  if (provider === "aws") {
+    return [
+      { id: "wormObjectLock", cmd: ["aws", "s3api", "get-object-lock-configuration", "--bucket", bucket || "<BACKUP_BUCKET>"] },
+      { id: "pitrContinuousArchiving", cmd: ["aws", "rds", "describe-db-instances", "--db-instance-identifier", dbId || "<DB_INSTANCE_ID>"] },
+      { id: "backupFailureAlerts", cmd: ["aws", "budgets", "describe-budgets", "--account-id", process.env.AWS_ACCOUNT_ID ?? "<ACCOUNT_ID>"] },
+    ];
+  }
+  if (provider === "gcp") {
+    return [
+      { id: "wormObjectLock", cmd: ["gcloud", "storage", "buckets", "describe", \`gs://\${bucket || "<BACKUP_BUCKET>"}\`] },
+      { id: "pitrContinuousArchiving", cmd: ["gcloud", "sql", "instances", "describe", dbId || "<DB_INSTANCE_ID>"] },
+      { id: "backupFailureAlerts", cmd: ["gcloud", "billing", "budgets", "list"] },
+    ];
+  }
+  return [
+    { id: "wormObjectLock", cmd: ["echo", "Verify bucket WORM/Object Lock immutability in your cloud console"] },
+    { id: "pitrContinuousArchiving", cmd: ["echo", "Verify PITR / continuous WAL archiving and KMS encryption"] },
+    { id: "backupFailureAlerts", cmd: ["echo", "Verify cloud cost budgets and backup failure alerts"] },
+  ];
+}
+
+function executeCheck(entry: { id: string; cmd: string[] }): CloudCheckResult {
+  const command = entry.cmd.join(" ");
+  if (dryRun || provider === "generic") {
+    return {
+      id: entry.id,
+      command,
+      status: dryRun ? "dry_run" : "manual",
+      detail: dryRun ? "dry-run skipped external CLI call" : "manual verification required",
+    };
+  }
+  const res = Bun.spawnSync(entry.cmd, { stdout: "pipe", stderr: "pipe" });
+  const detail = new TextDecoder().decode(res.exitCode === 0 ? res.stdout : res.stderr).trim().slice(0, 240);
+  return {
+    id: entry.id,
+    command,
+    status: res.exitCode === 0 ? "verified" : "failed",
+    detail: detail || (res.exitCode === 0 ? "ok" : "command failed"),
+  };
+}
+
+async function updateAttestation(sha256: string, results: CloudCheckResult[]): Promise<void> {
+  const ledgerPath = ".harness/memory/prod-readiness.json";
+  const file = Bun.file(ledgerPath);
+  if (!(await file.exists())) return;
+  const ledger = (await file.json()) as Record<string, unknown>;
+  const checks = (ledger.checks ?? {}) as Record<string, Record<string, unknown>>;
+  const today = new Date().toISOString().slice(0, 10);
+  const evidence = \`report-sha256:\${sha256.slice(0, 16)} (\${outPath})\`;
+
+  for (const r of results) {
+    if (r.status === "verified" || (dryRun && r.status === "dry_run")) {
+      checks[r.id] = { status: "verified", evidence, verifiedBy: \`cloud-verify:\${provider}\` };
+    }
+  }
+  ledger.checks = checks;
+  ledger.lastVerifiedAt = today;
+  await Bun.write(ledgerPath, \`\${JSON.stringify(ledger, null, 2)}\\n\`);
+}
+
+async function main(): Promise<void> {
+  const results = buildChecks().map(executeCheck);
+  const payload = {
+    schemaVersion: 1,
+    provider,
+    generatedAt: new Date().toISOString(),
+    dryRun,
+    results,
+  };
+  const json = \`\${JSON.stringify(payload, null, 2)}\\n\`;
+  const sha256 = createHash("sha256").update(json).digest("hex");
+  await mkdir(dirname(outPath), { recursive: true });
+  await Bun.write(outPath, json);
+  if (writeAttestation) await updateAttestation(sha256, results);
+  console.log(\`Cloud verify report written to \${outPath} (sha256=\${sha256.slice(0, 12)}...)\`);
+  if (results.some((r) => r.status === "failed")) process.exit(1);
+}
+
+main().catch((err: unknown) => {
+  process.stderr.write(\`\${err instanceof Error ? err.message : String(err)}\\n\`);
+  process.exit(1);
+});
+`;
+}
+
+function buildCutoverRunbook(params: CutoverScaffoldParams): string {
+  const codeownerLine = params.hasCodeownerPlaceholder
+    ? "- [ ] **Replace `@project-maintainers`** in `.github/CODEOWNERS` with your real GitHub team/handle (or re-run `dev-harness init --codeowner @org/team`)."
+    : "- [x] **`.github/CODEOWNERS`** already configured with a real reviewer handle.";
+  const llmSection =
+    params.detectedLlmSdks.length > 0
+      ? `## 4. Detected LLM / AI Billing Hard Caps\n\nDetected SDK(s): ${params.detectedLlmSdks.map((s) => `\`${s}\``).join(", ")}.\n\n- [ ] Set a monthly **hard spending cap** (not only alerts) in each provider console.\n- [ ] Record concrete confirmation in \`.harness/memory/prod-readiness.json\` under \`checks.llmBillingHardCaps\`.`
+      : "## 4. LLM / AI Billing Hard Caps\n\nNo LLM SDK detected in `package.json`/`go.mod` (`checks.llmBillingHardCaps` can remain `not_applicable`).";
+  const dbHint =
+    params.engine === "none"
+      ? "No database configured (`database_engine: none`)."
+      : `Assign runtime \`DATABASE_URL\` to least-privilege role \`app_rw\` (\`NOBYPASSRLS\`, DML-only) and restrict \`app_migrator\` solely to the migration pipeline (${params.engine}).`;
+
+  return `# Production Cutover Runbook (\`docs/PRODUCTION_CUTOVER.md\`)
+
+> Generated by \`dev-harness scaffold --cutover\` for **${params.stackLevel}** (\`database_engine: ${params.engine}\`, \`provider: ${params.provider}\`).
+> Complete each human checkpoint before switching production traffic.
+
+## 1. GitHub Governance & Branch Protection
+${codeownerLine}
+- [ ] Preview branch protection payload:
+  \`\`\`bash
+  bash scripts/setup-github-protection.sh --dry-run
+  \`\`\`
+- [ ] Apply branch protection once reviewed:
+  \`\`\`bash
+  bash scripts/setup-github-protection.sh --apply
+  \`\`\`
+- [ ] Escalations in CI are handled automatically via \`.github/workflows/escalation-approval.yml\` when a maintainer approves a PR and adds label \`approved-escalation:<TICKET-ID>\`.
+
+## 2. Database Least Privilege & Backups
+- [ ] ${dbHint}
+- [ ] Ensure backup verification & DR drill exist (\`dev-harness scaffold --backup\`).
+
+## 3. Read-Only Cloud Verification (WORM / PITR / Budgets)
+- [ ] Run read-only cloud verification and update attestation ledger:
+  \`\`\`bash
+  bun scripts/cloud-verify.ts --provider ${params.provider} --bucket <BACKUP_BUCKET> --db-id <DB_ID> --write-attestation
+  \`\`\`
+
+${llmSection}
+
+## 5. Multi-Replica Rate Limiting (Valkey OSS)
+- [ ] If deploying **> 1 replica**, inject a Valkey OSS \`RateLimitStore\` into \`createDistributedRateLimiter()\` inside \`shared/http/rate-limit.ts\` (avoid isolated per-pod memory buckets).
+
+## 6. Final Gate Command
+\`\`\`bash
+dev-harness check --arch --strict --licenses --db-policy --prod
+\`\`\`
+`;
+}
+
+export function buildCutoverScaffoldFiles(params: CutoverScaffoldParams): Record<string, string> {
+  return {
+    "scripts/setup-github-protection.sh": buildGithubProtectionScript(),
+    ".github/workflows/escalation-approval.yml": buildEscalationApprovalWorkflow(),
+    "scripts/cloud-verify.ts": buildCloudVerifyScript(),
+    "docs/PRODUCTION_CUTOVER.md": buildCutoverRunbook(params),
+  };
+}

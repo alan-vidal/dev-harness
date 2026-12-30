@@ -256,6 +256,11 @@ function buildProdReadinessLedger(engine: DatabaseEngine): string {
       deepSastTaint: pending,
       stagingDastZap: pending,
       liveRlsIdorTests: pending,
+      llmBillingHardCaps: {
+        status: "not_applicable",
+        evidence: "no-llm-sdk-detected",
+        verifiedBy: "scaffold",
+      },
     },
   };
   return `${JSON.stringify(ledger, null, 2)}\n`;

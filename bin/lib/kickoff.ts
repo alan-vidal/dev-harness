@@ -64,7 +64,7 @@ const LEVEL_SPECS: Readonly<Record<SelectedStackLevel, LevelKickoffSpec>> = {
 - Gate 2 & 2B: Confirm hosting/\`toolchain_profile\`/\`i18n\`/\`multitenancy\`, run \`dev-harness scaffold --gate2b\`, install latest stable deps (\`bun add\`, including \`@opentelemetry/api\`), verify \`dev-harness doctor --strict && dev-harness check --arch --strict\`.
 - Gate 3: Resolve \`DESIGN.md\` gaps -> \`SA1_DESIGN\` 3x -> lock \`docs/DESIGN_BRIEF.md\`.
 - Phase 4 (MVP Module Waves in DAG order): \`modules/core\` first -> domain modules (Compact Mode vs full 6-folder anatomy) via \`SA_BUILDER\` + \`docs/specs/<m>.tasks.md\` + unit/integration tests.
-- Phase 5: Closed Visual Loop (\`SA2_DESIGN\` + \`SA3_DESIGN\`), parallel \`SA_QA\` + \`SA_AUDITOR\`, atomic commits, and Pre-Prod Hardening Gate.
+- Phase 5: Closed Visual Loop (\`SA2_DESIGN\` + \`SA3_DESIGN\`), parallel \`SA_QA\` + \`SA_AUDITOR\`, atomic commits, and Pre-Prod Hardening Gate (\`dev-harness scaffold --cutover\`).
 - Future Roadmap Waves (Phase 2 / 6-12m): Documented as deferred waves in \`docs/IMPLEMENTATION_PLAN.md\` (zero speculative Day-0 code).`,
   },
   L3: {
@@ -87,7 +87,7 @@ const LEVEL_SPECS: Readonly<Record<SelectedStackLevel, LevelKickoffSpec>> = {
 - Gate 2 & 2B: Confirm frontend framework, hosting, \`toolchain_profile\`, \`multitenancy\`; run \`dev-harness scaffold --gate2b --level go\` + \`--visual-audit\`; verify \`dev-harness doctor --strict && dev-harness check --arch --strict\`.
 - Gate 3: Resolve \`DESIGN.md\` gaps -> \`SA1_DESIGN\` 3x -> lock \`docs/DESIGN_BRIEF.md\`.
 - Phase 4 (MVP Waves in DAG order): Go \`internal/modules/core\` -> domain/AI modules & workers (\`go test -race ./...\`, \`golangci-lint\`) -> \`frontend/\` delivery views.
-- Phase 5: Closed Visual Loop (\`SA2_DESIGN\`/\`SA3_DESIGN\`), parallel \`SA_QA\` + \`SA_AUDITOR\`, atomic commits, and Pre-Prod Hardening Gate.
+- Phase 5: Closed Visual Loop (\`SA2_DESIGN\`/\`SA3_DESIGN\`), parallel \`SA_QA\` + \`SA_AUDITOR\`, atomic commits, and Pre-Prod Hardening Gate (\`dev-harness scaffold --cutover\`).
 - Future Roadmap Waves (Phase 2 / 6-12m): Documented as deferred waves in \`docs/IMPLEMENTATION_PLAN.md\` (zero speculative Day-0 code).`,
   },
 };

@@ -9,13 +9,26 @@ import (
 	"strings"
 )
 
-// Config holds fail-fast validated runtime settings with Layer B production safeguards (Gate 2B, Layer 11).
+// Config holds fail-fast validated runtime settings with Layer B staging/production safeguards (Gate 2B, Layer 11).
 type Config struct {
 	AppEnv         string
 	ListenAddr     string
 	DatabaseEngine string
 	DatabaseURL    string
 	SessionSecret  string
+	AllowedOrigins []string
+}
+
+var localDBHosts = map[string]bool{
+	"localhost": true,
+	"127.0.0.1": true,
+	"::1":       true,
+	"db":        true,
+	"db-test":   true,
+	"postgres":  true,
+	"mysql":     true,
+	"mongo":     true,
+	"mongodb":   true,
 }
 
 // Load validates all mandatory environment variables at startup.
@@ -23,13 +36,13 @@ func Load() (Config, error) {
 	return LoadFromEnv()
 }
 
-// LoadFromEnv validates required env vars fail-fast and enforces TLS in production.
+// LoadFromEnv validates required env vars fail-fast and enforces TLS and env segregation.
 func LoadFromEnv() (Config, error) {
 	appEnv := strings.TrimSpace(os.Getenv("APP_ENV"))
 	if appEnv == "" {
 		appEnv = "development"
 	}
-	if appEnv != "development" && appEnv != "test" && appEnv != "production" {
+	if appEnv != "development" && appEnv != "staging" && appEnv != "test" && appEnv != "production" {
 		return Config{}, fmt.Errorf("invalid APP_ENV %q", appEnv)
 	}
 	addr := strings.TrimSpace(os.Getenv("LISTEN_ADDR"))
@@ -44,8 +57,9 @@ func LoadFromEnv() (Config, error) {
 	if secret == "" {
 		return Config{}, fmt.Errorf("missing required env SESSION_SECRET")
 	}
-	if appEnv == "production" && len(secret) < 32 {
-		return Config{}, fmt.Errorf("production SESSION_SECRET must be at least 32 characters")
+	isStrict := appEnv == "production" || appEnv == "staging"
+	if isStrict && len(secret) < 32 {
+		return Config{}, fmt.Errorf("production/staging SESSION_SECRET must be at least 32 characters")
 	}
 	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if engine != "none" && dsn == "" {
@@ -54,36 +68,83 @@ func LoadFromEnv() (Config, error) {
 	if err := validateProdDSN(appEnv, engine, dsn); err != nil {
 		return Config{}, err
 	}
-	return Config{AppEnv: appEnv, ListenAddr: addr, DatabaseEngine: engine, DatabaseURL: dsn, SessionSecret: secret}, nil
+	origins := parseAllowedOrigins(os.Getenv("ALLOWED_ORIGINS"), isStrict)
+	if isStrict {
+		for _, o := range origins {
+			if o == "*" {
+				return Config{}, fmt.Errorf("production/staging ALLOWED_ORIGINS must not contain wildcard '*'")
+			}
+		}
+	}
+	return Config{
+		AppEnv:         appEnv,
+		ListenAddr:     addr,
+		DatabaseEngine: engine,
+		DatabaseURL:    dsn,
+		SessionSecret:  secret,
+		AllowedOrigins: origins,
+	}, nil
+}
+
+func parseAllowedOrigins(raw string, _ bool) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func validateNonProdDSN(appEnv, engine, dsn string) error {
+	if engine == "sqlite" {
+		return nil
+	}
+	idx := strings.Index(dsn, "@")
+	if idx == -1 {
+		return nil
+	}
+	rest := dsn[idx+1:]
+	if slash := strings.IndexAny(rest, "/?"); slash != -1 {
+		rest = rest[:slash]
+	}
+	if colon := strings.LastIndex(rest, ":"); colon != -1 && !strings.HasSuffix(rest, "]") {
+		rest = rest[:colon]
+	}
+	host := strings.ToLower(strings.Trim(rest, "[]"))
+	if host != "" && !localDBHosts[host] && !strings.HasSuffix(host, ".local") && !strings.HasSuffix(host, ".localhost") {
+		return fmt.Errorf("refusing non-local database host %q when APP_ENV=%s", host, appEnv)
+	}
+	return nil
 }
 
 func validateProdDSN(appEnv, engine, dsn string) error {
-	if appEnv != "production" || engine == "none" {
+	if engine == "none" {
 		return nil
+	}
+	if appEnv == "development" || appEnv == "test" {
+		return validateNonProdDSN(appEnv, engine, dsn)
 	}
 	lower := strings.ToLower(dsn)
 	switch engine {
 	case "postgresql":
-		if os.Getenv("ALLOW_INSECURE_DB_TLS") != "true" &&
-			!strings.Contains(lower, "sslmode=verify-full") &&
-			!strings.Contains(lower, "sslmode=require") {
-			return fmt.Errorf("production PostgreSQL DATABASE_URL must enforce sslmode=verify-full or require")
+		if !strings.Contains(lower, "sslmode=verify-full") && !strings.Contains(lower, "sslmode=require") {
+			return fmt.Errorf("production/staging PostgreSQL DATABASE_URL must enforce sslmode=verify-full or require")
 		}
-		if os.Getenv("ALLOW_DB_SUPERUSER") != "true" &&
-			(strings.HasPrefix(lower, "postgres://postgres:") || strings.HasPrefix(lower, "postgresql://postgres:")) {
-			return fmt.Errorf("production PostgreSQL DATABASE_URL must not use superuser 'postgres' role")
+		if strings.HasPrefix(lower, "postgres://postgres:") || strings.HasPrefix(lower, "postgresql://postgres:") {
+			return fmt.Errorf("production/staging PostgreSQL DATABASE_URL must not use superuser 'postgres' role")
 		}
 	case "mysql":
 		if !strings.Contains(lower, "tls=true") && !strings.Contains(lower, "ssl-mode=verify") {
-			return fmt.Errorf("production MySQL DATABASE_URL must enforce TLS")
+			return fmt.Errorf("production/staging MySQL DATABASE_URL must enforce TLS")
 		}
 	case "mongodb":
 		if !strings.HasPrefix(lower, "mongodb+srv://") && !strings.Contains(lower, "tls=true") {
-			return fmt.Errorf("production MongoDB DATABASE_URL must enforce TLS")
+			return fmt.Errorf("production/staging MongoDB DATABASE_URL must enforce TLS")
 		}
 	case "sqlite":
 		if strings.Contains(lower, "/tmp/") || strings.Contains(lower, ":memory:") {
-			return fmt.Errorf("production SQLite DATABASE_URL must not use ephemeral /tmp/ or :memory:")
+			return fmt.Errorf("production/staging SQLite DATABASE_URL must not use ephemeral /tmp/ or :memory:")
 		}
 	default:
 		return fmt.Errorf("unsupported DATABASE_ENGINE %q", engine)
@@ -146,15 +207,63 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"regexp"
+	"strings"
 )
 
 type ctxKey string
 
 const requestIDKey ctxKey = "request_id"
 
-// NewJSONLogger returns a structured JSON logger for production Go services.
+var (
+	redactedKeys = map[string]bool{
+		"password":       true,
+		"token":          true,
+		"secret":         true,
+		"authorization":  true,
+		"cookie":         true,
+		"email":          true,
+		"database_url":   true,
+		"dsn":            true,
+		"pgpassword":     true,
+		"mysql_pwd":      true,
+		"api_key":        true,
+		"apikey":         true,
+		"private_key":    true,
+		"access_token":   true,
+		"refresh_token":  true,
+		"encryption_key": true,
+	}
+	uriCredRe  = regexp.MustCompile("(?i)(?:postgres(?:ql)?|mysql|mongodb(?:\\\\+srv)?)://[^:\\\\s]+:[^@\\\\s]+@")
+	bearerRe   = regexp.MustCompile("(?i)Bearer\\\\s+[A-Za-z0-9._~+/-]+=*")
+	jwtRe      = regexp.MustCompile("eyJ[A-Za-z0-9_-]{8,}\\\\.[A-Za-z0-9_-]{8,}\\\\.[A-Za-z0-9_-]{8,}")
+	apiKeyRe   = regexp.MustCompile("(?:sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16})")
+	ctrlCharRe = regexp.MustCompile("[\\\\r\\\\n\\\\x00-\\\\x1f\\\\x7f]+")
+)
+
+func scrubString(s string) string {
+	s = ctrlCharRe.ReplaceAllString(s, " ")
+	s = uriCredRe.ReplaceAllString(s, "scheme://[REDACTED]@")
+	s = bearerRe.ReplaceAllString(s, "Bearer [REDACTED]")
+	s = jwtRe.ReplaceAllString(s, "[REDACTED_JWT]")
+	s = apiKeyRe.ReplaceAllString(s, "[REDACTED_KEY]")
+	return strings.TrimSpace(s)
+}
+
+// NewJSONLogger returns a structured JSON logger with PII/secret redaction and log-injection protection.
 func NewJSONLogger(level slog.Level) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: level,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if redactedKeys[strings.ToLower(a.Key)] {
+				return slog.String(a.Key, "[REDACTED]")
+			}
+			if a.Value.Kind() == slog.KindString {
+				return slog.String(a.Key, scrubString(a.Value.String()))
+			}
+			return a
+		},
+	}))
 }
 
 // WithRequestID stores a correlation ID on context without leaking PII.
@@ -212,26 +321,178 @@ func (e *AppError) Unwrap() error {
 	return e.Cause
 }
 
+// PublicPayload returns client-safe error fields without exposing Cause or stack traces.
+func (e *AppError) PublicPayload() map[string]string {
+	return map[string]string{
+		"code":    e.Code,
+		"message": e.Message,
+	}
+}
+
 func New(code, message string, httpStatus int, cause error) *AppError {
 	return &AppError{Code: code, Message: message, HTTPStatus: httpStatus, Cause: cause}
 }
 `,
+  "internal/modules/core/session.go": `package core
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"net/http"
+	"time"
+)
+
+// SessionRecord stores hashed session tokens with idle and absolute TTLs (Gate 2B, Layer 7).
+type SessionRecord struct {
+	TokenHash         string
+	ActorID           string
+	TenantID          string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	IdleTimeout       time.Duration
+	AbsoluteExpiresAt time.Time
+}
+
+// HashSessionToken hashes a raw opaque session token with SHA-256 before persistence.
+func HashSessionToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+// NewSessionToken generates a CSPRNG opaque token and its SHA-256 digest.
+func NewSessionToken() (string, string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", "", err
+	}
+	raw := base64.RawURLEncoding.EncodeToString(buf)
+	return raw, HashSessionToken(raw), nil
+}
+
+// IsActive returns true only if neither idle nor absolute TTL has elapsed.
+func (s SessionRecord) IsActive(now time.Time) bool {
+	if !now.Before(s.AbsoluteExpiresAt) {
+		return false
+	}
+	return now.Sub(s.LastSeenAt) < s.IdleTimeout
+}
+
+// BuildSessionCookie builds an HttpOnly/SameSite/Secure session cookie with __Host- prefix in prod.
+func BuildSessionCookie(rawToken string, isProd bool, maxAgeSeconds int) *http.Cookie {
+	name := "session"
+	if isProd {
+		name = "__Host-session"
+	}
+	return &http.Cookie{
+		Name:     name,
+		Value:    rawToken,
+		Path:     "/",
+		MaxAge:   maxAgeSeconds,
+		HttpOnly: true,
+		Secure:   isProd,
+		SameSite: http.SameSiteLaxMode,
+	}
+}
+`,
   "internal/transport/middleware/security.go": `package middleware
 
-import "net/http"
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
 
-// SecurityHeaders enforces the 4 mandatory baseline headers on all Go HTTP responses (Gate 2B, Layer 2).
-func SecurityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		if h.Get("Content-Security-Policy") == "" {
-			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		}
-		next.ServeHTTP(w, r)
-	})
+// SecurityHeaders enforces baseline headers, HSTS, CORS allowlist & CSRF checks (Gate 2B, Layer 2).
+func SecurityHeaders(isProd bool, allowedOrigins []string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+			if h.Get("Content-Security-Policy") == "" {
+				h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+			}
+			if isProd {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			origin := r.Header.Get("Origin")
+			if origin != "" && slices.Contains(allowedOrigins, origin) {
+				h.Set("Access-Control-Allow-Origin", origin)
+				h.Set("Access-Control-Allow-Credentials", "true")
+				h.Set("Vary", "Origin")
+			}
+			isMutating := r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete
+			if isMutating && !strings.HasPrefix(r.URL.Path, "/api/webhooks/") {
+				if origin != "" && !slices.Contains(allowedOrigins, origin) {
+					http.Error(w, "Forbidden: CSRF origin mismatch", http.StatusForbidden)
+					return
+				}
+				if fetchSite := r.Header.Get("Sec-Fetch-Site"); origin == "" && fetchSite != "" && fetchSite != "same-origin" && fetchSite != "none" {
+					http.Error(w, "Forbidden: cross-site request blocked", http.StatusForbidden)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RecoverAndMapErrors catches panics and returns sanitized JSON without stack traces.
+func RecoverAndMapErrors(log *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					log.Error("recovered http panic", slog.String("path", r.URL.Path))
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusInternalServerError)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error": map[string]string{"code": "INTERNAL_ERROR", "message": "Unexpected error"},
+					})
+				}
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RateLimit applies a bounded per-client fixed-window limiter for auth and AI endpoints.
+func RateLimit(maxRequests int, window time.Duration) func(http.Handler) http.Handler {
+	type bucket struct {
+		count   int
+		resetAt time.Time
+	}
+	var mu sync.Mutex
+	buckets := make(map[string]bucket)
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := r.RemoteAddr
+			now := time.Now()
+			mu.Lock()
+			b, ok := buckets[key]
+			if !ok || now.After(b.resetAt) {
+				b = bucket{count: 0, resetAt: now.Add(window)}
+			}
+			b.count++
+			buckets[key] = b
+			allowed := b.count <= maxRequests
+			mu.Unlock()
+			if !allowed {
+				w.Header().Set("Retry-After", "60")
+				http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 `,
   "internal/shared/http/server.go": `package httpserver
