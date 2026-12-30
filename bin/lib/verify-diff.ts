@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "./exec.ts";
 import { type DatabaseEngine, extractPromptWriteLists, readAgentStateMeta } from "./frontmatter.ts";
-import { TRUSTED_DEPENDENCY_ALLOWLIST } from "./supply-chain.ts";
+import { detectNewDependenciesInDiff, TRUSTED_DEPENDENCY_ALLOWLIST } from "./supply-chain.ts";
 
 export interface VerifyDiffOptions {
   agent: string;
@@ -18,6 +18,14 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   "shared/auth/**",
   "modules/core/**",
   "src/hooks.server.ts",
+  "src/routes/api/webhooks/**",
+  "**/payments/**",
+  "**/checkout/**",
+  "**/subscriptions/**",
+  "internal/shared/auth/**",
+  "internal/modules/core/**",
+  "internal/shared/database/migrations/**",
+  "internal/transport/middleware/**",
   "Dockerfile",
   "docker-compose.prod.yml",
   "postgresql.conf",
@@ -26,6 +34,10 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   "mongod.conf",
   "scripts/db-backup*",
   ".github/workflows/db-restore-drill.yml",
+  ".mcp.json",
+  ".cursor/mcp.json",
+  ".vscode/mcp.json",
+  ".harness/mcp-allowlist.json",
 ] as const;
 
 const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
@@ -274,6 +286,14 @@ function collectAddedDiffViolations(
     );
   }
   const touchedPkg = changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"));
+  const touchedGoMod = changedFiles.some((f) => f === "go.mod" || f.endsWith("/go.mod"));
+  if (touchedGoMod) {
+    for (const mod of detectNewDependenciesInDiff(addedBody)) {
+      violations.push(
+        `go.mod: new dependency '${mod}' added without --approved-escalation <TICKET-ID> (anti-slopsquatting gate)`,
+      );
+    }
+  }
   if (!touchedPkg) return;
   if (/"(?:preinstall|install|postinstall)"\s*:/.test(addedBody)) {
     violations.push(
@@ -284,6 +304,16 @@ function collectAddedDiffViolations(
     violations.push(
       `package.json: unlisted trustedDependencies '${pkg}' added without --approved-escalation <TICKET-ID>`,
     );
+  }
+  if (
+    /"(?:dependencies|devDependencies)"\s*:/.test(addedBody) ||
+    !/trustedDependencies/.test(addedBody)
+  ) {
+    for (const dep of detectNewDependenciesInDiff(addedBody)) {
+      violations.push(
+        `package.json: new dependency '${dep}' added without --approved-escalation <TICKET-ID> (anti-slopsquatting gate)`,
+      );
+    }
   }
 }
 
@@ -350,6 +380,16 @@ export async function runVerifyDiff(
   ) {
     console.error(
       `verify-diff FAIL: --approved-escalation requires a valid ticket ID (e.g. INC-123, #42, SEC-9); got '${options.approvedEscalation}'`,
+    );
+    return 1;
+  }
+  if (
+    options.approvedEscalation !== undefined &&
+    process.env.CI === "true" &&
+    process.env.HARNESS_HUMAN_APPROVED_TICKET !== options.approvedEscalation
+  ) {
+    console.error(
+      `verify-diff FAIL: escalation '${options.approvedEscalation}' is not human-approved in CI (requires matching HARNESS_HUMAN_APPROVED_TICKET env var)`,
     );
     return 1;
   }

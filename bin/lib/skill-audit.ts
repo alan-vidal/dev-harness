@@ -186,8 +186,11 @@ async function discoverSkillDirs(targetRoot: string, targetPath?: string): Promi
     const dirRel = rel.endsWith("/SKILL.md") ? dirname(rel) : rel;
     return (await Bun.file(join(targetRoot, dirRel, "SKILL.md")).exists()) ? [dirRel] : [];
   }
-  const skillMds = await listSortedGlob(".agents/skills/*/SKILL.md", targetRoot);
-  return skillMds.map((rel) => dirname(rel).replace(/\\/g, "/"));
+  const trackedSkills = await listSortedGlob(".harness/skills/*/SKILL.md", targetRoot);
+  const localSkills = await listSortedGlob(".agents/skills/*/SKILL.md", targetRoot);
+  return [...new Set([...trackedSkills, ...localSkills])]
+    .map((rel) => dirname(rel).replace(/\\/g, "/"))
+    .sort();
 }
 
 async function evaluateSingleSkill(

@@ -42,8 +42,32 @@ function auditPackageScripts(
       issues.push(
         `${relLabel}: dangerous lifecycle script 'prepare' detected (potential supply-chain RCE)`,
       );
+    } else if (/\b(?:drizzle-kit\s+push|db:push)\b/i.test(scriptVal) || name === "db:push") {
+      issues.push(
+        `${relLabel}: forbidden schema push script '${name}' (use versioned migrations db:generate + db:migrate)`,
+      );
     }
   }
+}
+
+export function detectNewDependenciesInDiff(addedBody: string): string[] {
+  const found: string[] = [];
+  const pkgDepsRe = /"(@?[a-z0-9][a-z0-9._/-]*)"\s*:\s*"[\^~>=<*0-9A-Za-z.+-]+"/g;
+  for (const match of addedBody.matchAll(pkgDepsRe)) {
+    const name = match[1];
+    if (!name) continue;
+    if (
+      /^(?:name|version|type|description|license|main|module|bin|author|homepage|url)$/.test(name)
+    ) {
+      continue;
+    }
+    found.push(name);
+  }
+  const goRequireRe = /^\s*(?:require\s+)?([A-Za-z0-9._/-]+\.[A-Za-z0-9._/-]+)\s+v\d+\.\d+\.\d+/gm;
+  for (const match of addedBody.matchAll(goRequireRe)) {
+    if (match[1]) found.push(match[1]);
+  }
+  return [...new Set(found)];
 }
 
 function auditTrustedDeps(entries: unknown[], relLabel: string, issues: string[]): void {

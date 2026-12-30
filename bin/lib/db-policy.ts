@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import type { DatabaseEngine } from "./frontmatter.ts";
+import { pathExists } from "./fs-ops.ts";
+import { detectLlmSdksInRepo } from "./scaffold-cutover.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 
 export interface DbPolicyResult {
@@ -10,6 +12,7 @@ export interface DbPolicyResult {
   readonly warnings: string[];
   readonly prodOnlyNotices: string[];
   readonly prodAttestationIssues: string[];
+  readonly nextActions: string[];
 }
 
 export interface DbPolicyOptions {
@@ -240,6 +243,8 @@ async function scanUniversalRepoPosture(targetRoot: string, warnings: string[]):
   }
 }
 
+const TRIVIAL_EVIDENCE_RE = /^(?:ok|yes|true|done|pass|verified|n\/a|tbd|todo|-+)$/i;
+
 function validateProdCheckEntries(checks: Record<string, unknown>, prodIssues: string[]): void {
   for (const key of REQUIRED_PROD_CHECKS) {
     const entry = checks[key];
@@ -247,11 +252,169 @@ function validateProdCheckEntries(checks: Record<string, unknown>, prodIssues: s
       prodIssues.push(`prod-readiness.json: missing or invalid check entry '${key}'`);
       continue;
     }
+    const evidence = String(entry.evidence ?? "").trim();
     if (entry.status === "pending") {
       prodIssues.push(`prod-readiness.json: production control '${key}' is still pending`);
-    } else if (entry.status === "verified" && !String(entry.evidence ?? "").trim()) {
+    } else if (entry.status === "verified" && !evidence) {
       prodIssues.push(`prod-readiness.json: control '${key}' marked verified without evidence`);
+    } else if (
+      entry.status === "verified" &&
+      (evidence.length < 8 || TRIVIAL_EVIDENCE_RE.test(evidence))
+    ) {
+      prodIssues.push(
+        `prod-readiness.json: control '${key}' evidence '${evidence}' is too trivial (provide concrete URI, run ID, or artifact ref)`,
+      );
     }
+  }
+}
+
+async function checkTerraformBudgetResource(
+  targetRoot: string,
+  prodIssues: string[],
+): Promise<void> {
+  const tfFiles = await listSortedGlob("**/*.tf", targetRoot);
+  if (tfFiles.length === 0) return;
+  for (const rel of tfFiles) {
+    const content = await Bun.file(join(targetRoot, rel)).text();
+    if (/(?:aws_budgets_budget|google_billing_budget|azurerm_consumption_budget)/i.test(content)) {
+      return;
+    }
+  }
+  prodIssues.push(
+    "Terraform IaC detected without cloud cost budget resource (aws_budgets_budget / google_billing_budget / azurerm_consumption_budget)",
+  );
+}
+
+async function validateProdCodeowners(targetRoot: string, prodIssues: string[]): Promise<void> {
+  const codeownersFile = Bun.file(join(targetRoot, ".github/CODEOWNERS"));
+  if (!(await codeownersFile.exists())) {
+    prodIssues.push(".github/CODEOWNERS missing (required for production cutover)");
+    return;
+  }
+  const text = await codeownersFile.text();
+  if (text.includes("@project-maintainers")) {
+    prodIssues.push(
+      ".github/CODEOWNERS still contains placeholder '@project-maintainers' (assign real reviewers)",
+    );
+  }
+  for (const req of ["/shared/auth/", "migrations/", "/package.json"]) {
+    if (!text.includes(req)) {
+      prodIssues.push(`.github/CODEOWNERS missing required protection for '${req}'`);
+    }
+  }
+}
+
+async function validateProdRepoControls(targetRoot: string, prodIssues: string[]): Promise<void> {
+  await validateProdCodeowners(targetRoot, prodIssues);
+  const hasVerifier = await Bun.file(join(targetRoot, "scripts/db-backup-verify.ts")).exists();
+  const hasDrill = await Bun.file(
+    join(targetRoot, ".github/workflows/db-restore-drill.yml"),
+  ).exists();
+  if (!hasVerifier || !hasDrill) {
+    prodIssues.push(
+      "Backup verification script or DR drill workflow missing (run 'dev-harness scaffold --backup')",
+    );
+  }
+  await checkTerraformBudgetResource(targetRoot, prodIssues);
+}
+
+async function detectAiUsage(targetRoot: string): Promise<string[]> {
+  const sdks = await detectLlmSdksInRepo(targetRoot);
+  if (sdks.length > 0) return sdks;
+  if (
+    (await pathExists(join(targetRoot, "modules/ai"))) ||
+    (await pathExists(join(targetRoot, "internal/modules/ai")))
+  ) {
+    return ["modules/ai"];
+  }
+  return [];
+}
+
+async function detectMultiReplicaRateLimitGap(
+  targetRoot: string,
+  warnings: string[],
+  nextActions: string[],
+): Promise<void> {
+  const composeFile = Bun.file(join(targetRoot, "docker-compose.prod.yml"));
+  const composeText = (await composeFile.exists()) ? await composeFile.text() : "";
+  const hasReplicas = /\breplicas\s*:\s*[2-9]\d*/i.test(composeText);
+  const hasK8s = await pathExists(join(targetRoot, "k8s"));
+  if (!hasReplicas && !hasK8s) return;
+
+  const rlFile = Bun.file(join(targetRoot, "shared/http/rate-limit.ts"));
+  const rlText = (await rlFile.exists()) ? await rlFile.text() : "";
+  if (/Valkey|CachePort|createDistributedRateLimiter\s*\(/i.test(rlText.replace(/\/\/.*$/gm, ""))) {
+    return;
+  }
+  const msg =
+    "Multi-replica deployment detected without distributed rate-limit store (memory buckets do not share state across pods)";
+  warnings.push(msg);
+  nextActions.push(
+    "Inject a Valkey OSS RateLimitStore into createDistributedRateLimiter() in shared/http/rate-limit.ts (see docs/PRODUCTION_CUTOVER.md)",
+  );
+}
+
+async function collectOperatorNextActions(
+  targetRoot: string,
+  aiUsage: string[],
+  nextActions: string[],
+): Promise<void> {
+  const coFile = Bun.file(join(targetRoot, ".github/CODEOWNERS"));
+  if (!(await coFile.exists()) || (await coFile.text()).includes("@project-maintainers")) {
+    nextActions.push(
+      "Replace '@project-maintainers' in .github/CODEOWNERS (or re-run 'dev-harness init --codeowner @org/team')",
+    );
+  }
+  const hasVerifier = await Bun.file(join(targetRoot, "scripts/db-backup-verify.ts")).exists();
+  const hasDrill = await Bun.file(
+    join(targetRoot, ".github/workflows/db-restore-drill.yml"),
+  ).exists();
+  if (!hasVerifier || !hasDrill) {
+    nextActions.push("Run 'dev-harness scaffold --backup' to generate backup verifier & DR drill");
+  }
+  const hasCutover = await Bun.file(join(targetRoot, "scripts/cloud-verify.ts")).exists();
+  const hasProtection = await Bun.file(
+    join(targetRoot, "scripts/setup-github-protection.sh"),
+  ).exists();
+  if (!hasCutover || !hasProtection) {
+    nextActions.push(
+      "Run 'dev-harness scaffold --cutover --provider aws|gcp|generic' to generate GitHub protection, escalation workflow, cloud verifier & runbook",
+    );
+  }
+  if (!(await Bun.file(join(targetRoot, ".agents/cloud-verify-report.json")).exists())) {
+    nextActions.push(
+      "Run 'bun scripts/cloud-verify.ts --provider aws|gcp|generic --write-attestation' to record read-only cloud verification evidence",
+    );
+  }
+  if (aiUsage.length > 0) {
+    nextActions.push(
+      `Configure monthly hard billing caps for detected AI/LLM (${aiUsage.join(", ")}) and verify checks.llmBillingHardCaps in .harness/memory/prod-readiness.json`,
+    );
+  }
+}
+
+async function checkLlmBillingAttestation(
+  checks: Record<string, unknown>,
+  aiUsage: string[],
+  prodIssues: string[],
+): Promise<void> {
+  if (aiUsage.length === 0) return;
+  const entry = checks.llmBillingHardCaps;
+  if (!isRecord(entry) || typeof entry.status !== "string") {
+    prodIssues.push(
+      `prod-readiness.json: AI/LLM detected (${aiUsage.join(", ")}) — add and verify 'llmBillingHardCaps' control`,
+    );
+    return;
+  }
+  const evidence = String(entry.evidence ?? "").trim();
+  if (entry.status !== "verified") {
+    prodIssues.push(
+      `prod-readiness.json: AI/LLM control 'llmBillingHardCaps' must be 'verified' (currently '${entry.status}')`,
+    );
+  } else if (evidence.length < 8 || TRIVIAL_EVIDENCE_RE.test(evidence)) {
+    prodIssues.push(
+      `prod-readiness.json: control 'llmBillingHardCaps' evidence '${evidence}' is too trivial`,
+    );
   }
 }
 
@@ -259,6 +422,7 @@ async function validateProdAttestation(
   targetRoot: string,
   engine: Exclude<DatabaseEngine, "none">,
   todayIso: string,
+  aiUsage: string[],
 ): Promise<string[]> {
   const rel = ".harness/memory/prod-readiness.json";
   const file = Bun.file(join(targetRoot, rel));
@@ -296,7 +460,9 @@ async function validateProdAttestation(
     prodIssues.push(`${rel}: missing 'checks' object`);
   } else {
     validateProdCheckEntries(parsed.checks, prodIssues);
+    await checkLlmBillingAttestation(parsed.checks, aiUsage, prodIssues);
   }
+  await validateProdRepoControls(targetRoot, prodIssues);
   return prodIssues;
 }
 
@@ -314,12 +480,17 @@ export async function runDbPolicyScan(
       warnings: [],
       prodOnlyNotices: [],
       prodAttestationIssues: [],
+      nextActions: [],
     };
   }
   const issues: string[] = [];
   const warnings: string[] = [];
+  const nextActions: string[] = [];
   const scannedConfigs = await scanEngineConfigFiles({ targetRoot, engine, issues, warnings });
   await scanUniversalRepoPosture(targetRoot, warnings);
+  const aiUsage = await detectAiUsage(targetRoot);
+  await detectMultiReplicaRateLimitGap(targetRoot, warnings, nextActions);
+  await collectOperatorNextActions(targetRoot, aiUsage, nextActions);
 
   const prodOnlyNotices = [
     `[PROD-ONLY] Live runtime attestation required for ${engine} (3-2-1 off-site, WORM/Object Lock, PITR, KMS, deletion_protection, dedicated backup role, alerts, DR drill).`,
@@ -328,8 +499,15 @@ export async function runDbPolicyScan(
   ];
   const todayIso = options.todayIso ?? new Date().toISOString().slice(0, 10);
   const prodAttestationIssues = options.prod
-    ? await validateProdAttestation(targetRoot, engine, todayIso)
+    ? await validateProdAttestation(targetRoot, engine, todayIso, aiUsage)
     : [];
+  if (options.prod) {
+    for (const w of warnings) {
+      if (w.includes("exposed publicly") || w.includes("log_statement = all")) {
+        prodAttestationIssues.push(w);
+      }
+    }
+  }
 
   return {
     engine,
@@ -339,5 +517,6 @@ export async function runDbPolicyScan(
     warnings,
     prodOnlyNotices,
     prodAttestationIssues,
+    nextActions,
   };
 }
