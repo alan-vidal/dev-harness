@@ -35,3 +35,18 @@ rule:
     stopBy: end
     kind: member_expression
     regex: "\\.stack$"
+---
+id: no-raw-error-in-domain
+language: typescript
+severity: error
+message: "Domain layer must throw typed DomainError/AppError from shared/errors/, not raw Error."
+files:
+  - "modules/*/domain/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: throw_statement
+  has:
+    kind: new_expression
+    pattern: new Error($$$ARGS)

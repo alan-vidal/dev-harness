@@ -16,3 +16,22 @@ rule:
     stopBy: end
     kind: call_expression
     pattern: fetch($$$ARGS)
+---
+id: no-fetch-retry-in-db-transaction
+language: typescript
+severity: error
+message: "Never perform external HTTP fetchWithRetry() inside db.transaction(...). Emit a domain event or run I/O outside the DB lock."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: call_expression
+  regex: "\\.transaction\\s*\\("
+  has:
+    stopBy: end
+    kind: call_expression
+    pattern: fetchWithRetry($$$ARGS)

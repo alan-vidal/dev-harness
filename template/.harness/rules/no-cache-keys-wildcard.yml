@@ -12,3 +12,32 @@ ignores:
 rule:
   kind: call_expression
   regex: "\\.keys\\s*\\(\\s*[\"'][^\"']*\\*[^\"']*[\"']\\s*\\)|\\bKEYS\\s+\\*"
+---
+id: no-cache-set-without-ttl
+language: typescript
+severity: error
+message: "Cache .set(key, value) without explicit TTL/options is forbidden. Pass { ttlSeconds } or EX/PX expiry."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+ignores:
+  - "shared/cache/**"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: call_expression
+  regex: "(?:cache|redis|valkey)[A-Za-z0-9_]*\\.set\\s*\\(\\s*[^,()]+\\s*,\\s*[^,()]+\\s*\\)$"
+---
+id: go-no-cache-keys-wildcard
+language: go
+severity: error
+message: "Never call wildcard Keys('*', ...) on Valkey/Redis in Go (blocks event loop). Use namespace versioning or SCAN."
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: call_expression
+  regex: "\\.Keys\\s*\\([^)]*\\*"

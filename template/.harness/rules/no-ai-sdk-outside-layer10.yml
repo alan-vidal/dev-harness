@@ -12,3 +12,19 @@ ignores:
 rule:
   kind: import_statement
   regex: "from\\s+[\"'](?:@google/genai|openai|@anthropic-ai/sdk|ai)(?:/[^\"']*)?[\"']"
+---
+id: no-io-in-domain
+language: typescript
+severity: error
+message: "Domain layer must stay pure and must not perform direct I/O (fetch or Bun.sql)."
+files:
+  - "modules/*/domain/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  any:
+    - kind: call_expression
+      pattern: fetch($$$ARGS)
+    - kind: member_expression
+      regex: "^Bun\\.sql\\b"
