@@ -1,11 +1,14 @@
 import { join } from "node:path";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 import {
+  checkClientBusinessLogic,
   checkDebtRules,
+  checkEndpointAuthzAndInput,
   checkI18nHygiene,
   checkLocCeilings,
   checkRepositoryHygiene,
   checkSchemaHygiene,
+  checkStrictSchemaValidation,
   checkWebAndCache,
   checkWebhookSecurity,
   type TsFileContext,
@@ -62,7 +65,7 @@ function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
   const { spec, typeOnly } = ref;
   const { relPath, ownerModule, isClientFile, graph, issues } = ctx;
   const deepMatch = spec.match(
-    /(?:\$?modules|\.\.)\/([^/]+)\/(domain|application|infrastructure)(?:\/|$)/,
+    /(?:\$?modules|\.\.)\/([^/]+)\/(domain|application|infrastructure|schema|service)(?:\/|$|\.)/,
   );
   if (deepMatch?.[1] && deepMatch[2] && deepMatch[1] !== ownerModule) {
     issues.push(
@@ -93,6 +96,13 @@ function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
     issues.push(
       `${relPath}: client/UI layer must not import application or infrastructure (${spec})`,
     );
+  }
+  if (
+    isClientFile &&
+    !typeOnly &&
+    /(?:shared\/config\/env|\$env\/(?:static|dynamic)\/private)/.test(spec)
+  ) {
+    issues.push(`${relPath}: client/UI file must not import private env module (${spec})`);
   }
   if (isClientFile && !typeOnly && /^\$modules\/[^/'"]+$/.test(spec)) {
     issues.push(
@@ -136,6 +146,13 @@ function checkAuthAndEnv(ctx: TsFileContext): void {
     issues.push(
       `${relPath}: hardcoded secret fallback detected (validate fail-fast in shared/config/env.ts)`,
     );
+  }
+  if (
+    /\b(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)\b/.test(
+      content,
+    )
+  ) {
+    issues.push(`${relPath}: secret exposed via PUBLIC_*/VITE_* client variable name`);
   }
 }
 
@@ -203,7 +220,29 @@ async function auditSingleTsFile(params: {
   checkSchemaHygiene(ctx);
   checkRepositoryHygiene(ctx);
   checkWebhookSecurity(ctx);
+  checkEndpointAuthzAndInput(ctx);
+  checkStrictSchemaValidation(ctx);
+  checkClientBusinessLogic(ctx);
   checkI18nHygiene(ctx);
+}
+
+async function checkPublicEnvExampleSecrets(targetRoot: string, issues: string[]): Promise<void> {
+  const envFile = Bun.file(join(targetRoot, ".env.example"));
+  if (!(await envFile.exists())) return;
+  const text = await envFile.text();
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    if (
+      /^(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)\s*=/.test(
+        trimmed,
+      )
+    ) {
+      issues.push(
+        `.env.example: secret variable '${trimmed.split("=")[0]}' must not use PUBLIC_*/VITE_* prefix`,
+      );
+    }
+  }
 }
 
 export async function scanTypeScriptBoundaries(params: {
@@ -230,5 +269,6 @@ export async function scanTypeScriptBoundaries(params: {
       await auditSingleTsFile({ ...params, i18nEnabled: Boolean(params.i18nEnabled), relPath });
     }
   }
+  await checkPublicEnvExampleSecrets(params.targetRoot, params.issues);
   return scanned;
 }

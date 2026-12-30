@@ -105,6 +105,36 @@ function checkGoHygiene(ctx: GoFileContext, content: string): void {
   }
 }
 
+function checkGoTransportAuthzAndWebhooks(
+  relPath: string,
+  content: string,
+  issues: string[],
+): void {
+  if (!relPath.startsWith("internal/transport/http/")) return;
+  const lower = relPath.toLowerCase();
+  if (lower.includes("webhook")) {
+    const hasHmac =
+      /\b(?:hmac\.Equal|subtle\.ConstantTimeCompare|VerifySignature|VerifyWebhook)\s*\(/.test(
+        content,
+      );
+    if (!hasHmac) {
+      issues.push(
+        `${relPath}: Go webhook handler missing constant-time HMAC signature verification`,
+      );
+    }
+    return;
+  }
+  if (lower.includes("healthz")) return;
+  if (!content.includes("http.ResponseWriter")) return;
+  const isPublic = /\/\/\s*@public-route\s*:\s*\S+/.test(content);
+  const hasAuth = /\b(?:RequirePermission|auth\.FromContext|VerifySession)\s*\(/.test(content);
+  if (!isPublic && !hasAuth) {
+    issues.push(
+      `${relPath}: Go HTTP handler missing authorization check (auth.RequirePermission/auth.FromContext) or '// @public-route: <reason>'`,
+    );
+  }
+}
+
 async function auditSingleGoFile(params: {
   targetRoot: string;
   relPath: string;
@@ -133,6 +163,15 @@ async function auditSingleGoFile(params: {
       `${relPath}: potential Go SQL injection via fmt.Sprintf (use parameterized sqlc/pgx placeholders)`,
     );
   }
+  if (
+    ownerModule &&
+    relPath.startsWith(`internal/modules/${ownerModule}/infrastructure/`) &&
+    /\bSELECT\b[\s\S]{0,200}\bFROM\b/i.test(content) &&
+    !/\b(?:LIMIT|COUNT\s*\(|WHERE\s+[\w.]*id\s*=)\b/i.test(content)
+  ) {
+    issues.push(`${relPath}: unbounded Go SQL SELECT without LIMIT or primary-key WHERE predicate`);
+  }
+  checkGoTransportAuthzAndWebhooks(relPath, content, issues);
   checkGoHygiene(ctx, content);
 }
 

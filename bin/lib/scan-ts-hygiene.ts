@@ -183,6 +183,23 @@ export function checkSchemaHygiene(ctx: TsFileContext): void {
   if (multitenancy && ownerModule !== "core" && !content.includes("tenant_id")) {
     issues.push(`${relPath}: multi-tenant project requires 'tenant_id' column in module schema`);
   }
+  const definesRealTable = /\b(?:pgTable|mysqlTable|sqliteTable)\s*\(/.test(content);
+  if (!definesRealTable) return;
+  if (!/\b(?:deleted_at|is_active)\b/.test(content)) {
+    issues.push(
+      `${relPath}: table schema missing soft-delete lifecycle column (deleted_at or is_active)`,
+    );
+  }
+  if (/\b(?:base64_data|image_base64|file_base64)\b|data:image\//i.test(content)) {
+    issues.push(
+      `${relPath}: base64 binary/image storage detected in relational table schema (use object storage)`,
+    );
+  }
+  if (/\.references\s*\(/.test(content) && !/\b(?:uniqueIndex|index)\s*\(/.test(content)) {
+    issues.push(
+      `${relPath}: foreign key .references() declared without B-Tree index()/uniqueIndex() in schema`,
+    );
+  }
 }
 
 export function checkRepositoryHygiene(ctx: TsFileContext): void {
@@ -213,6 +230,15 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
   if (hasRawSelect && !hasBound) {
     issues.push(`${relPath}: unbounded SQL SELECT without LIMIT or primary-key WHERE predicate`);
   }
+  const hasDrizzleSelect = /\.select\s*\([\s\S]{0,200}\.from\s*\(/.test(content);
+  const hasDrizzleBound = /\.limit\s*\(|\bcount\s*\(|\.where\s*\(\s*eq\s*\([^)]*\.id\b/i.test(
+    content,
+  );
+  if (hasDrizzleSelect && !hasDrizzleBound) {
+    issues.push(
+      `${relPath}: unbounded Drizzle .select().from() query without .limit(), count(), or primary-key WHERE`,
+    );
+  }
 }
 
 export function checkWebhookSecurity(ctx: TsFileContext): void {
@@ -226,6 +252,72 @@ export function checkWebhookSecurity(ctx: TsFileContext): void {
   if (!hasSigCall) {
     issues.push(
       `${relPath}: webhook handler missing HMAC/signature verification call (comments/variable names do not satisfy this check)`,
+    );
+  }
+}
+
+function stripTsComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, "");
+}
+
+export function checkEndpointAuthzAndInput(ctx: TsFileContext): void {
+  const { relPath, content, issues } = ctx;
+  const isServerEndpoint = /^(?:frontend\/)?src\/routes\/.+\/\+server\.ts$/.test(relPath);
+  const isPageAction =
+    /^(?:frontend\/)?src\/routes\/.+\/\+page\.server\.ts$/.test(relPath) &&
+    /\bexport\s+const\s+actions\b/.test(content);
+  if (!isServerEndpoint && !isPageAction) return;
+  if (/\/(?:healthz|api\/webhooks)\//.test(relPath)) return;
+
+  const isPublic = /\/\/\s*@public-route\s*:\s*\S+/.test(content);
+  const stripped = stripTsComments(content);
+  if (
+    !isPublic &&
+    !/\b(?:requirePermission|guarded|verifySession|requireAuth)\s*\(/.test(stripped)
+  ) {
+    issues.push(
+      `${relPath}: endpoint/action missing authorization call (requirePermission/guarded/verifySession) or '// @public-route: <reason>'`,
+    );
+  }
+  if (
+    /\brequest\.(?:json|formData)\s*\(/.test(stripped) &&
+    !/\.(?:safeParse|parse)\s*\(|\bparseStrictObject\s*\(|\bparseStrict\s*\(/.test(stripped)
+  ) {
+    issues.push(
+      `${relPath}: request.json()/formData() parsed without strict runtime validator (.safeParse/.parse/parseStrictObject)`,
+    );
+  }
+}
+
+export function checkStrictSchemaValidation(ctx: TsFileContext): void {
+  const { relPath, content, issues } = ctx;
+  if (!/^modules\/[^/]+\/contracts\/schemas\.ts$/.test(relPath)) return;
+  const stripped = stripTsComments(content);
+  const inputSchemaRe =
+    /export\s+const\s+(?:create|update|[a-zA-Z0-9_]*(?:Input|Payload|Body))Schema\s*=\s*z\.object\s*\(/g;
+  for (const match of stripped.matchAll(inputSchemaRe)) {
+    const start = match.index ?? 0;
+    const window = stripped.slice(start, start + 400);
+    if (!/\.strict\s*\(/.test(window)) {
+      issues.push(
+        `${relPath}: input Zod schema uses z.object() without .strict() (use z.strictObject() to prevent mass assignment)`,
+      );
+      return;
+    }
+  }
+}
+
+export function checkClientBusinessLogic(ctx: TsFileContext): void {
+  const { relPath, content, isClientFile, issues } = ctx;
+  if (!isClientFile) return;
+  const stripped = stripTsComments(content);
+  if (
+    /\bfunction\s+(?:calculatePrice|applyDiscount|verifySubscription|enforcePaywall|checkQuota)\b|\bconst\s+(?:calculatePrice|applyDiscount|verifySubscription|enforcePaywall|checkQuota)\s*=/.test(
+      stripped,
+    )
+  ) {
+    issues.push(
+      `${relPath}: pricing/discount/paywall/quota logic must reside exclusively on the server, never in client files`,
     );
   }
 }

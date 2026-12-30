@@ -15,3 +15,23 @@ rule:
   has:
     kind: statement_block
     regex: "^\\{\\s*\\}$"
+---
+id: no-response-stack-leak
+language: typescript
+severity: error
+message: "Never leak error stack traces in HTTP JSON responses. Log internally via shared/logger/ and return a generic AppError code."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: call_expression
+  regex: "^(?:Response\\.json|json)\\s*\\("
+  has:
+    stopBy: end
+    kind: member_expression
+    regex: "\\.stack$"

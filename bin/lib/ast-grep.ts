@@ -5,9 +5,59 @@ import { PACKAGE_ROOT, resolveLocalBin } from "./manifest.ts";
 export interface AstGrepResult {
   status: "pass" | "fail" | "skipped";
   issues: string[];
+  securityIssues?: string[];
   issueCount?: number;
+  debtIssueCount?: number;
   reason?: string;
   missingBinary?: boolean;
+}
+
+const SECURITY_AST_RULE_IDS: ReadonlySet<string> = new Set([
+  "no-sql-string-interp",
+  "go-no-sql-concat",
+  "go-no-sql-string-plus",
+  "no-command-injection",
+  "go-no-shell-exec",
+  "no-dynamic-code-exec",
+  "no-unsafe-html",
+  "no-unsafe-astro-html",
+  "no-unsafe-dom-html",
+  "no-global-process-escape",
+  "no-raw-process-env",
+  "no-import-meta-env-secret",
+  "no-bracket-process-env",
+  "no-public-env-secret-name",
+  "no-hardcoded-role-check",
+  "no-client-token-storage",
+  "no-insecure-cookie-flags",
+  "no-response-stack-leak",
+  "no-raw-stdout-write",
+]);
+
+function partitionAstGrepFindings(allLines: string[]): {
+  securityIssues: string[];
+  debtIssueCount: number;
+  issueCount: number;
+} {
+  const securityIssues: string[] = [];
+  let debtIssueCount = 0;
+  let ruleHeaders = 0;
+
+  for (const line of allLines) {
+    const match = line.match(/^(?:error|warning)\[([^\]]+)\]/);
+    if (!match?.[1]) continue;
+    ruleHeaders += 1;
+    const ruleId = match[1].trim();
+    if (SECURITY_AST_RULE_IDS.has(ruleId)) {
+      securityIssues.push(line);
+    } else {
+      debtIssueCount += 1;
+    }
+  }
+
+  const issueCount = ruleHeaders > 0 ? ruleHeaders : Math.max(allLines.length, 1);
+  if (ruleHeaders === 0) debtIssueCount = issueCount;
+  return { securityIssues, debtIssueCount, issueCount };
 }
 
 export interface AstGrepScanOptions {
@@ -88,12 +138,13 @@ export async function runAstGrepScan(
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith("[warn]"));
-  const ruleHeaders = allLines.filter((line) => /^(?:error|warning)\[/.test(line)).length;
+  const { securityIssues, debtIssueCount, issueCount } = partitionAstGrepFindings(allLines);
   const lines = allLines.slice(0, 40);
-  const issueCount = ruleHeaders > 0 ? ruleHeaders : Math.max(allLines.length, 1);
   return {
     status: "fail",
     issues: lines.length > 0 ? lines : [`ast-grep exited with code ${res.exitCode}`],
+    securityIssues,
     issueCount,
+    debtIssueCount,
   };
 }

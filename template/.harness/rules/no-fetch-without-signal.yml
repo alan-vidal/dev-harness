@@ -1,8 +1,10 @@
 id: no-fetch-without-signal
 language: typescript
-severity: warning
+severity: error
 message: "Outbound fetch() without AbortSignal/timeout detected. Pass { signal: AbortSignal.timeout(ms) } to prevent hung requests."
 files:
+  - "src/**/*.ts"
+  - "frontend/src/**/*.ts"
   - "modules/**/*.ts"
   - "shared/**/*.ts"
 ignores:
@@ -13,4 +15,46 @@ rule:
   all:
     - regex: "^fetch\\s*\\("
     - not:
-        regex: "signal\\s*[:=]|AbortSignal"
+        regex: "\\bsignal\\b|AbortSignal"
+---
+id: no-unbounded-ai-call
+language: typescript
+severity: error
+message: "LLM calls inside Layer 10 must specify maxTokens/maxOutputTokens/max_tokens to cap runaway API costs."
+files:
+  - "modules/ai/**/*.ts"
+  - "shared/ai/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: call_expression
+  all:
+    - regex: "(?:generateText|streamText|generateObject|responses\\.create|messages\\.create|completions\\.create|generateContent)\\s*\\("
+    - not:
+        regex: "maxTokens|maxOutputTokens|max_tokens|max_output_tokens"
+---
+id: no-websocket-without-close
+language: typescript
+severity: error
+message: "WebSocket instantiation without explicit .close() teardown risks socket leaks."
+files:
+  - "src/**/*.ts"
+  - "frontend/src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: program
+  all:
+    - has:
+        stopBy: end
+        kind: new_expression
+        regex: "^new\\s+WebSocket\\s*\\("
+    - not:
+        has:
+          stopBy: end
+          kind: member_expression
+          regex: "\\.close$"

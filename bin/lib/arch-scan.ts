@@ -89,6 +89,7 @@ export async function checkArchitectureBoundaries(
     issues: securityIssues,
     changedFiles: options.changedFiles,
     databaseEngine: options.databaseEngine,
+    multitenancy: Boolean(options.multitenancy),
   });
   await scanSecretsInFiles({
     targetRoot,

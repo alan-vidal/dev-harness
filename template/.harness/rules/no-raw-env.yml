@@ -15,3 +15,56 @@ rule:
   any:
     - pattern: process.env.$VAR
     - pattern: Bun.env.$VAR
+---
+id: no-import-meta-env-secret
+language: typescript
+severity: error
+message: "Do not read sensitive secrets from import.meta.env outside shared/config/env.ts."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "shared/config/env.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: member_expression
+  regex: "import\\.meta\\.env\\.[A-Za-z0-9_]*(?:SECRET|KEY|TOKEN|PASSWORD|PRIVATE|DATABASE_URL)"
+---
+id: no-bracket-process-env
+language: typescript
+severity: error
+message: "Do not access process.env[...] or Bun.env[...] dynamically outside shared/config/env.ts."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "shared/config/env.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: subscript_expression
+  regex: "^(?:process|Bun)\\.env\\s*\\["
+---
+id: no-public-env-secret-name
+language: typescript
+severity: error
+message: "Never expose secrets via PUBLIC_* or VITE_* client environment variables."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  any:
+    - kind: identifier
+      regex: "^(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)[A-Z0-9_]*$"
+    - kind: property_identifier
+      regex: "^(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)[A-Z0-9_]*$"

@@ -13,3 +13,54 @@ ignores:
 rule:
   kind: as_expression
   regex: "\\bas\\s+unknown\\s+as\\b"
+---
+id: no-explicit-any-cast
+language: typescript
+severity: error
+message: "Forbidden 'as any' type escape. Validate with Zod or narrow with a type guard."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: as_expression
+  regex: "\\bas\\s+any\\b"
+---
+id: no-client-token-storage
+language: typescript
+severity: error
+message: "Never store session tokens/JWTs/secrets in Web Storage or mutate document.cookie directly. Use HttpOnly/Secure/SameSite server cookies."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  any:
+    - kind: call_expression
+      regex: "(?:localStorage|sessionStorage)\\.setItem\\s*\\(\\s*[\"'][^\"']*(?:token|session|jwt|auth|secret)[^\"']*[\"']"
+    - kind: assignment_expression
+      regex: "document\\.cookie\\s*="
+---
+id: no-insecure-cookie-flags
+language: typescript
+severity: error
+message: "Never disable httpOnly or secure flags on cookies. Use modules/core/infrastructure/session.ts helper."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: pair
+  regex: "^(?:httpOnly|secure)\\s*:\\s*false$"

@@ -14,6 +14,6 @@ ignores:
 rule:
   any:
     - kind: import_statement
-      regex: "modules/[^/]+/(domain|application|infrastructure)/"
+      regex: "(?:modules/[^/]+/(?:domain|application|infrastructure)/|\\$modules/[^/'\"]+/(?:schema|service)(?:['\"/]|$))"
     - kind: call_expression
-      regex: "(?:import|require)\\s*\\(\\s*[\"'][^\"']*modules/[^/]+/(domain|application|infrastructure)/"
+      regex: "(?:import|require)\\s*\\(\\s*[\"'][^\"']*(?:modules/[^/]+/(?:domain|application|infrastructure)/|\\$modules/[^/'\"]+/(?:schema|service)(?:['\"/]|$))"

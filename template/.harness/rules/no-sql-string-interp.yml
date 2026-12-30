@@ -12,6 +12,6 @@ ignores:
 rule:
   any:
     - kind: call_expression
-      regex: "(?:sql\\.raw|Bun\\.sql\\.unsafe)\\s*\\(\\s*`[^`]*\\$\\{"
+      regex: "(?:sql\\.raw|Bun\\.sql\\.unsafe|db\\.execute)\\s*\\(\\s*`[^`]*\\$\\{"
     - kind: call_expression
-      regex: "(?:sql\\.raw|db\\.execute)\\s*\\(\\s*[\"'][^\"']*(?:SELECT|INSERT|UPDATE|DELETE)[^\"']*[\"']\\s*\\+"
+      regex: "(?:sql\\.raw|Bun\\.sql\\.unsafe|db\\.execute)\\s*\\(\\s*[\"'][^\"']*(?:SELECT|INSERT|UPDATE|DELETE)[^\"']*[\"']\\s*\\+"

@@ -102,6 +102,31 @@ function parseEnvKeys(content: string): string[] {
   return keys;
 }
 
+const REMOTE_PROD_DB_RE =
+  /(?:rds\.amazonaws\.com|neon\.tech|supabase\.co|azure\.com|googleapis\.com|(?:^|[.@/-])prod(?:uction)?(?:[.:/-]|$))/i;
+
+function checkEnvDbSegregation(envText: string): string | null {
+  let nodeEnv = "development";
+  let dbUrl = "";
+  for (const rawLine of envText.replace(/\r\n/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    const val = line
+      .slice(eqIdx + 1)
+      .trim()
+      .replace(/^["']|["']$/g, "");
+    if (key === "NODE_ENV" || key === "APP_ENV") nodeEnv = val.toLowerCase() || "development";
+    if (key === "DATABASE_URL") dbUrl = val;
+  }
+  if ((nodeEnv === "development" || nodeEnv === "test") && REMOTE_PROD_DB_RE.test(dbUrl)) {
+    return `.env points DATABASE_URL to a remote/production host while NODE_ENV=${nodeEnv} (environment segregation violation)`;
+  }
+  return null;
+}
+
 async function checkEnvParity(
   targetRoot: string,
 ): Promise<{ status: "pass" | "fail"; message: string }> {
@@ -113,8 +138,9 @@ async function checkEnvParity(
   if (!(await envFile.exists())) {
     return { status: "fail", message: ".env.example exists but .env is missing" };
   }
+  const envText = await envFile.text();
   const requiredKeys = parseEnvKeys(await exampleFile.text());
-  const presentKeys = new Set(parseEnvKeys(await envFile.text()));
+  const presentKeys = new Set(parseEnvKeys(envText));
   const missing = requiredKeys.filter((k) => !presentKeys.has(k));
   if (missing.length > 0) {
     return {
@@ -122,6 +148,8 @@ async function checkEnvParity(
       message: `.env missing keys from .env.example: ${missing.join(", ")}`,
     };
   }
+  const segregationErr = checkEnvDbSegregation(envText);
+  if (segregationErr) return { status: "fail", message: segregationErr };
   return { status: "pass", message: `${requiredKeys.length} key(s) aligned with .env.example` };
 }
 

@@ -15,6 +15,10 @@ rule:
   any:
     - regex: "@ts-ignore\\b|@ts-nocheck\\b"
     - all:
+        - regex: "@ts-expect-error\\b"
+        - not:
+            regex: "@ts-expect-error\\s*:\\s*\\S+"
+    - all:
         - regex: "biome-ignore\\s+"
         - not:
             regex: "biome-ignore\\s+[^:\\n]+:\\s*\\S+"

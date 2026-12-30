@@ -57,13 +57,98 @@ export async function scanSecretsInFiles(params: {
   return seen.size;
 }
 
+function extractSqlTableBlocks(sqlText: string): Array<{ name: string; body: string }> {
+  const blocks: Array<{ name: string; body: string }> = [];
+  const createRe =
+    /\bCREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w."']+)\s*\(([\s\S]*?)\)\s*(?:PARTITION\s+BY[^;]*)?;/gi;
+  for (const match of sqlText.matchAll(createRe)) {
+    const rawName = (match[1] ?? "").replace(/["']/g, "").trim();
+    const body = match[2] ?? "";
+    const fullMatch = match[0] ?? "";
+    if (!rawName || /\bTEMP(?:ORARY)?\b/i.test(fullMatch)) continue;
+    blocks.push({ name: rawName, body });
+  }
+  return blocks;
+}
+
+export function checkPostgresRlsAndIndexes(sqlText: string, multitenancy: boolean): string[] {
+  const findings: string[] = [];
+  const lower = sqlText.toLowerCase();
+  if (
+    /\b(?:base64_data|image_base64|file_base64)\b/i.test(sqlText) ||
+    /data:image\//i.test(sqlText)
+  ) {
+    findings.push(
+      "base64 binary/image storage column detected in SQL migration (use object storage)",
+    );
+  }
+  for (const table of extractSqlTableBlocks(sqlText)) {
+    const escaped = table.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const shortName = table.name.split(".").pop() ?? table.name;
+    const escapedShort = shortName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const hasTenantCol = /\btenant_id\b/i.test(table.body);
+    if (multitenancy || hasTenantCol) {
+      const hasEnable = new RegExp(
+        `ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(?:"?${escaped}"?|"?${escapedShort}"?)\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+        "i",
+      ).test(sqlText);
+      const hasForce = new RegExp(
+        `ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(?:"?${escaped}"?|"?${escapedShort}"?)\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+        "i",
+      ).test(sqlText);
+      const hasPolicy = new RegExp(
+        `CREATE\\s+POLICY\\s+[\\w."]+\\s+ON\\s+(?:"?${escaped}"?|"?${escapedShort}"?)\\b`,
+        "i",
+      ).test(sqlText);
+      if (!hasEnable || !hasForce || !hasPolicy) {
+        findings.push(
+          `table '${table.name}' missing mandatory RLS (ENABLE + FORCE ROW LEVEL SECURITY + CREATE POLICY)`,
+        );
+      }
+    }
+    if (
+      /\bREFERENCES\b/i.test(table.body) &&
+      !lower.includes("create index") &&
+      !lower.includes("create unique index")
+    ) {
+      findings.push(
+        `table '${table.name}' declares FOREIGN KEY REFERENCES without CREATE INDEX in migration`,
+      );
+    }
+  }
+  return findings;
+}
+
+function auditSingleMigrationText(params: {
+  relPath: string;
+  text: string;
+  databaseEngine: DatabaseEngine;
+  multitenancy: boolean;
+  issues: string[];
+}): void {
+  for (const finding of detectUnsafeSqlInText(params.text, params.databaseEngine)) {
+    params.issues.push(`${params.relPath}: unsafe non-zero-downtime migration: ${finding}`);
+  }
+  if (params.databaseEngine !== "postgresql") return;
+  for (const rlsFinding of checkPostgresRlsAndIndexes(params.text, params.multitenancy)) {
+    params.issues.push(`${params.relPath}: ${rlsFinding}`);
+  }
+}
+
 export async function scanSqlMigrations(params: {
   targetRoot: string;
   issues: string[];
   changedFiles?: Set<string>;
   databaseEngine?: DatabaseEngine;
+  multitenancy?: boolean;
 }): Promise<number> {
-  const { targetRoot, issues, changedFiles, databaseEngine = "postgresql" } = params;
+  const {
+    targetRoot,
+    issues,
+    changedFiles,
+    databaseEngine = "postgresql",
+    multitenancy = false,
+  } = params;
   if (databaseEngine === "none") return 0;
   const patterns =
     databaseEngine === "mongodb"
@@ -75,9 +160,7 @@ export async function scanSqlMigrations(params: {
       if (seen.has(relPath) || (changedFiles && !changedFiles.has(relPath))) continue;
       seen.add(relPath);
       const text = await Bun.file(join(targetRoot, relPath)).text();
-      for (const finding of detectUnsafeSqlInText(text, databaseEngine)) {
-        issues.push(`${relPath}: unsafe non-zero-downtime migration: ${finding}`);
-      }
+      auditSingleMigrationText({ relPath, text, databaseEngine, multitenancy, issues });
     }
   }
   return seen.size;
@@ -155,6 +238,48 @@ export async function checkGoGate2BFoundations(targetRoot: string): Promise<stri
     }
   }
   return warnings;
+}
+
+export async function checkStrictEdgeSecurity(targetRoot: string): Promise<string[]> {
+  const issues: string[] = [];
+  const hooksText = await readIfExists(join(targetRoot, "src/hooks.server.ts"));
+  const secHelperText = await readIfExists(join(targetRoot, "shared/http/security-headers.ts"));
+  const goSecText = await readIfExists(
+    join(targetRoot, "internal/transport/middleware/security.go"),
+  );
+  const viteText = await readIfExists(join(targetRoot, "vite.config.ts"));
+  const svelteCfgText = await readIfExists(join(targetRoot, "svelte.config.js"));
+  const combined = `${hooksText}\n${secHelperText}\n${goSecText}`;
+  if (!combined.trim()) return issues;
+
+  const frameworkHasCsp = /\bcsp\s*:\s*\{/.test(`${viteText}\n${svelteCfgText}`);
+  const required = [
+    "X-Content-Type-Options",
+    "X-Frame-Options",
+    "Referrer-Policy",
+    "Strict-Transport-Security",
+  ];
+  if (!frameworkHasCsp) required.push("Content-Security-Policy");
+  for (const header of required) {
+    if (!combined.includes(header)) {
+      issues.push(`edge security: missing mandatory header '${header}'`);
+    }
+  }
+  if (/['"]unsafe-inline['"]|['"]unsafe-eval['"]/.test(`${combined}\n${viteText}`)) {
+    issues.push("edge security: unsafe CSP directive ('unsafe-inline' or 'unsafe-eval') detected");
+  }
+  if (
+    /Access-Control-Allow-Origin["']?\s*[:,]\s*["']\*["']/.test(combined) &&
+    /Access-Control-Allow-Credentials["']?\s*[:,]\s*["']true["']/i.test(combined)
+  ) {
+    issues.push(
+      "edge security: wildcard CORS '*' combined with Access-Control-Allow-Credentials: true",
+    );
+  }
+  if (!/\brateLimit|RateLimit|authRateLimiter\b/.test(combined)) {
+    issues.push("edge security: missing rate-limiting middleware on auth/AI routes");
+  }
+  return issues;
 }
 
 export async function checkGate2BFoundations(targetRoot: string): Promise<string[]> {
