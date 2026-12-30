@@ -411,7 +411,7 @@ import { type ActorContext, requirePermission } from "../../shared/auth/context.
 import { ForbiddenError, UnauthorizedError } from "../../shared/errors/app-error.ts";
 
 // Negative authorization & cross-tenant isolation template (Gate 2B, Domain 6.1).
-// Extend this suite with real DB/endpoint calls verifying 401/403/404 against db-test.
+// Live DB and HTTP assertions activate automatically when DATABASE_URL or APP_BASE_URL are set.
 describe("Negative authorization & tenant isolation", () => {
   const tenantAActor: ActorContext = {
     actorId: "user-a",
@@ -434,6 +434,43 @@ describe("Negative authorization & tenant isolation", () => {
     const allowed = tenantAActor.tenantId === resourceTenantId;
     expect(allowed).toBe(false);
   });
+
+  test.skipIf(!process.env.DATABASE_URL)(
+    "enforces live PostgreSQL RLS tenant isolation on schema_core.audit_logs",
+    async () => {
+      const sql = new Bun.SQL(process.env.DATABASE_URL ?? "");
+      try {
+        await sql.begin(async (tx) => {
+          await tx\`SET LOCAL app.tenant_id = 'tenant-a'\`;
+          await tx\`
+            INSERT INTO schema_core.audit_logs (tenant_id, actor_id, action, entity_type, entity_id, metadata)
+            VALUES ('tenant-a', 'user-a', 'authz.test', 'order', 'ord-1', '{}'::jsonb)
+          \`;
+          await tx\`SET LOCAL app.tenant_id = 'tenant-b'\`;
+          const rows = await tx\`
+            SELECT id FROM schema_core.audit_logs WHERE entity_id = 'ord-1'
+          \`;
+          expect(rows.length).toBe(0);
+          throw new Error("ROLLBACK_SENTINEL");
+        });
+      } catch (err: unknown) {
+        if (!(err instanceof Error) || err.message !== "ROLLBACK_SENTINEL") throw err;
+      } finally {
+        await sql.close();
+      }
+    },
+  );
+
+  test.skipIf(!process.env.APP_BASE_URL)(
+    "rejects unauthenticated requests to protected HTTP endpoint with 401 or 403",
+    async () => {
+      const base = (process.env.APP_BASE_URL ?? "").replace(/\\/$/, "");
+      const res = await fetch(\`\${base}/api/private\`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect([401, 403]).toContain(res.status);
+    },
+  );
 });
 `,
 };

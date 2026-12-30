@@ -141,7 +141,7 @@ jobs:
           HARNESS_HUMAN_APPROVED_TICKET: \${{ steps.ticket.outputs.ticket }}
         run: |
           if [ -f package.json ]; then bun install --frozen-lockfile; fi
-          bunx --no-install dev-harness verify-diff --agent SA_BUILDER --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --reason "Approved via PR label and maintainer review"
+          bunx --no-install dev-harness verify-diff --pr-gate --base "origin/\${{ github.event.pull_request.base.ref }}" --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --reason "Approved via PR label and maintainer review"
 `;
 }
 
@@ -217,6 +217,10 @@ function executeCheck(entry: { id: string; cmd: string[] }): CloudCheckResult {
 }
 
 async function updateAttestation(sha256: string, results: CloudCheckResult[]): Promise<void> {
+  if (dryRun) {
+    console.log("[DRY-RUN] Skipping prod-readiness.json attestation update (live verification required).");
+    return;
+  }
   const ledgerPath = ".harness/memory/prod-readiness.json";
   const file = Bun.file(ledgerPath);
   if (!(await file.exists())) return;
@@ -225,11 +229,14 @@ async function updateAttestation(sha256: string, results: CloudCheckResult[]): P
   const today = new Date().toISOString().slice(0, 10);
   const evidence = \`report-sha256:\${sha256.slice(0, 16)} (\${outPath})\`;
 
+  let updated = false;
   for (const r of results) {
-    if (r.status === "verified" || (dryRun && r.status === "dry_run")) {
+    if (r.status === "verified") {
       checks[r.id] = { status: "verified", evidence, verifiedBy: \`cloud-verify:\${provider}\` };
+      updated = true;
     }
   }
+  if (!updated) return;
   ledger.checks = checks;
   ledger.lastVerifiedAt = today;
   await Bun.write(ledgerPath, \`\${JSON.stringify(ledger, null, 2)}\\n\`);
@@ -257,6 +264,87 @@ main().catch((err: unknown) => {
   process.stderr.write(\`\${err instanceof Error ? err.message : String(err)}\\n\`);
   process.exit(1);
 });
+`;
+}
+
+function buildStagingVerifyWorkflow(): string {
+  return `name: Staging Verification (Load, A11y/CWV & DAST)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  staging-verify:
+    name: Staging Smoke, WCAG/CWV & OWASP ZAP Baseline
+    runs-on: ubuntu-latest
+    env:
+      STAGING_URL: \${{ vars.STAGING_URL }}
+    steps:
+      - name: Check STAGING_URL configuration
+        id: check-url
+        run: |
+          if [ -z "$STAGING_URL" ]; then
+            if [ "\${{ github.event_name }}" = "schedule" ]; then
+              echo "STAGING_URL repo variable not set; skipping nightly staging verification."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Error: set repository variable STAGING_URL before dispatching staging-verify."
+            exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.check-url.outputs.skip != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        if: steps.check-url.outputs.skip != 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Run k6 smoke & SLO test
+        if: steps.check-url.outputs.skip != 'true' && hashFiles('tests/perf/smoke.k6.js') != ''
+        run: |
+          docker run --rm -i -e BASE_URL="$STAGING_URL" grafana/k6:0.55.2 run - < tests/perf/smoke.k6.js
+
+      - name: Run visual, WCAG 2.2 AA & CWV audit
+        if: steps.check-url.outputs.skip != 'true' && hashFiles('scripts/visual-audit.ts') != ''
+        run: |
+          if [ -f package.json ]; then bun install --frozen-lockfile; fi
+          bun scripts/visual-audit.ts --url "$STAGING_URL" --routes / --iteration 1
+
+      - name: Run OWASP ZAP baseline DAST scan
+        if: steps.check-url.outputs.skip != 'true'
+        run: |
+          mkdir -p .agents
+          docker run --rm -v "$PWD/.agents:/zap/wrk/:rw" ghcr.io/zaproxy/zaproxy:stable \\
+            zap-baseline.py -t "$STAGING_URL" -r zap-report.html -J zap-report.json || true
+          SHA=$(sha256sum .agents/zap-report.json 2>/dev/null | awk '{print $1}' || echo "none")
+          printf '{"target":"%s","generatedAt":"%s","zapReportSha256":"%s"}\\n' \\
+            "$STAGING_URL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SHA" > .agents/staging-verify-evidence.json
+          cat .agents/staging-verify-evidence.json
+
+      - name: Write structured CI diagnostics summary
+        if: always() && steps.check-url.outputs.skip != 'true'
+        run: |
+          mkdir -p .agents
+          printf '{"schemaVersion":1,"workflow":"%s","job":"staging-verify","jobStatus":"%s","runId":"%s","sha":"%s","ref":"%s","event":"%s"}\\n' \\
+            "\${{ github.workflow }}" "\${{ job.status }}" "\${{ github.run_id }}" "\${{ github.sha }}" "\${{ github.ref_name }}" "\${{ github.event_name }}" > .agents/ci-diagnostics.json
+
+      - name: Upload CI diagnostics artifact
+        if: always() && steps.check-url.outputs.skip != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-diagnostics
+          path: .agents/ci-diagnostics.json
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 `;
 }
 
@@ -305,7 +393,10 @@ ${llmSection}
 ## 5. Multi-Replica Rate Limiting (Valkey OSS)
 - [ ] If deploying **> 1 replica**, inject a Valkey OSS \`RateLimitStore\` into \`createDistributedRateLimiter()\` inside \`shared/http/rate-limit.ts\` (avoid isolated per-pod memory buckets).
 
-## 6. Final Gate Command
+## 6. Nightly Staging Verification (Layer 3)
+- [ ] Configure the repository variable \`STAGING_URL\` to enable \`.github/workflows/staging-verify.yml\` (\`k6\` smoke/SLO, \`visual-audit.ts\` WCAG/CWV, and OWASP ZAP baseline DAST).
+
+## 7. Final Gate Command
 \`\`\`bash
 dev-harness check --arch --strict --licenses --db-policy --prod
 \`\`\`
@@ -316,6 +407,7 @@ export function buildCutoverScaffoldFiles(params: CutoverScaffoldParams): Record
   return {
     "scripts/setup-github-protection.sh": buildGithubProtectionScript(),
     ".github/workflows/escalation-approval.yml": buildEscalationApprovalWorkflow(),
+    ".github/workflows/staging-verify.yml": buildStagingVerifyWorkflow(),
     "scripts/cloud-verify.ts": buildCloudVerifyScript(),
     "docs/PRODUCTION_CUTOVER.md": buildCutoverRunbook(params),
   };

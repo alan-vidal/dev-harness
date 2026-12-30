@@ -72,20 +72,25 @@ BEGIN
 END;
 `;
 
-function buildEngineMigrationFiles(engine: DatabaseEngine): Record<string, string> {
+function buildEngineMigrationFiles(
+  engine: DatabaseEngine,
+  stack: "ts" | "go" = "ts",
+): Record<string, string> {
+  const migDir =
+    stack === "go" ? "internal/shared/database/migrations" : "shared/database/migrations";
   switch (engine) {
     case "postgresql": {
       const pgSql =
         GATE_2B_FILES["shared/database/migrations/0000_audit_logs_partitioned.sql"] ?? "";
       return {
-        "shared/database/migrations/0000_audit_logs_partitioned.sql": pgSql,
-        "shared/database/migrations/0000_roles_least_privilege.sql": ROLES_LEAST_PRIVILEGE_SQL,
+        [`${migDir}/0000_audit_logs_partitioned.sql`]: pgSql,
+        [`${migDir}/0000_roles_least_privilege.sql`]: ROLES_LEAST_PRIVILEGE_SQL,
       };
     }
     case "mysql":
-      return { "shared/database/migrations/0000_audit_logs.sql": MYSQL_AUDIT_MIGRATION_SQL };
+      return { [`${migDir}/0000_audit_logs.sql`]: MYSQL_AUDIT_MIGRATION_SQL };
     case "sqlite":
-      return { "shared/database/migrations/0000_audit_logs.sql": SQLITE_AUDIT_MIGRATION_SQL };
+      return { [`${migDir}/0000_audit_logs.sql`]: SQLITE_AUDIT_MIGRATION_SQL };
     default:
       return {};
   }
@@ -129,7 +134,7 @@ export async function runScaffoldGate2B(
     const visualScript = GATE_2B_OPS_FILES["scripts/visual-audit.ts"];
     allFiles = visualScript ? { "scripts/visual-audit.ts": visualScript } : {};
   } else {
-    const migrationFiles = buildEngineMigrationFiles(engine);
+    const migrationFiles = buildEngineMigrationFiles(engine, stack === "go" ? "go" : "ts");
     const baseTsFiles = Object.fromEntries(
       Object.entries(GATE_2B_FILES).filter(([rel]) => !rel.endsWith(".sql")),
     );

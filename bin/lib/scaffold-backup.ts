@@ -193,18 +193,68 @@ function buildDrillRestoreStep(engine: DatabaseEngine): string {
           bun scripts/db-backup-verify.ts --file /tmp/drill-backup.sqlite --engine sqlite --min-bytes 100
           echo "Measured RTO seconds: $(( $(date +%s) - START_TS ))"`;
     default:
-      return `      - name: Restore schema and verify PostgreSQL backup
+      return `      - name: Restore schema, verify synthetic multi-tenant data, RLS & rollback
         env:
           PGPASSWORD: \${{ format('ephemeral-drill-{0}', github.run_id) }}
         run: |
+          set -euo pipefail
           START_TS=$(date +%s)
-          for f in shared/database/migrations/*.sql migrations/*.sql; do
-            [ -f "$f" ] && psql -h 127.0.0.1 -U postgres -d drill_db -v ON_ERROR_STOP=1 -f "$f"
+          for f in shared/database/migrations/*.sql internal/shared/database/migrations/*.sql migrations/*.sql; do
+            [ -f "$f" ] || continue
+            case "$f" in *.down.sql) continue ;; esac
+            psql -h 127.0.0.1 -U postgres -d drill_db -v ON_ERROR_STOP=1 -f "$f"
           done
-          pg_dump -h 127.0.0.1 -U postgres -Fc -d drill_db -f /tmp/drill.dump
+          HAS_AUDIT=$(psql -h 127.0.0.1 -U postgres -d drill_db -tAc "SELECT to_regclass('schema_core.audit_logs') IS NOT NULL;")
+          if [ "$HAS_AUDIT" = "t" ]; then
+            psql -h 127.0.0.1 -U postgres -d drill_db -v ON_ERROR_STOP=1 -c "
+              DO \\$\\$
+              BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rw') THEN
+                  GRANT USAGE ON SCHEMA schema_core TO app_rw;
+                  GRANT SELECT, INSERT ON schema_core.audit_logs TO app_rw;
+                END IF;
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_backup') THEN
+                  GRANT pg_read_all_data TO app_backup;
+                END IF;
+              END \\$\\$;
+              INSERT INTO schema_core.audit_logs (tenant_id, actor_id, action, entity_type, entity_id, metadata)
+              VALUES
+                ('drill-tenant-a', 'drill-actor-a', 'drill.seed', 'system', '1', '{}'::jsonb),
+                ('drill-tenant-b', 'drill-actor-b', 'drill.seed', 'system', '2', '{}'::jsonb);
+            "
+          fi
+          DUMP_ROLE="postgres"
+          HAS_BACKUP_ROLE=$(psql -h 127.0.0.1 -U postgres -d drill_db -tAc "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_backup');")
+          if [ "$HAS_BACKUP_ROLE" = "t" ]; then
+            psql -h 127.0.0.1 -U postgres -d drill_db -v ON_ERROR_STOP=1 -c "ALTER ROLE app_backup WITH LOGIN PASSWORD '$PGPASSWORD';"
+            DUMP_ROLE="app_backup"
+          fi
+          pg_dump -h 127.0.0.1 -U "$DUMP_ROLE" -Fc -d drill_db -f /tmp/drill.dump
           bun scripts/db-backup-verify.ts --file /tmp/drill.dump --engine postgresql --min-bytes 100
           psql -h 127.0.0.1 -U postgres -c "DROP DATABASE IF EXISTS drill_restore_test; CREATE DATABASE drill_restore_test;"
           pg_restore -h 127.0.0.1 -U postgres -d drill_restore_test --no-owner /tmp/drill.dump
+          if [ "$HAS_AUDIT" = "t" ]; then
+            TOTAL=$(psql -h 127.0.0.1 -U postgres -d drill_restore_test -tAc "SELECT COUNT(*) FROM schema_core.audit_logs;")
+            test "$TOTAL" -eq 2 || { echo "Expected 2 restored audit rows, got $TOTAL"; exit 1; }
+            HAS_RW_ROLE=$(psql -h 127.0.0.1 -U postgres -d drill_restore_test -tAc "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rw');")
+            if [ "$HAS_RW_ROLE" = "t" ]; then
+              psql -h 127.0.0.1 -U postgres -d drill_restore_test -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA schema_core TO app_rw; GRANT SELECT ON schema_core.audit_logs TO app_rw;"
+              TENANT_A=$(psql -h 127.0.0.1 -U postgres -d drill_restore_test -tAc "BEGIN; SET LOCAL ROLE app_rw; SET LOCAL app.tenant_id = 'drill-tenant-a'; SELECT COUNT(*) FROM schema_core.audit_logs; COMMIT;")
+              test "$TENANT_A" -eq 1 || { echo "RLS isolation failed: expected 1 row for drill-tenant-a, got $TENANT_A"; exit 1; }
+            fi
+          fi
+          DOWN_FILES=$(ls shared/database/migrations/*.down.sql internal/shared/database/migrations/*.down.sql migrations/*.down.sql 2>/dev/null || true)
+          if [ -n "$DOWN_FILES" ]; then
+            psql -h 127.0.0.1 -U postgres -c "DROP DATABASE IF EXISTS drill_rollback_test; CREATE DATABASE drill_rollback_test;"
+            for f in shared/database/migrations/*.sql internal/shared/database/migrations/*.sql migrations/*.sql; do
+              [ -f "$f" ] || continue
+              case "$f" in *.down.sql) continue ;; esac
+              psql -h 127.0.0.1 -U postgres -d drill_rollback_test -v ON_ERROR_STOP=1 -f "$f"
+            done
+            for f in $(printf '%s\\n' $DOWN_FILES | sort -r); do
+              psql -h 127.0.0.1 -U postgres -d drill_rollback_test -v ON_ERROR_STOP=1 -f "$f"
+            done
+          fi
           echo "Measured RTO seconds: $(( $(date +%s) - START_TS ))"`;
   }
 }
@@ -233,6 +283,23 @@ ${buildDrillServiceBlock(engine)}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
 ${buildDrillRestoreStep(engine)}
+
+      - name: Write structured CI diagnostics summary
+        if: always()
+        run: |
+          mkdir -p .agents
+          printf '{"schemaVersion":1,"workflow":"%s","job":"restore-drill","jobStatus":"%s","runId":"%s","sha":"%s","ref":"%s","event":"%s"}\\n' \\
+            "\${{ github.workflow }}" "\${{ job.status }}" "\${{ github.run_id }}" "\${{ github.sha }}" "\${{ github.ref_name }}" "\${{ github.event_name }}" > .agents/ci-diagnostics.json
+
+      - name: Upload CI diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-diagnostics
+          path: .agents/ci-diagnostics.json
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 `;
 }
 
