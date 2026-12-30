@@ -180,8 +180,10 @@ describe("Phase 2 (Priority Medium): Runtime safeguards, logger, verify-diff & b
 
     const envText = await Bun.file(join(dir, "shared/config/env.ts")).text();
     expect(envText).toContain("validateProductionDatabaseUrl");
+    expect(envText).toContain("validateNonProdDatabaseIsolation");
     expect(envText).toContain("sslmode=(?:verify-full|verify-ca|require)");
-    expect(envText).toContain("ALLOW_DB_SUPERUSER");
+    expect(envText).not.toContain("ALLOW_DB_SUPERUSER");
+    expect(envText).not.toContain("ALLOW_INSECURE_DB_TLS");
 
     const loggerText = await Bun.file(join(dir, "shared/logger/index.ts")).text();
     expect(loggerText).toContain("database_url");
@@ -475,6 +477,13 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
     expect(await runCheck(dir, "1.4.1", { arch: false, dbPolicy: true, prod: true })).toBe(1);
 
     await Bun.write(join(dir, ".harness/memory/prod-readiness.json"), JSON.stringify(staleLedger));
+    // Placeholder @project-maintainers in CODEOWNERS blocks --prod until real reviewers are set
+    expect(await runCheck(dir, "1.4.1", { arch: false, dbPolicy: true, prod: true })).toBe(1);
+    const coPath = join(dir, ".github/CODEOWNERS");
+    await Bun.write(
+      coPath,
+      (await Bun.file(coPath).text()).replaceAll("@project-maintainers", "@acme/platform"),
+    );
     expect(await runCheck(dir, "1.4.1", { arch: false, dbPolicy: true, prod: true })).toBe(0);
   });
 
