@@ -1,9 +1,10 @@
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 import {
   checkClientBusinessLogic,
   checkDebtRules,
   checkEndpointAuthzAndInput,
+  checkEndpointErrorWrappers,
   checkI18nHygiene,
   checkLocCeilings,
   checkRepositoryHygiene,
@@ -61,9 +62,154 @@ function checkAiSdkImport(ctx: TsFileContext, spec: string, typeOnly: boolean): 
   }
 }
 
+function resolveTsModuleTarget(relPath: string, spec: string): string | null {
+  const aliasMatch = spec.match(/^\$modules\/([^/'"]+)/);
+  if (aliasMatch?.[1]) return aliasMatch[1];
+  if (!spec.startsWith(".")) return null;
+  const normalized = posix.normalize(posix.join(posix.dirname(relPath), spec));
+  return normalized.match(/^modules\/([^/]+)/)?.[1] ?? null;
+}
+
+function isRelativeModuleServerBarrel(relPath: string, spec: string): boolean {
+  if (!spec.startsWith(".")) return false;
+  const normalized = posix.normalize(posix.join(posix.dirname(relPath), spec));
+  return /^modules\/[^/]+(?:\/index(?:\.[jt]s)?)?$/.test(normalized);
+}
+
+function checkClientImportRef(ctx: TsFileContext, ref: TsImportRef): void {
+  const { spec, typeOnly } = ref;
+  const { relPath, isClientFile, issues } = ctx;
+  if (!isClientFile || typeOnly) return;
+  if (/(?:\/application\/|\/infrastructure\/)/.test(spec)) {
+    issues.push(
+      `${relPath}: client/UI layer must not import application or infrastructure (${spec})`,
+    );
+  }
+  if (/(?:shared\/config\/env|\$env\/(?:static|dynamic)\/private)/.test(spec)) {
+    issues.push(`${relPath}: client/UI file must not import private env module (${spec})`);
+  }
+  if (/^\$modules\/[^/'"]+$/.test(spec)) {
+    issues.push(
+      `${relPath}: client/UI file must import from '${spec}/client', not server barrel '${spec}'`,
+    );
+  }
+  if (isRelativeModuleServerBarrel(relPath, spec)) {
+    issues.push(
+      `${relPath}: client/UI file must import from '$modules/<domain>/client', not relative server barrel (${spec})`,
+    );
+  }
+}
+
+const ALLOWED_MODULE_ROOT_ENTRIES = new Set([
+  "index.ts",
+  "client.ts",
+  "schema.ts",
+  "service.ts",
+  "repository.ts",
+  "contracts",
+  "domain",
+  "application",
+  "infrastructure",
+  "ui",
+  "tests",
+]);
+const ALLOWED_DOMAIN_PACKAGES = new Set(["zod", "node:crypto"]);
+const CACHE_CLIENT_RE = /^(?:ioredis|redis|valkey|@valkey\/|memjs)/;
+const DB_CLIENT_RE = /^(?:drizzle-orm|postgres|pg|mysql2|mongodb|bun:sqlite)(?:\/|$)/;
+
+function checkModuleTopology(relPath: string, ownerModule: string | null, issues: string[]): void {
+  if (!ownerModule) return;
+  const rest = relPath.slice(`modules/${ownerModule}/`.length);
+  const firstSegment = rest.split("/")[0] ?? "";
+  if (firstSegment && !ALLOWED_MODULE_ROOT_ENTRIES.has(firstSegment)) {
+    issues.push(
+      `${relPath}: unmapped module path '${firstSegment}' (place inside contracts/, domain/, application/, infrastructure/, ui/, tests/, or canonical root facade/compact files)`,
+    );
+  }
+}
+
+function isAllowedRelativeDomainImport(
+  relPath: string,
+  ownerModule: string,
+  spec: string,
+  typeOnly: boolean,
+): boolean {
+  const normalized = posix.normalize(posix.join(posix.dirname(relPath), spec));
+  const sameMod = normalized.startsWith(`modules/${ownerModule}/`);
+  const isForbiddenSibling =
+    sameMod &&
+    /\/(?:application|infrastructure|ui|schema|service|repository)(?:\/|$|\.)/.test(normalized);
+  if (isForbiddenSibling) return false;
+  if (sameMod) return true;
+  return (
+    normalized.includes("shared/errors") || (typeOnly && normalized.includes("shared/auth/context"))
+  );
+}
+
+function checkDomainImportPurity(ctx: TsFileContext, ref: TsImportRef): void {
+  const { spec, typeOnly } = ref;
+  const { relPath, ownerModule, issues } = ctx;
+  if (!ownerModule || !relPath.startsWith(`modules/${ownerModule}/domain/`)) return;
+
+  if (spec.startsWith(".")) {
+    if (!isAllowedRelativeDomainImport(relPath, ownerModule, spec, typeOnly)) {
+      issues.push(
+        `${relPath}: domain layer must not import infrastructure/ORM/src/framework (${spec})`,
+      );
+    }
+    return;
+  }
+
+  const isAllowedAlias =
+    spec.startsWith("$shared/errors") || (typeOnly && spec.startsWith("$shared/auth/context"));
+  const pkgRoot = spec.startsWith("@")
+    ? spec.split("/").slice(0, 2).join("/")
+    : (spec.split("/")[0] ?? spec);
+  if (!isAllowedAlias && !ALLOWED_DOMAIN_PACKAGES.has(pkgRoot)) {
+    issues.push(
+      `${relPath}: domain layer must not import infrastructure/ORM/src/framework (${spec})`,
+    );
+  }
+}
+
+function checkLayerDiAndPurity(ctx: TsFileContext, ref: TsImportRef): void {
+  const { spec, typeOnly } = ref;
+  const { relPath, ownerModule, issues } = ctx;
+  if (!typeOnly && !relPath.startsWith("shared/cache/") && CACHE_CLIENT_RE.test(spec)) {
+    issues.push(
+      `${relPath}: cache client must be isolated inside shared/cache/ behind CachePort (${spec})`,
+    );
+  }
+  if (!ownerModule) return;
+  if (
+    !typeOnly &&
+    relPath.startsWith(`modules/${ownerModule}/application/`) &&
+    (DB_CLIENT_RE.test(spec) || /shared\/database\/client/.test(spec))
+  ) {
+    issues.push(
+      `${relPath}: application layer must not import ORM/DB client directly (inject repository interface via DI) (${spec})`,
+    );
+  }
+  if (
+    relPath.startsWith(`modules/${ownerModule}/contracts/`) &&
+    /(?:\/(?:domain|application|infrastructure|ui)\/|drizzle-orm|shared\/database)/.test(spec)
+  ) {
+    issues.push(
+      `${relPath}: contracts layer must stay pure and not import implementation layers (${spec})`,
+    );
+  }
+  const isFacade =
+    relPath === `modules/${ownerModule}/index.ts` || relPath === `modules/${ownerModule}/client.ts`;
+  if (isFacade && /^drizzle-orm(?:\/|$)/.test(spec)) {
+    issues.push(
+      `${relPath}: public module facade must not import or leak ORM types/instances directly (${spec})`,
+    );
+  }
+}
+
 function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
   const { spec, typeOnly } = ref;
-  const { relPath, ownerModule, isClientFile, graph, issues } = ctx;
+  const { relPath, ownerModule, graph, issues } = ctx;
   const deepMatch = spec.match(
     /(?:\$?modules|\.\.)\/([^/]+)\/(domain|application|infrastructure|schema|service)(?:\/|$|\.)/,
   );
@@ -72,9 +218,17 @@ function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
       `${relPath}: forbidden deep import into module '${deepMatch[1]}/${deepMatch[2]}' (${spec})`,
     );
   }
-  const targetModMatch = spec.match(/(?:\$modules|\.\.\/\.\.)\/([^/'"]+)/);
-  if (ownerModule && targetModMatch?.[1] && targetModMatch[1] !== ownerModule) {
-    graph.get(ownerModule)?.add(targetModMatch[1]);
+  const targetMod = resolveTsModuleTarget(relPath, spec);
+  if (ownerModule && targetMod && targetMod !== ownerModule) {
+    graph.get(ownerModule)?.add(targetMod);
+  }
+  if (
+    (relPath.startsWith("shared/") || relPath.startsWith("frontend/src/shared/")) &&
+    targetMod !== null
+  ) {
+    issues.push(
+      `${relPath}: shared layer must not import business module '${targetMod}' (${spec})`,
+    );
   }
   if (
     (relPath.startsWith("src/") || relPath.startsWith("frontend/src/")) &&
@@ -83,32 +237,9 @@ function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
     issues.push(`${relPath}: forbidden ORM import in src/ delivery layer (${spec})`);
   }
   checkAiSdkImport(ctx, spec, typeOnly);
-  if (
-    ownerModule &&
-    relPath.startsWith(`modules/${ownerModule}/domain/`) &&
-    /(?:infrastructure|drizzle-orm|\$src|src\/|\$app\/|\$env\/)/.test(spec)
-  ) {
-    issues.push(
-      `${relPath}: domain layer must not import infrastructure/ORM/src/framework (${spec})`,
-    );
-  }
-  if (isClientFile && !typeOnly && /(?:\/application\/|\/infrastructure\/)/.test(spec)) {
-    issues.push(
-      `${relPath}: client/UI layer must not import application or infrastructure (${spec})`,
-    );
-  }
-  if (
-    isClientFile &&
-    !typeOnly &&
-    /(?:shared\/config\/env|\$env\/(?:static|dynamic)\/private)/.test(spec)
-  ) {
-    issues.push(`${relPath}: client/UI file must not import private env module (${spec})`);
-  }
-  if (isClientFile && !typeOnly && /^\$modules\/[^/'"]+$/.test(spec)) {
-    issues.push(
-      `${relPath}: client/UI file must import from '${spec}/client', not server barrel '${spec}'`,
-    );
-  }
+  checkDomainImportPurity(ctx, ref);
+  checkLayerDiAndPurity(ctx, ref);
+  checkClientImportRef(ctx, ref);
 }
 
 function checkAuthAndEnv(ctx: TsFileContext): void {
@@ -122,6 +253,15 @@ function checkAuthAndEnv(ctx: TsFileContext): void {
     /\b(?:process\.env|Bun\.env|import\.meta\.env)\b/.test(content)
   ) {
     issues.push(`${relPath}: domain layer must not access process.env/Bun.env directly`);
+  }
+  if (
+    ownerModule &&
+    relPath.startsWith(`modules/${ownerModule}/domain/`) &&
+    /\b(?:fetch\s*\(|Bun\.sql\b)/.test(
+      content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, ""),
+    )
+  ) {
+    issues.push(`${relPath}: domain layer must not perform direct I/O (fetch/Bun.sql)`);
   }
   if (
     !relPath.startsWith("shared/logger/") &&
@@ -213,6 +353,7 @@ async function auditSingleTsFile(params: {
   } else {
     for (const ref of extractTsImportRefs(content)) checkImportRef(ctx, ref);
   }
+  checkModuleTopology(relPath, ownerModule, issues);
   checkAuthAndEnv(ctx);
   checkWebAndCache(ctx);
   checkDebtRules(ctx);
@@ -221,6 +362,7 @@ async function auditSingleTsFile(params: {
   checkRepositoryHygiene(ctx);
   checkWebhookSecurity(ctx);
   checkEndpointAuthzAndInput(ctx);
+  checkEndpointErrorWrappers(ctx);
   checkStrictSchemaValidation(ctx);
   checkClientBusinessLogic(ctx);
   checkI18nHygiene(ctx);
@@ -245,6 +387,21 @@ async function checkPublicEnvExampleSecrets(targetRoot: string, issues: string[]
   }
 }
 
+async function collectModuleGraphEdges(
+  targetRoot: string,
+  relPath: string,
+  graph: Map<string, Set<string>>,
+): Promise<void> {
+  const ownerModule = relPath.match(/^modules\/([^/]+)\//)?.[1] ?? null;
+  if (!ownerModule) return;
+  if (!graph.has(ownerModule)) graph.set(ownerModule, new Set());
+  const content = await Bun.file(join(targetRoot, relPath)).text();
+  for (const ref of extractTsImportRefs(content)) {
+    const targetMod = resolveTsModuleTarget(relPath, ref.spec);
+    if (targetMod && targetMod !== ownerModule) graph.get(ownerModule)?.add(targetMod);
+  }
+}
+
 export async function scanTypeScriptBoundaries(params: {
   targetRoot: string;
   changedFiles?: Set<string>;
@@ -264,7 +421,12 @@ export async function scanTypeScriptBoundaries(params: {
   for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, params.targetRoot)) {
       if (relPath.endsWith(".test.ts") || relPath.endsWith(".spec.ts")) continue;
-      if (params.changedFiles && !params.changedFiles.has(relPath)) continue;
+      if (params.changedFiles && !params.changedFiles.has(relPath)) {
+        if (relPath.startsWith("modules/")) {
+          await collectModuleGraphEdges(params.targetRoot, relPath, params.graph);
+        }
+        continue;
+      }
       scanned += 1;
       await auditSingleTsFile({ ...params, i18nEnabled: Boolean(params.i18nEnabled), relPath });
     }

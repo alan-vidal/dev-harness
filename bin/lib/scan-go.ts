@@ -11,7 +11,10 @@ interface GoFileContext {
 }
 
 const GO_DOMAIN_FORBIDDEN_IMPORTS =
-  /(?:\/infrastructure(?:\/|$)|internal\/transport|github\.com\/jackc\/pgx|^database\/sql$|^net\/http$|github\.com\/go-chi\/chi|connectrpc\.com\/connect|github\.com\/valkey-io\/valkey-go|github\.com\/redis\/go-redis)/;
+  /(?:\/(?:application|infrastructure)(?:\/|$)|internal\/transport|github\.com\/jackc\/pgx|^database\/sql$|^net\/http$|github\.com\/go-chi\/chi|connectrpc\.com\/connect|github\.com\/valkey-io\/valkey-go|github\.com\/redis\/go-redis)/;
+const GO_DB_DRIVER_IMPORTS = /(?:github\.com\/jackc\/pgx|^database\/sql$)/;
+const GO_CACHE_CLIENT_IMPORTS =
+  /(?:github\.com\/valkey-io\/valkey-go|github\.com\/redis\/go-redis)/;
 const GO_AI_SDK_IMPORTS =
   /(?:google\.golang\.org\/genai|github\.com\/openai\/openai-go|github\.com\/anthropics\/anthropic-sdk-go)/;
 
@@ -29,6 +32,32 @@ export function extractGoImports(source: string): string[] {
   return imports;
 }
 
+function checkGoLayerImports(ctx: GoFileContext, spec: string): void {
+  const { relPath, ownerModule, issues } = ctx;
+  if (!relPath.startsWith("internal/shared/cache/") && GO_CACHE_CLIENT_IMPORTS.test(spec)) {
+    issues.push(
+      `${relPath}: cache client must be isolated inside internal/shared/cache/ (${spec})`,
+    );
+  }
+  if (!ownerModule) return;
+  if (
+    relPath.startsWith(`internal/modules/${ownerModule}/application/`) &&
+    GO_DB_DRIVER_IMPORTS.test(spec)
+  ) {
+    issues.push(
+      `${relPath}: Go application layer must not import DB drivers directly; inject repository interface (${spec})`,
+    );
+  }
+  if (
+    relPath.startsWith(`internal/modules/${ownerModule}/domain/`) &&
+    GO_DOMAIN_FORBIDDEN_IMPORTS.test(spec)
+  ) {
+    issues.push(
+      `${relPath}: Go domain layer must not import infrastructure/DB/transport (${spec})`,
+    );
+  }
+}
+
 function checkGoImportSpec(ctx: GoFileContext, spec: string): void {
   const { relPath, ownerModule, graphKey, graph, issues } = ctx;
   const deepMatch = spec.match(
@@ -43,6 +72,11 @@ function checkGoImportSpec(ctx: GoFileContext, spec: string): void {
   if (graphKey && targetModMatch?.[1] && targetModMatch[1] !== ownerModule) {
     graph.get(graphKey)?.add(`go:${targetModMatch[1]}`);
   }
+  if (relPath.startsWith("internal/shared/") && targetModMatch?.[1]) {
+    issues.push(
+      `${relPath}: internal/shared/ must not import business module '${targetModMatch[1]}' (${spec})`,
+    );
+  }
   if (
     relPath.startsWith("internal/transport/") &&
     /(?:github\.com\/jackc\/pgx|^database\/sql$)/.test(spec)
@@ -56,25 +90,19 @@ function checkGoImportSpec(ctx: GoFileContext, spec: string): void {
   ) {
     issues.push(`${relPath}: forbidden Go LLM SDK import outside internal/modules/ai/ (${spec})`);
   }
-  if (
-    ownerModule &&
-    relPath.startsWith(`internal/modules/${ownerModule}/domain/`) &&
-    GO_DOMAIN_FORBIDDEN_IMPORTS.test(spec)
-  ) {
-    issues.push(
-      `${relPath}: Go domain layer must not import infrastructure/DB/transport (${spec})`,
-    );
-  }
+  checkGoLayerImports(ctx, spec);
 }
 
 function checkGoHygiene(ctx: GoFileContext, content: string): void {
   const { relPath, ownerModule, issues } = ctx;
   const lines = content.replace(/\r\n/g, "\n").split("\n");
-  if (
-    ownerModule &&
-    relPath.startsWith(`internal/modules/${ownerModule}/application/`) &&
-    lines.length > HARD_SERVICE_MAX_LOC
-  ) {
+  const isGoModuleLogic =
+    ownerModule !== null &&
+    !relPath.endsWith(".sql.go") &&
+    (relPath.startsWith(`internal/modules/${ownerModule}/application/`) ||
+      relPath.startsWith(`internal/modules/${ownerModule}/domain/`) ||
+      relPath.startsWith(`internal/modules/${ownerModule}/infrastructure/`));
+  if (isGoModuleLogic && lines.length > HARD_SERVICE_MAX_LOC) {
     issues.push(
       `${relPath}: ${lines.length} LOC exceeds hard service ceiling (${HARD_SERVICE_MAX_LOC} LOC)`,
     );
@@ -135,6 +163,25 @@ function checkGoTransportAuthzAndWebhooks(
   }
 }
 
+function checkGoCrossSchemaSql(
+  relPath: string,
+  content: string,
+  ownerModule: string,
+  issues: string[],
+): void {
+  const re =
+    /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|FROM|JOIN)\s+["']?schema_([a-z0-9_]+)\.([a-z0-9_]+)/gi;
+  for (const match of content.matchAll(re)) {
+    const targetSchema = match[1]?.toLowerCase();
+    const targetTable = match[2]?.toLowerCase();
+    if (!targetSchema || !targetTable || targetSchema === ownerModule.toLowerCase()) continue;
+    if (targetSchema === "core" && targetTable === "audit_logs") continue;
+    issues.push(
+      `${relPath}: forbidden cross-module SQL access to 'schema_${targetSchema}.${targetTable}' from Go module '${ownerModule}'`,
+    );
+  }
+}
+
 async function auditSingleGoFile(params: {
   targetRoot: string;
   relPath: string;
@@ -148,6 +195,10 @@ async function auditSingleGoFile(params: {
   if (graphKey && !graph.has(graphKey)) graph.set(graphKey, new Set());
   const ctx: GoFileContext = { relPath, ownerModule, graphKey, graph, issues };
   for (const spec of extractGoImports(content)) checkGoImportSpec(ctx, spec);
+
+  if (ownerModule && relPath.startsWith(`internal/modules/${ownerModule}/infrastructure/`)) {
+    checkGoCrossSchemaSql(relPath, content, ownerModule, issues);
+  }
 
   if (
     ownerModule &&
@@ -175,6 +226,42 @@ async function auditSingleGoFile(params: {
   checkGoHygiene(ctx, content);
 }
 
+async function collectGoModuleGraphEdges(
+  targetRoot: string,
+  relPath: string,
+  graph: Map<string, Set<string>>,
+): Promise<void> {
+  const ownerModule = relPath.match(/^internal\/modules\/([^/]+)\//)?.[1] ?? null;
+  if (!ownerModule) return;
+  const graphKey = `go:${ownerModule}`;
+  if (!graph.has(graphKey)) graph.set(graphKey, new Set());
+  const content = await Bun.file(join(targetRoot, relPath)).text();
+  for (const spec of extractGoImports(content)) {
+    const targetMod = spec.match(/internal\/modules\/([^/]+)(?:\/|$)/)?.[1];
+    if (targetMod && targetMod !== ownerModule) graph.get(graphKey)?.add(`go:${targetMod}`);
+  }
+}
+
+async function scanSqlcQueries(
+  targetRoot: string,
+  changedFiles: Set<string> | undefined,
+  issues: string[],
+): Promise<number> {
+  let scanned = 0;
+  for (const relPath of await listSortedGlob(
+    "internal/modules/*/infrastructure/**/*.sql",
+    targetRoot,
+  )) {
+    if (changedFiles && !changedFiles.has(relPath)) continue;
+    const ownerModule = relPath.match(/^internal\/modules\/([^/]+)\//)?.[1] ?? null;
+    if (!ownerModule) continue;
+    scanned += 1;
+    const content = await Bun.file(join(targetRoot, relPath)).text();
+    checkGoCrossSchemaSql(relPath, content, ownerModule, issues);
+  }
+  return scanned;
+}
+
 export async function scanGoBoundaries(params: {
   targetRoot: string;
   changedFiles?: Set<string>;
@@ -186,10 +273,16 @@ export async function scanGoBoundaries(params: {
   for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, params.targetRoot)) {
       if (relPath.endsWith("_test.go")) continue;
-      if (params.changedFiles && !params.changedFiles.has(relPath)) continue;
+      if (params.changedFiles && !params.changedFiles.has(relPath)) {
+        if (relPath.startsWith("internal/modules/")) {
+          await collectGoModuleGraphEdges(params.targetRoot, relPath, params.graph);
+        }
+        continue;
+      }
       scanned += 1;
       await auditSingleGoFile({ ...params, relPath });
     }
   }
+  scanned += await scanSqlcQueries(params.targetRoot, params.changedFiles, params.issues);
   return scanned;
 }

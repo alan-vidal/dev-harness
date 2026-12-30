@@ -1,6 +1,6 @@
 import type { DatabaseEngine } from "./frontmatter.ts";
 import { scanGoBoundaries } from "./scan-go.ts";
-import { scanSecretsInFiles, scanSqlMigrations } from "./scan-sql-secrets.ts";
+import { listSortedGlob, scanSecretsInFiles, scanSqlMigrations } from "./scan-sql-secrets.ts";
 import { scanTypeScriptBoundaries } from "./scan-ts.ts";
 import { checkPackageScriptsSafety } from "./supply-chain.ts";
 
@@ -55,6 +55,26 @@ export function detectModuleCycles(graph: Map<string, Set<string>>): string[] {
   return cycles;
 }
 
+async function warnMissingModuleUnitTests(targetRoot: string, warnings: string[]): Promise<void> {
+  const unitSlugs = new Set<string>();
+  for (const rel of await listSortedGlob("modules/*/tests/unit/*.{ts,js}", targetRoot)) {
+    const slug = rel.split("/")[1];
+    if (slug) unitSlugs.add(slug);
+  }
+  const structuredSlugs = new Set<string>();
+  for (const rel of await listSortedGlob("modules/*/{domain,application}/**/*.ts", targetRoot)) {
+    const slug = rel.split("/")[1];
+    if (slug) structuredSlugs.add(slug);
+  }
+  for (const slug of [...structuredSlugs].sort()) {
+    if (!unitSlugs.has(slug)) {
+      warnings.push(
+        `modules/${slug}/: structured module missing unit tests under modules/${slug}/tests/unit/`,
+      );
+    }
+  }
+}
+
 export async function checkArchitectureBoundaries(
   targetRoot: string,
   options: ArchScanOptions = {},
@@ -87,10 +107,13 @@ export async function checkArchitectureBoundaries(
   const sqlCount = await scanSqlMigrations({
     targetRoot,
     issues: securityIssues,
+    archIssues: issues,
+    warnings,
     changedFiles: options.changedFiles,
     databaseEngine: options.databaseEngine,
     multitenancy: Boolean(options.multitenancy),
   });
+  if (!options.changedFiles) await warnMissingModuleUnitTests(targetRoot, warnings);
   await scanSecretsInFiles({
     targetRoot,
     patterns: SECRET_SCAN_PATTERNS,
@@ -100,6 +123,13 @@ export async function checkArchitectureBoundaries(
   securityIssues.push(...(await checkPackageScriptsSafety(targetRoot)));
   issues.push(...securityIssues);
   issues.push(...detectModuleCycles(graph));
+  for (const [mod, deps] of [...graph.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (deps.size >= 6) {
+      warnings.push(
+        `Module '${mod}' depends on ${deps.size} other modules (high fan-out; consider orchestrating via workflows/events)`,
+      );
+    }
+  }
 
   return { issues, securityIssues, warnings, scannedFiles: tsCount + goCount + sqlCount };
 }

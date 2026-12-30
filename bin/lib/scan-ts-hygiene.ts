@@ -1,5 +1,6 @@
 import {
   COMPACT_SERVICE_MAX_LOC,
+  HARD_COMPACT_SERVICE_MAX_LOC,
   HARD_SERVICE_MAX_LOC,
   HARD_SHARED_MAX_LOC,
   HARD_SVELTE_MAX_LOC,
@@ -128,29 +129,38 @@ function checkCeiling(params: {
 
 export function checkLocCeilings(ctx: TsFileContext): void {
   const { relPath, lineCount, ownerModule, issues, warnings } = ctx;
-  const isAppService =
+  const isModuleLogic =
     ownerModule !== null &&
-    relPath.startsWith(`modules/${ownerModule}/application/`) &&
-    relPath.endsWith(".ts");
-  if (isAppService) {
+    relPath.endsWith(".ts") &&
+    (relPath.startsWith(`modules/${ownerModule}/application/`) ||
+      relPath.startsWith(`modules/${ownerModule}/domain/`) ||
+      relPath.startsWith(`modules/${ownerModule}/infrastructure/`));
+  if (isModuleLogic) {
+    const kind = relPath.includes("/domain/")
+      ? "domain"
+      : relPath.includes("/infrastructure/")
+        ? "infrastructure"
+        : "service";
     checkCeiling({
       relPath,
       lineCount,
       soft: SERVICE_MAX_LOC,
       hard: HARD_SERVICE_MAX_LOC,
-      kind: "service",
+      kind,
       issues,
       warnings,
     });
   }
-  if (
-    ownerModule &&
-    relPath === `modules/${ownerModule}/service.ts` &&
-    lineCount > COMPACT_SERVICE_MAX_LOC
-  ) {
-    warnings.push(
-      `${relPath}: ${lineCount} LOC exceeds compact module ceiling (${COMPACT_SERVICE_MAX_LOC} LOC)`,
-    );
+  if (ownerModule && relPath === `modules/${ownerModule}/service.ts`) {
+    checkCeiling({
+      relPath,
+      lineCount,
+      soft: COMPACT_SERVICE_MAX_LOC,
+      hard: HARD_COMPACT_SERVICE_MAX_LOC,
+      kind: "compact module",
+      issues,
+      warnings,
+    });
   }
   if (relPath.endsWith(".svelte")) {
     checkCeiling({
@@ -170,6 +180,25 @@ export function checkLocCeilings(ctx: TsFileContext): void {
   }
 }
 
+function checkSchemaOwnership(ctx: TsFileContext, definesRealTable: boolean): void {
+  const { relPath, content, ownerModule, issues, warnings } = ctx;
+  if (!ownerModule) return;
+  const declaredSchemas = [...content.matchAll(/\bpgSchema\s*\(\s*["']([^"']+)["']\s*\)/g)];
+  for (const match of declaredSchemas) {
+    const declared = match[1];
+    if (declared && declared !== `schema_${ownerModule}`) {
+      issues.push(
+        `${relPath}: schema '${declared}' does not match owning module 'schema_${ownerModule}'`,
+      );
+    }
+  }
+  if (definesRealTable && /\bpgTable\s*\(/.test(content) && declaredSchemas.length === 0) {
+    warnings.push(
+      `${relPath}: table uses pgTable() without exclusive pgSchema("schema_${ownerModule}")`,
+    );
+  }
+}
+
 export function checkSchemaHygiene(ctx: TsFileContext): void {
   const { relPath, content, ownerModule, multitenancy, issues, warnings } = ctx;
   const isSchema =
@@ -184,6 +213,7 @@ export function checkSchemaHygiene(ctx: TsFileContext): void {
     issues.push(`${relPath}: multi-tenant project requires 'tenant_id' column in module schema`);
   }
   const definesRealTable = /\b(?:pgTable|mysqlTable|sqliteTable)\s*\(/.test(content);
+  checkSchemaOwnership(ctx, definesRealTable);
   if (!definesRealTable) return;
   if (!/\b(?:deleted_at|is_active)\b/.test(content)) {
     issues.push(
@@ -202,6 +232,26 @@ export function checkSchemaHygiene(ctx: TsFileContext): void {
   }
 }
 
+function checkCrossSchemaSqlAccess(
+  relPath: string,
+  content: string,
+  ownerModule: string,
+  issues: string[],
+): void {
+  const stripped = stripTsComments(content);
+  const re =
+    /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|FROM|JOIN)\s+["']?schema_([a-z0-9_]+)\.([a-z0-9_]+)/gi;
+  for (const match of stripped.matchAll(re)) {
+    const targetSchema = match[1]?.toLowerCase();
+    const targetTable = match[2]?.toLowerCase();
+    if (!targetSchema || !targetTable || targetSchema === ownerModule.toLowerCase()) continue;
+    if (targetSchema === "core" && targetTable === "audit_logs") continue;
+    issues.push(
+      `${relPath}: forbidden cross-module SQL access to 'schema_${targetSchema}.${targetTable}' from module '${ownerModule}' (use module facade or approved read-only view)`,
+    );
+  }
+}
+
 export function checkRepositoryHygiene(ctx: TsFileContext): void {
   const { relPath, content, ownerModule, multitenancy, issues } = ctx;
   const isRepo =
@@ -210,6 +260,8 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
       relPath === `modules/${ownerModule}/repository.ts` ||
       relPath === `modules/${ownerModule}/service.ts`);
   if (!isRepo) return;
+
+  checkCrossSchemaSqlAccess(relPath, content, ownerModule, issues);
 
   const hasDbQuery =
     /\b(?:SELECT|UPDATE|DELETE)\b[\s\S]{0,200}\bFROM\b/i.test(content) ||
@@ -304,6 +356,22 @@ export function checkStrictSchemaValidation(ctx: TsFileContext): void {
       );
       return;
     }
+  }
+}
+
+export function checkEndpointErrorWrappers(ctx: TsFileContext): void {
+  const { relPath, content, warnings } = ctx;
+  const isServerEndpoint = /^(?:frontend\/)?src\/routes\/.+\/\+server\.ts$/.test(relPath);
+  const isPageAction =
+    /^(?:frontend\/)?src\/routes\/.+\/\+page\.server\.ts$/.test(relPath) &&
+    /\bexport\s+const\s+actions\b/.test(content);
+  if (!isServerEndpoint && !isPageAction) return;
+  if (/\/(?:healthz|api\/webhooks)\//.test(relPath)) return;
+  const stripped = stripTsComments(content);
+  if (!/\b(?:runApiHandler|runAction|guarded|AppError)\b/.test(stripped)) {
+    warnings.push(
+      `${relPath}: endpoint/action does not reference runApiHandler/runAction/guarded/AppError (centralize error translation)`,
+    );
   }
 }
 

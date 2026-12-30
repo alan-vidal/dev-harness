@@ -277,6 +277,7 @@ export const COLD_START_MAX_TOKENS = 2000;
 export const SERVICE_MAX_LOC = 500;
 export const HARD_SERVICE_MAX_LOC = 650;
 export const COMPACT_SERVICE_MAX_LOC = 250;
+export const HARD_COMPACT_SERVICE_MAX_LOC = 350;
 export const SVELTE_MAX_LOC = 400;
 export const HARD_SVELTE_MAX_LOC = 500;
 export const HARD_SHARED_MAX_LOC = 300;

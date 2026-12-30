@@ -119,12 +119,82 @@ export function checkPostgresRlsAndIndexes(sqlText: string, multitenancy: boolea
   return findings;
 }
 
+function extractSchemaPrefix(rawName: string): string | null {
+  return rawName.match(/^schema_([a-z0-9_]+)\./i)?.[1]?.toLowerCase() ?? null;
+}
+
+function checkTableOwnershipAndPk(
+  table: { name: string; body: string },
+  sqlText: string,
+  findings: string[],
+): void {
+  const ownerSchema = extractSchemaPrefix(table.name);
+  if (ownerSchema) {
+    for (const ref of table.body.matchAll(/\bREFERENCES\s+["']?schema_([a-z0-9_]+)\./gi)) {
+      const refSchema = ref[1]?.toLowerCase();
+      if (refSchema && refSchema !== ownerSchema) {
+        findings.push(
+          `cross-module FOREIGN KEY from 'schema_${ownerSchema}' to 'schema_${refSchema}' (reference foreign entities as scalar IDs)`,
+        );
+      }
+    }
+  }
+  const shortName = table.name.split(".").pop() ?? table.name;
+  const escapedShort = shortName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const hasAlterPk = new RegExp(`ALTER\\s+TABLE[^;]*${escapedShort}[^;]*PRIMARY\\s+KEY`, "i").test(
+    sqlText,
+  );
+  if (!/\bPRIMARY\s+KEY\b/i.test(table.body) && !hasAlterPk) {
+    findings.push(`table '${table.name}' missing PRIMARY KEY constraint`);
+  }
+}
+
+export function checkSqlDataOwnershipAndIntegrity(sqlText: string): string[] {
+  const findings: string[] = [];
+  for (const table of extractSqlTableBlocks(sqlText)) {
+    checkTableOwnershipAndPk(table, sqlText, findings);
+  }
+  const alterFkRe =
+    /\bALTER\s+TABLE\s+(?:ONLY\s+)?["']?schema_([a-z0-9_]+)\.[^;]*?\bREFERENCES\s+["']?schema_([a-z0-9_]+)\./gi;
+  for (const match of sqlText.matchAll(alterFkRe)) {
+    const owner = match[1]?.toLowerCase();
+    const target = match[2]?.toLowerCase();
+    if (owner && target && owner !== target) {
+      findings.push(
+        `cross-module FOREIGN KEY from 'schema_${owner}' to 'schema_${target}' (reference foreign entities as scalar IDs)`,
+      );
+    }
+  }
+  return findings;
+}
+
+async function checkPgErrorConstraintSync(
+  targetRoot: string,
+  allMigrationSql: string,
+  warnings: string[],
+): Promise<void> {
+  const pgErrFile = Bun.file(join(targetRoot, "shared/errors/pg-error.ts"));
+  if (!allMigrationSql || !(await pgErrFile.exists())) return;
+  const pgErrText = await pgErrFile.text();
+  const seen = new Set<string>();
+  const constraintRe = /\bCONSTRAINT\s+["']?([a-z0-9_]+)["']?\s+(?:UNIQUE|CHECK|EXCLUDE)\b/gi;
+  for (const match of allMigrationSql.matchAll(constraintRe)) {
+    const name = match[1];
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    if (!pgErrText.includes(name)) {
+      warnings.push(`DB constraint '${name}' is not registered in shared/errors/pg-error.ts`);
+    }
+  }
+}
+
 function auditSingleMigrationText(params: {
   relPath: string;
   text: string;
   databaseEngine: DatabaseEngine;
   multitenancy: boolean;
   issues: string[];
+  archIssues?: string[];
 }): void {
   for (const finding of detectUnsafeSqlInText(params.text, params.databaseEngine)) {
     params.issues.push(`${params.relPath}: unsafe non-zero-downtime migration: ${finding}`);
@@ -133,11 +203,18 @@ function auditSingleMigrationText(params: {
   for (const rlsFinding of checkPostgresRlsAndIndexes(params.text, params.multitenancy)) {
     params.issues.push(`${params.relPath}: ${rlsFinding}`);
   }
+  if (params.archIssues) {
+    for (const archFinding of checkSqlDataOwnershipAndIntegrity(params.text)) {
+      params.archIssues.push(`${params.relPath}: ${archFinding}`);
+    }
+  }
 }
 
 export async function scanSqlMigrations(params: {
   targetRoot: string;
   issues: string[];
+  archIssues?: string[];
+  warnings?: string[];
   changedFiles?: Set<string>;
   databaseEngine?: DatabaseEngine;
   multitenancy?: boolean;
@@ -145,6 +222,8 @@ export async function scanSqlMigrations(params: {
   const {
     targetRoot,
     issues,
+    archIssues,
+    warnings,
     changedFiles,
     databaseEngine = "postgresql",
     multitenancy = false,
@@ -155,13 +234,18 @@ export async function scanSqlMigrations(params: {
       ? ["shared/database/migrations/**/*.{ts,js}", "migrations/**/*.{ts,js}"]
       : SQL_MIGRATION_GLOBS;
   const seen = new Set<string>();
+  const sqlChunks: string[] = [];
   for (const pattern of patterns) {
     for (const relPath of await listSortedGlob(pattern, targetRoot)) {
       if (seen.has(relPath) || (changedFiles && !changedFiles.has(relPath))) continue;
       seen.add(relPath);
       const text = await Bun.file(join(targetRoot, relPath)).text();
-      auditSingleMigrationText({ relPath, text, databaseEngine, multitenancy, issues });
+      if (databaseEngine === "postgresql") sqlChunks.push(text);
+      auditSingleMigrationText({ relPath, text, databaseEngine, multitenancy, issues, archIssues });
     }
+  }
+  if (databaseEngine === "postgresql" && warnings) {
+    await checkPgErrorConstraintSync(targetRoot, sqlChunks.join("\n"), warnings);
   }
   return seen.size;
 }
@@ -228,6 +312,8 @@ export async function checkGoGate2BFoundations(targetRoot: string): Promise<stri
     "internal/shared/auth/context.go",
     "internal/shared/observability/telemetry.go",
     "internal/transport/middleware/security.go",
+    "internal/shared/http/resilience.go",
+    "internal/shared/http/server.go",
     ".golangci.yml",
   ];
   for (const rel of required) {
@@ -292,6 +378,9 @@ export async function checkGate2BFoundations(targetRoot: string): Promise<string
     "shared/errors/pg-error.ts",
     "shared/errors/wrappers.ts",
     "shared/auth/context.ts",
+    "shared/http/resilience.ts",
+    "shared/http/shutdown.ts",
+    "src/routes/healthz/+server.ts",
   ];
   for (const rel of required) {
     if (!(await Bun.file(join(targetRoot, rel)).exists())) {
