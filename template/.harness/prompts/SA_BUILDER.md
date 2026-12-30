@@ -126,6 +126,6 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
 
 - [ ] **Tasks Converged:** `./docs/specs/{{MODULE}}.tasks.md` has all checkboxes complete and `status: "converged"`.
 - [ ] **Errors & Audit:** `AppError` hierarchy used, new DB constraints mapped in `shared/errors/pg-error.ts`, mutations wrapped in `guarded()` + logged to `schema_core.audit_logs`, Form Actions in `runAction()`, APIs in `runApiHandler()`, zero `console.*`.
-- [ ] **Security & Validation:** `requirePermission` enforced in `application/` (zero hardcoded `roles.includes`); Zod schemas apply `.trim()` before format/length checks; zero hardcoded secret fallbacks.
+- [ ] **Security & Validation:** `requirePermission` enforced in `application/` and handlers (zero hardcoded `roles.includes`); Zod `z.strictObject()` / `.strict()` (`.trim()` before format checks); server-only pricing/paywalls; zero `PUBLIC_*` secrets, client `localStorage` tokens, base64 DB blobs, or unclosed WebSockets.
 - [ ] **Tests Included:** Deterministic unit tests for `domain/` (>= 90% coverage) + `application/` (fake repo, zero DB) + integration test for new DB constraints in `db-test`.
 - [ ] **Inner Loop Green:** Active `toolchain_profile` checks, typecheck, `dev-harness check --arch`, `test:unit`, and (if DB changed) `db:migrate` on clean `db-test`.

@@ -46,6 +46,9 @@ jobs:
       - name: Generate CycloneDX SBOM
         run: bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
 
+      - name: Audit dependencies (bun audit)
+        run: bun audit --audit-level=high
+
       - name: Scan Git history for secrets (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:

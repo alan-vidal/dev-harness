@@ -43,7 +43,7 @@ You run **in parallel with `SA_QA`** in a clean context with **zero write permis
 
 1. **Gate & Convergence Evidence:** Confirm `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER` exited `0`, and `./docs/specs/{{MODULE}}.tasks.md` has `status: "converged"` with zero open checkboxes.
 2. **Domain Semantics & Authorization (IDOR / Business Invariants):**
-   - Verify `requirePermission` checks resource **ownership and tenant scope** (preventing IDOR, not merely role/permission presence).
+   - Verify `requirePermission` checks resource **ownership and tenant scope** (preventing IDOR, not merely role/permission presence), inputs use strict schemas blocking mass assignment, and pricing/discounts/quotas/paywalls execute exclusively server-side.
    - Verify business invariants live in `domain/` with zero hidden side effects, and state transitions are atomic and idempotent.
 3. **Database, RLS & Zero-Downtime Migration Semantics:**
    - Confirm no cross-module `JOIN`s or `FOREIGN KEY`s, B-Tree indexes exist on internal FKs, multi-tenant tables enforce real RLS policies, schema changes follow reversible *expand-and-contract* with safe lock impact, functions/triggers declare `SET search_path = ''` (PostgreSQL), and backup/recovery compliance matches `DATABASE_BACKUP.md` for the active `database_engine` (3-role separation `app_rw`/`app_migrator`/`app_backup`, no inline DSN credentials).

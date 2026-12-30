@@ -1,13 +1,29 @@
-# Protect governance contracts, agent rules, auth, migrations, backup scripts, and CI workflows
-# Replace @project-maintainers with your GitHub team or handle
+# Protect governance contracts, agent rules, MCP configs, dependencies, auth, payments, migrations, backup scripts, and CI workflows
+# Replace @project-maintainers with your GitHub team or handle before production cutover
 /AGENTS.md @project-maintainers
+/CLAUDE.md @project-maintainers
+/GEMINI.md @project-maintainers
+/.cursor/ @project-maintainers
+/.windsurfrules @project-maintainers
 /DESIGN.md @project-maintainers
 /.harness/ @project-maintainers
 /.github/ @project-maintainers
 /lefthook.yml @project-maintainers
+/.mcp.json @project-maintainers
+/package.json @project-maintainers
+/bun.lock @project-maintainers
+/frontend/package.json @project-maintainers
+/frontend/bun.lock @project-maintainers
+/go.mod @project-maintainers
+/go.sum @project-maintainers
 /shared/auth/ @project-maintainers
 /shared/database/migrations/ @project-maintainers
 /modules/core/ @project-maintainers
+/modules/payments/ @project-maintainers
+/src/routes/api/webhooks/ @project-maintainers
+/internal/shared/auth/ @project-maintainers
 /internal/modules/core/ @project-maintainers
+/internal/shared/database/migrations/ @project-maintainers
+/internal/transport/middleware/ @project-maintainers
 /migrations/ @project-maintainers
 /scripts/db-backup* @project-maintainers

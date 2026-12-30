@@ -9,10 +9,19 @@ pre-commit:
         const isWin = process.platform === "win32";
         const localBin = join("node_modules", ".bin", isWin ? "dev-harness.cmd" : "dev-harness");
         const cmd = existsSync(localBin)
-          ? [localBin, "check", "--arch", "--changed"]
-          : ["bunx", "github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}", "check", "--arch", "--changed"];
+          ? [localBin, "check", "--arch", "--strict", "--changed"]
+          : ["bunx", "github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}", "check", "--arch", "--strict", "--changed"];
         const proc = Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit" });
         process.exit(proc.exitCode);
+        '
+    linter:
+      run: >
+        bun -e '
+        import { existsSync } from "node:fs";
+        if (existsSync("biome.json")) {
+          const p = Bun.spawnSync(["bunx", "biome", "check", "--staged"], { stdout: "inherit", stderr: "inherit" });
+          process.exit(p.exitCode);
+        }
         '
     gitleaks-staged:
       run: gitleaks protect --staged --redact --exit-code 1
