@@ -5,6 +5,13 @@ All notable changes to `dev-harness` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.2] - 2026-12-29
+
+### Added
+- **Multi-Engine Database Backup & Audit Policy (`--db-policy`, `--prod`, `scaffold --backup`):** Added `template/.harness/contracts/DATABASE_BACKUP.md`, static DB policy scanner (`bin/lib/db-policy.ts`), backup verification & DR drill scaffolder (`bin/lib/scaffold-backup.ts`), `--db postgresql|mysql|sqlite|mongodb|none` option in `init`/`install`, and `.harness/memory/prod-readiness.json` attestation checks (`dev-harness check --db-policy --prod`).
+- **2 New Command-Injection `ast-grep` Rules (`29` total):** Added `no-command-injection.yml` (TypeScript/Bun) and `go-no-shell-exec.yml` (Go), plus DOM XSS (`no-unsafe-dom-html`) and stricter SQL/dynamic-exec rules.
+- **Security Hardening & Gate 2B Production Safeguards:** Added CSRF Origin check, explicit CORS allowlist, production HSTS, SSRF outbound URL guard (`ValidateOutboundURL`), production DB TLS/non-superuser validation in TS/Go `env` scaffolds, recursive PII/credential URI redaction in logger, fail-closed SHA-256 governance lockfile anti-path-traversal, and engine-aware destructive SQL/trigger/`SECURITY DEFINER` checks.
+
 ## [1.5.1] - 2026-12-28
 
 ### Added
