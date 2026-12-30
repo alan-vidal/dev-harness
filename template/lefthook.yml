@@ -17,10 +17,16 @@ pre-commit:
     linter:
       run: >
         bun -e '
-        import { existsSync } from "node:fs";
+        import { existsSync, readFileSync } from "node:fs";
         if (existsSync("biome.json")) {
           const p = Bun.spawnSync(["bunx", "biome", "check", "--staged"], { stdout: "inherit", stderr: "inherit" });
           process.exit(p.exitCode);
+        }
+        if (existsSync("package.json") && readFileSync("package.json", "utf8").includes("\"vite-plus\"")) {
+          const l = Bun.spawnSync(["bunx", "vp", "lint"], { stdout: "inherit", stderr: "inherit" });
+          if (l.exitCode !== 0) process.exit(l.exitCode);
+          const f = Bun.spawnSync(["bunx", "vp", "fmt", "--check"], { stdout: "inherit", stderr: "inherit" });
+          process.exit(f.exitCode);
         }
         '
     gitleaks-staged:

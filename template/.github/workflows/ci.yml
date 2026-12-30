@@ -55,11 +55,32 @@ jobs:
         run: |
           if [ -f biome.json ]; then bunx --no-install biome check . || bunx biome check .; fi
           if [ -f tsconfig.json ]; then bunx --no-install tsc --noEmit || bunx tsc --noEmit; fi
+          if [ -f svelte.config.js ] || [ -f svelte.config.ts ] || ( [ -f package.json ] && grep -q '"svelte-check"' package.json ); then
+            bunx --no-install svelte-check || bunx svelte-check
+          fi
+          if [ -f astro.config.mjs ] || [ -f astro.config.ts ]; then
+            bunx --no-install astro check || bunx astro check
+          fi
           if [ -f frontend/biome.json ]; then (cd frontend && (bunx --no-install biome check . || bunx biome check .)); fi
           if [ -f frontend/tsconfig.json ]; then (cd frontend && (bunx --no-install tsc --noEmit || bunx tsc --noEmit)); fi
+          if [ -f frontend/svelte.config.js ] || [ -f frontend/svelte.config.ts ] || ( [ -f frontend/package.json ] && grep -q '"svelte-check"' frontend/package.json ); then
+            (cd frontend && (bunx --no-install svelte-check || bunx svelte-check))
+          fi
+          if [ -f frontend/astro.config.mjs ] || [ -f frontend/astro.config.ts ]; then
+            (cd frontend && (bunx --no-install astro check || bunx astro check))
+          fi
           if [ -f package.json ] && grep -q '"vite-plus"' package.json; then
             bunx vp lint && bunx vp fmt --check
           fi
+
+      - name: Validate L3 API contracts (OpenAPI / Buf when present)
+        run: |
+          if [ -f buf.yaml ]; then buf lint; fi
+          for spec in openapi.yaml openapi.yml openapi.json; do
+            if [ -f "$spec" ]; then
+              bun -e 'const p = process.argv[1]; const t = await Bun.file(p).text(); if (!t.trim()) process.exit(1); if (p.endsWith(".json")) JSON.parse(t); else if (!/openapi\s*:/i.test(t)) { console.error("Missing openapi version header in " + p); process.exit(1); }' "$spec"
+            fi
+          done
 
       - name: Verify harness architecture, integrity, licenses, MCP, DB policy & AST rules
         run: |
@@ -128,7 +149,7 @@ jobs:
 
   migrations-and-integration:
     name: Ephemeral DB Migrations & AuthZ Integration Tests
-    if: hashFiles('shared/database/migrations/*.sql', 'migrations/*.sql', 'tests/integration/**/*.test.ts') != ''
+    if: hashFiles('shared/database/migrations/*.sql', 'internal/shared/database/migrations/*.sql', 'migrations/*.sql', 'tests/integration/**/*.test.ts', 'modules/*/tests/integration/**/*.test.ts') != ''
     runs-on: ubuntu-latest
     services:
       db-test:
@@ -160,7 +181,7 @@ jobs:
         env:
           PGPASSWORD: ${{ format('ephemeral-ci-{0}', github.run_id) }}
         run: |
-          for f in shared/database/migrations/*.sql migrations/*.sql; do
+          for f in shared/database/migrations/*.sql internal/shared/database/migrations/*.sql migrations/*.sql; do
             [ -f "$f" ] && psql -h 127.0.0.1 -U app_migrator -d app_test -v ON_ERROR_STOP=1 -f "$f"
           done
 
@@ -168,6 +189,7 @@ jobs:
         run: |
           if [ -f package.json ] && grep -q '"test:integration"' package.json; then
             bun run test:integration
-          elif [ -d tests/integration ]; then
-            bun test tests/integration
+          else
+            if [ -d tests/integration ]; then bun test tests/integration; fi
+            if ls modules/*/tests/integration/*.test.ts >/dev/null 2>&1; then bun test modules/*/tests/integration; fi
           fi
