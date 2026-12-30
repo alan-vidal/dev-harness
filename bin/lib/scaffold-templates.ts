@@ -203,6 +203,7 @@ export interface LogContext {
   requestId: string;
   tenantId?: string;
   actorId?: string;
+  module?: string;
 }
 
 const REDACTED_KEYS = new Set([
@@ -279,7 +280,14 @@ function writeLog(
     ts: new Date().toISOString(),
     level,
     msg: scrubString(msg),
-    ...(ctx ? { requestId: ctx.requestId, tenantId: ctx.tenantId, actorId: ctx.actorId } : {}),
+    ...(ctx
+      ? {
+          requestId: ctx.requestId,
+          tenantId: ctx.tenantId,
+          actorId: ctx.actorId,
+          ...(ctx.module ? { module: ctx.module } : {}),
+        }
+      : {}),
     ...sanitize(meta),
   });
   if (level === "error") console.error(payload);
@@ -291,6 +299,14 @@ export const logger = {
   info: (msg: string, meta?: Record<string, unknown>) => writeLog("info", msg, meta),
   warn: (msg: string, meta?: Record<string, unknown>) => writeLog("warn", msg, meta),
   error: (msg: string, meta?: Record<string, unknown>) => writeLog("error", msg, meta),
+  child: (baseMeta: Record<string, unknown>) => ({
+    info: (msg: string, meta?: Record<string, unknown>) =>
+      writeLog("info", msg, { ...baseMeta, ...meta }),
+    warn: (msg: string, meta?: Record<string, unknown>) =>
+      writeLog("warn", msg, { ...baseMeta, ...meta }),
+    error: (msg: string, meta?: Record<string, unknown>) =>
+      writeLog("error", msg, { ...baseMeta, ...meta }),
+  }),
 };
 `,
   "shared/observability/telemetry.ts": `import { metrics, SpanStatusCode, trace } from "@opentelemetry/api";
@@ -300,6 +316,8 @@ export const logger = {
 const SERVICE_NAME = "app";
 const tracer = trace.getTracer(SERVICE_NAME);
 const meter = metrics.getMeter(SERVICE_NAME);
+const counterCache = new Map<string, ReturnType<typeof meter.createCounter>>();
+const histogramCache = new Map<string, ReturnType<typeof meter.createHistogram>>();
 
 export async function withSpan<T>(
   name: string,
@@ -328,7 +346,25 @@ export function incrementCounter(
   value = 1,
   attrs?: Record<string, string | number | boolean>,
 ): void {
-  meter.createCounter(name).add(value, attrs);
+  let counter = counterCache.get(name);
+  if (!counter) {
+    counter = meter.createCounter(name);
+    counterCache.set(name, counter);
+  }
+  counter.add(value, attrs);
+}
+
+export function recordDurationMs(
+  name: string,
+  durationMs: number,
+  attrs?: Record<string, string | number | boolean>,
+): void {
+  let histogram = histogramCache.get(name);
+  if (!histogram) {
+    histogram = meter.createHistogram(name, { unit: "ms" });
+    histogramCache.set(name, histogram);
+  }
+  histogram.record(durationMs, attrs);
 }
 `,
   "shared/errors/app-error.ts": `// Canonical typed error hierarchy preserving Error.cause for production debugging (Gate 2B).
@@ -386,7 +422,7 @@ export class InfrastructureError extends AppError {
   }
 }
 `,
-  "shared/errors/pg-error.ts": `import { AppError, ConflictError, ValidationError } from "./app-error.ts";
+  "shared/errors/pg-error.ts": `import { AppError, ConflictError, InfrastructureError, ValidationError } from "./app-error.ts";
 
 const CONSTRAINT_MESSAGES: Readonly<Record<string, string>> = {};
 
@@ -408,12 +444,21 @@ function unwrapPgError(error: unknown, depth = 0): { code?: string; constraint?:
 
 export function mapPgError(error: unknown): AppError | null {
   const { code, constraint } = unwrapPgError(error);
+  const custom = constraint ? CONSTRAINT_MESSAGES[constraint] : undefined;
   if (code === "23505") {
-    const custom = constraint ? CONSTRAINT_MESSAGES[constraint] : undefined;
     return new ConflictError(custom ?? "Record already exists", "CONFLICT", error);
   }
+  if (code === "23P01") {
+    return new ConflictError(custom ?? "Database exclusion constraint violated", "DB_EXCLUSION", error);
+  }
+  if (code === "23502") {
+    return new ValidationError(custom ?? "Required database field missing", "DB_NOT_NULL", error);
+  }
   if (code === "23503" || code === "23514") {
-    return new ValidationError("Database integrity constraint violated", "DB_CONSTRAINT", error);
+    return new ValidationError(custom ?? "Database integrity constraint violated", "DB_CONSTRAINT", error);
+  }
+  if (code === "40001" || code === "40P01") {
+    return new InfrastructureError("Transient database contention; retry operation", "DB_RETRYABLE", error);
   }
   return null;
 }
@@ -838,7 +883,9 @@ export async function handle({
   }
 
   return runWithLogContext({ requestId }, async () => {
+    const startedAt = performance.now();
     const response = await resolve(event);
+    const durationMs = Math.round(performance.now() - startedAt);
     applySecurityHeaders(response, requestId);
     if (env.NODE_ENV === "production" || env.NODE_ENV === "staging") {
       response.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -848,6 +895,12 @@ export async function handle({
       response.headers.set("Access-Control-Allow-Credentials", "true");
       response.headers.set("Vary", "Origin");
     }
+    logger.info("http request completed", {
+      method: req?.method ?? "GET",
+      path: req ? new URL(req.url).pathname : "/",
+      status: response.status,
+      durationMs,
+    });
     return response;
   });
 }

@@ -1,6 +1,82 @@
 import { AUDIT_LOGS_MIGRATION_SQL } from "./scaffold-templates.ts";
 
 export const GATE_2B_GO_FILES: Readonly<Record<string, string>> = {
+  "internal/shared/events/bus.go": `package events
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// Event represents a versioned domain event for decoupled inter-module side effects.
+type Event struct {
+	Name       string
+	Version    int
+	OccurredAt time.Time
+	RequestID  string
+	Payload    any
+}
+
+// Handler consumes a published domain event.
+type Handler func(ctx context.Context, evt Event) error
+
+// Bus provides thread-safe in-process domain event pub/sub.
+type Bus struct {
+	mu       sync.RWMutex
+	handlers map[string][]Handler
+}
+
+// NewBus returns an initialized Event Bus.
+func NewBus() *Bus {
+	return &Bus{handlers: make(map[string][]Handler)}
+}
+
+// Subscribe registers a handler for the given event name.
+func (b *Bus) Subscribe(name string, h Handler) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.handlers[name] = append(b.handlers[name], h)
+}
+
+// Publish dispatches an event sequentially to all registered handlers.
+func (b *Bus) Publish(ctx context.Context, evt Event) error {
+	b.mu.RLock()
+	list := append([]Handler(nil), b.handlers[evt.Name]...)
+	b.mu.RUnlock()
+	for _, h := range list {
+		if err := h(ctx, evt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+`,
+  "internal/shared/cache/port.go": `package cache
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Port defines the opt-in cache contract requiring positive TTL on every write (Layer 9).
+type Port interface {
+	Get(ctx context.Context, key string) ([]byte, bool, error)
+	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	Delete(ctx context.Context, key string) error
+}
+
+// BuildKey formats a namespaced multi-tenant cache key.
+func BuildKey(version int, tenantID, module, entity, id string) string {
+	tenant := strings.TrimSpace(tenantID)
+	if tenant == "" {
+		tenant = "global"
+	}
+	return fmt.Sprintf("v%d:t:%s:m:%s:%s:%s", version, tenant, module, entity, id)
+}
+`,
   "internal/shared/config/env.go": `package config
 
 import (
@@ -282,10 +358,54 @@ func FromContext(ctx context.Context, base *slog.Logger) *slog.Logger {
   "internal/shared/observability/telemetry.go": `package observability
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
 )
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func newRequestID() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "req-fallback"
+	}
+	return hex.EncodeToString(buf)
+}
+
+// RequestLoggingMiddleware attaches X-Request-Id and logs structured JSON latency per request.
+func RequestLoggingMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reqID := r.Header.Get("X-Request-Id")
+			if reqID == "" {
+				reqID = newRequestID()
+			}
+			w.Header().Set("X-Request-Id", reqID)
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			startedAt := time.Now()
+			next.ServeHTTP(rec, r)
+			log.Info("http request completed",
+				slog.String("request_id", reqID),
+				slog.String("method", r.Method),
+				slog.String("path", r.URL.Path),
+				slog.Int("status", rec.status),
+				slog.Int64("duration_ms", time.Since(startedAt).Milliseconds()),
+			)
+		})
+	}
+}
 
 // HealthzHandler exposes a standard liveness probe with private no-store cache headers (Gate 2B, Layer 8).
 func HealthzHandler(w http.ResponseWriter, _ *http.Request) {
@@ -300,7 +420,12 @@ func HealthzHandler(w http.ResponseWriter, _ *http.Request) {
 `,
   "internal/shared/errors/errors.go": `package errors
 
-import "fmt"
+import (
+	"encoding/json"
+	stderrors "errors"
+	"fmt"
+	"net/http"
+)
 
 // AppError represents a typed domain/application error with explicit HTTP mapping.
 type AppError struct {
@@ -331,6 +456,39 @@ func (e *AppError) PublicPayload() map[string]string {
 
 func New(code, message string, httpStatus int, cause error) *AppError {
 	return &AppError{Code: code, Message: message, HTTPStatus: httpStatus, Cause: cause}
+}
+
+// MapPgSQLState maps PostgreSQL SQLSTATE codes to typed AppError values.
+func MapPgSQLState(code, constraint string, cause error) *AppError {
+	switch code {
+	case "23505":
+		return New("CONFLICT", "Record already exists", http.StatusConflict, cause)
+	case "23P01":
+		return New("DB_EXCLUSION", "Database exclusion constraint violated: "+constraint, http.StatusConflict, cause)
+	case "23502":
+		return New("DB_NOT_NULL", "Required database field missing", http.StatusBadRequest, cause)
+	case "23503", "23514":
+		return New("DB_CONSTRAINT", "Database integrity constraint violated", http.StatusBadRequest, cause)
+	case "40001", "40P01":
+		return New("DB_RETRYABLE", "Transient database contention; retry operation", http.StatusServiceUnavailable, cause)
+	default:
+		return nil
+	}
+}
+
+// WriteHTTPError serializes an AppError (or sanitized 500 fallback) as JSON.
+func WriteHTTPError(w http.ResponseWriter, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	var appErr *AppError
+	if stderrors.As(err, &appErr) {
+		w.WriteHeader(appErr.HTTPStatus)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": appErr.PublicPayload()})
+		return
+	}
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]string{"code": "INTERNAL_ERROR", "message": "Unexpected error"},
+	})
 }
 `,
   "internal/modules/core/session.go": `package core
@@ -612,12 +770,44 @@ func (cb *CircuitBreaker) RecordFailure() {
 	}
 }
 
+func isIdempotentRequest(req *http.Request) bool {
+	if req.Body != nil && req.GetBody == nil {
+		return false
+	}
+	switch strings.ToUpper(req.Method) {
+	case "", http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
+		return true
+	default:
+		return req.Header.Get("Idempotency-Key") != ""
+	}
+}
+
+func cloneRetryRequest(ctx context.Context, req *http.Request, attempt int) (*http.Request, error) {
+	cloned := req.Clone(ctx)
+	if attempt > 0 && req.GetBody != nil {
+		body, err := req.GetBody()
+		if err != nil {
+			return nil, err
+		}
+		cloned.Body = body
+	}
+	return cloned, nil
+}
+
 // DoWithRetry executes an outbound HTTP request with context timeout, backoff, and jitter.
+// Non-idempotent requests (e.g. POST/PATCH without Idempotency-Key) execute at most once.
 func DoWithRetry(ctx context.Context, client *http.Client, req *http.Request, maxRetries int) (*http.Response, error) {
+	if !isIdempotentRequest(req) {
+		maxRetries = 0
+	}
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
-		resp, err := client.Do(req.Clone(ctx))
-		if err == nil && resp.StatusCode < 500 {
+		cloned, cloneErr := cloneRetryRequest(ctx, req, attempt)
+		if cloneErr != nil {
+			return nil, cloneErr
+		}
+		resp, err := client.Do(cloned)
+		if err == nil && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 			return resp, nil
 		}
 		if resp != nil {
