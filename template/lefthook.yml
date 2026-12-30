@@ -8,9 +8,14 @@ pre-commit:
         import { join } from "node:path";
         const isWin = process.platform === "win32";
         const localBin = join("node_modules", ".bin", isWin ? "dev-harness.cmd" : "dev-harness");
+        const pkgRef = "github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}";
+        if (!existsSync(localBin) && process.env.HARNESS_ALLOW_REMOTE_PRECOMMIT !== "1") {
+          console.error(`dev-harness binary missing locally. Install with: bun add -d ${pkgRef} (or set HARNESS_ALLOW_REMOTE_PRECOMMIT=1)`);
+          process.exit(1);
+        }
         const cmd = existsSync(localBin)
           ? [localBin, "check", "--arch", "--strict", "--changed"]
-          : ["bunx", "github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}", "check", "--arch", "--strict", "--changed"];
+          : ["bunx", pkgRef, "check", "--arch", "--strict", "--changed"];
         const proc = Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit" });
         process.exit(proc.exitCode);
         '
@@ -23,12 +28,14 @@ pre-commit:
           process.exit(p.exitCode);
         }
         if (existsSync("package.json") && readFileSync("package.json", "utf8").includes("\"vite-plus\"")) {
-          const l = Bun.spawnSync(["bunx", "vp", "lint"], { stdout: "inherit", stderr: "inherit" });
+          const staged = process.argv.slice(1).filter((f) => /\.(?:[cm]?[jt]sx?|svelte|astro)$/.test(f));
+          if (staged.length === 0) process.exit(0);
+          const l = Bun.spawnSync(["bunx", "vp", "lint", ...staged], { stdout: "inherit", stderr: "inherit" });
           if (l.exitCode !== 0) process.exit(l.exitCode);
-          const f = Bun.spawnSync(["bunx", "vp", "fmt", "--check"], { stdout: "inherit", stderr: "inherit" });
+          const f = Bun.spawnSync(["bunx", "vp", "fmt", "--check", ...staged], { stdout: "inherit", stderr: "inherit" });
           process.exit(f.exitCode);
         }
-        '
+        ' {staged_files}
     gitleaks-staged:
       run: gitleaks protect --staged --redact --exit-code 1
 

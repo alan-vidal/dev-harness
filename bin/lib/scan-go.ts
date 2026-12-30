@@ -198,6 +198,11 @@ async function auditSingleGoFile(params: {
 
   if (ownerModule && relPath.startsWith(`internal/modules/${ownerModule}/infrastructure/`)) {
     checkGoCrossSchemaSql(relPath, content, ownerModule, issues);
+    if (/\bSELECT\s+\*\s+FROM\b/i.test(content)) {
+      issues.push(
+        `${relPath}: wildcard 'SELECT *' detected in Go/sqlc query (enumerate explicit columns)`,
+      );
+    }
   }
 
   if (
@@ -258,6 +263,11 @@ async function scanSqlcQueries(
     scanned += 1;
     const content = await Bun.file(join(targetRoot, relPath)).text();
     checkGoCrossSchemaSql(relPath, content, ownerModule, issues);
+    if (/\bSELECT\s+\*\s+FROM\b/i.test(content)) {
+      issues.push(
+        `${relPath}: wildcard 'SELECT *' detected in Go/sqlc query (enumerate explicit columns)`,
+      );
+    }
   }
   return scanned;
 }

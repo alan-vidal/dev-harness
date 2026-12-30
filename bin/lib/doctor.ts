@@ -28,6 +28,7 @@ const REQUIRED_BIOME_RULES = [
   "useDefaultSwitchClause",
   "noExcessiveCognitiveComplexity",
   "noConsole",
+  "noFloatingPromises",
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -346,6 +347,11 @@ async function reportConfigAndEnvChecks(
 
   if (await Bun.file(join(targetRoot, ".harness/AGENT_STATE.md")).exists()) {
     console.log("  [PASS] L1 hot state (.harness/AGENT_STATE.md present)");
+    if (meta.ciFirstRunPending) {
+      console.log(
+        "  [INFO] First CI run gate pending - run 'dev-harness ci-watch --wait' after first push",
+      );
+    }
   } else {
     console.log("  [WARN] .harness/AGENT_STATE.md missing (run `dev-harness install`)");
   }

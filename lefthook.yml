@@ -2,7 +2,7 @@ pre-commit:
   parallel: true
   commands:
     lint:
-      run: bun run lint
+      run: bunx biome check --staged
     typecheck:
       run: bun run typecheck
     gitleaks-staged:

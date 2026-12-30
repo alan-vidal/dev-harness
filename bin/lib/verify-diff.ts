@@ -5,7 +5,9 @@ import { type DatabaseEngine, extractPromptWriteLists, readAgentStateMeta } from
 import { detectNewDependenciesInDiff, TRUSTED_DEPENDENCY_ALLOWLIST } from "./supply-chain.ts";
 
 export interface VerifyDiffOptions {
-  agent: string;
+  agent?: string;
+  prGate?: boolean;
+  baseRef?: string;
   modules?: string[];
   files?: string[];
   diffText?: string;
@@ -16,6 +18,7 @@ export interface VerifyDiffOptions {
 const ESCALATION_TICKET_RE = /^(?:#\d+|[A-Z]{2,10}-\d+|INC-\d+)$/;
 const SENSITIVE_FOUNDATION_PATTERNS = [
   "shared/auth/**",
+  "shared/database/migrations/**",
   "modules/core/**",
   "src/hooks.server.ts",
   "src/routes/api/webhooks/**",
@@ -148,7 +151,14 @@ function splitNonEmptyLines(text: string): string[] {
     .filter((line) => line.length > 0);
 }
 
-export async function readGitChangedAndUntrackedFiles(targetRoot: string): Promise<string[]> {
+export async function readGitChangedAndUntrackedFiles(
+  targetRoot: string,
+  baseRef?: string,
+): Promise<string[]> {
+  if (baseRef) {
+    const out = await runStrictGit(["diff", "--name-only", `${baseRef}...HEAD`], targetRoot);
+    return [...new Set(splitNonEmptyLines(out))].sort();
+  }
   const hasHead = await hasGitHead(targetRoot);
   const diffArgs = hasHead ? ["diff", "--name-only", "HEAD"] : ["diff", "--cached", "--name-only"];
   const [trackedOut, untrackedOut] = await Promise.all([
@@ -160,7 +170,14 @@ export async function readGitChangedAndUntrackedFiles(targetRoot: string): Promi
   ].sort();
 }
 
-async function readGitCombinedDiffText(targetRoot: string, files: string[]): Promise<string> {
+async function readGitCombinedDiffText(
+  targetRoot: string,
+  files: string[],
+  baseRef?: string,
+): Promise<string> {
+  if (baseRef) {
+    return runStrictGit(["diff", `${baseRef}...HEAD`], targetRoot);
+  }
   const hasHead = await hasGitHead(targetRoot);
   const diffArgs = hasHead ? ["diff", "HEAD"] : ["diff", "--cached"];
   const parts = [await runStrictGit(diffArgs, targetRoot)];
@@ -317,6 +334,25 @@ function collectAddedDiffViolations(
   }
 }
 
+function collectPrGateViolations(
+  changedFiles: string[],
+  diffText: string,
+  databaseEngine: DatabaseEngine,
+  hasEscalation: boolean,
+): string[] {
+  if (hasEscalation) return [];
+  const violations: string[] = [];
+  for (const file of changedFiles) {
+    if (SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file))) {
+      violations.push(
+        `${file}: sensitive auth/infra foundation modified without --approved-escalation <TICKET-ID> ([ESCALATION_REQUIRED])`,
+      );
+    }
+  }
+  collectAddedDiffViolations(changedFiles, diffText, databaseEngine, violations);
+  return violations;
+}
+
 function collectDiffViolations(params: {
   changedFiles: string[];
   diffText: string;
@@ -328,6 +364,10 @@ function collectDiffViolations(params: {
   const { changedFiles, diffText, writePermissions, forbiddenWrites, databaseEngine, options } =
     params;
   const hasEscalation = Boolean(options.approvedEscalation);
+  if (options.prGate) {
+    return collectPrGateViolations(changedFiles, diffText, databaseEngine, hasEscalation);
+  }
+  const agentLabel = options.agent ?? "unknown";
   const violations: string[] = [];
   for (const file of changedFiles) {
     const isSensitive = SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file));
@@ -336,7 +376,7 @@ function collectDiffViolations(params: {
     const allowedByEscalation = hasEscalation && isSensitive && !isForbidden;
     if (isForbidden || (!isAllowed && !allowedByEscalation)) {
       violations.push(
-        `${file}: outside write_permissions or inside forbidden_writes for ${options.agent}`,
+        `${file}: outside write_permissions or inside forbidden_writes for ${agentLabel}`,
       );
     }
     if (!hasEscalation && isSensitive) {
@@ -362,7 +402,7 @@ async function recordEscalationAudit(
   const slug = options.approvedEscalation.replace(/[^A-Za-z0-9_-]/g, "");
   const record = {
     ticket: options.approvedEscalation,
-    agent: options.agent,
+    agent: options.agent ?? "PR_GATE",
     reason: options.reason ?? "explicit human escalation",
     files: changedFiles,
     recordedAt: new Date().toISOString(),
@@ -370,43 +410,60 @@ async function recordEscalationAudit(
   await Bun.write(join(dir, `${slug}.json`), `${JSON.stringify(record, null, 2)}\n`);
 }
 
-export async function runVerifyDiff(
-  targetRoot: string,
-  options: VerifyDiffOptions,
-): Promise<number> {
+function validateEscalationAuth(options: VerifyDiffOptions): string | null {
   if (
     options.approvedEscalation !== undefined &&
     !ESCALATION_TICKET_RE.test(options.approvedEscalation)
   ) {
-    console.error(
-      `verify-diff FAIL: --approved-escalation requires a valid ticket ID (e.g. INC-123, #42, SEC-9); got '${options.approvedEscalation}'`,
-    );
-    return 1;
+    return `verify-diff FAIL: --approved-escalation requires a valid ticket ID (e.g. INC-123, #42, SEC-9); got '${options.approvedEscalation}'`;
   }
   if (
     options.approvedEscalation !== undefined &&
     process.env.CI === "true" &&
     process.env.HARNESS_HUMAN_APPROVED_TICKET !== options.approvedEscalation
   ) {
-    console.error(
-      `verify-diff FAIL: escalation '${options.approvedEscalation}' is not human-approved in CI (requires matching HARNESS_HUMAN_APPROVED_TICKET env var)`,
-    );
-    return 1;
+    return `verify-diff FAIL: escalation '${options.approvedEscalation}' is not human-approved in CI (requires matching HARNESS_HUMAN_APPROVED_TICKET env var)`;
   }
+  return null;
+}
+
+async function loadAgentWriteLists(
+  targetRoot: string,
+  options: VerifyDiffOptions,
+): Promise<{ writePermissions: string[]; forbiddenWrites: string[] } | string> {
+  if (options.prGate) return { writePermissions: [], forbiddenWrites: [] };
+  if (!options.agent) return "verify-diff FAIL: requires --agent <ID> or --pr-gate";
   const promptName = options.agent.endsWith(".md") ? options.agent : `${options.agent}.md`;
   const promptFile = Bun.file(join(targetRoot, ".harness/prompts", promptName));
   if (!(await promptFile.exists())) {
-    console.error(`Unknown sub-agent prompt: .harness/prompts/${promptName}`);
+    return `Unknown sub-agent prompt: .harness/prompts/${promptName}`;
+  }
+  return extractPromptWriteLists(await promptFile.text());
+}
+
+export async function runVerifyDiff(
+  targetRoot: string,
+  options: VerifyDiffOptions,
+): Promise<number> {
+  const escError = validateEscalationAuth(options);
+  if (escError) {
+    console.error(escError);
     return 1;
   }
-  const { writePermissions, forbiddenWrites } = extractPromptWriteLists(await promptFile.text());
+  const perms = await loadAgentWriteLists(targetRoot, options);
+  if (typeof perms === "string") {
+    console.error(perms);
+    return 1;
+  }
   let changedFiles: string[];
   let diffText: string;
   try {
-    changedFiles = (options.files ?? (await readGitChangedAndUntrackedFiles(targetRoot))).map(
-      normalizeRelPath,
-    );
-    diffText = options.diffText ?? (await readGitCombinedDiffText(targetRoot, changedFiles));
+    changedFiles = (
+      options.files ?? (await readGitChangedAndUntrackedFiles(targetRoot, options.baseRef))
+    ).map(normalizeRelPath);
+    diffText =
+      options.diffText ??
+      (await readGitCombinedDiffText(targetRoot, changedFiles, options.baseRef));
   } catch (error: unknown) {
     console.error(
       `verify-diff FAIL: unable to read git diff (${error instanceof Error ? error.message : String(error)})`,
@@ -417,17 +474,22 @@ export async function runVerifyDiff(
   const violations = collectDiffViolations({
     changedFiles,
     diffText,
-    writePermissions,
-    forbiddenWrites,
+    writePermissions: perms.writePermissions,
+    forbiddenWrites: perms.forbiddenWrites,
     databaseEngine,
     options,
   });
+  const label = options.prGate ? "pr-gate" : (options.agent ?? "unknown");
   if (violations.length > 0) {
-    console.error(`verify-diff FAIL for ${options.agent} (${violations.length} violation(s)):`);
+    console.error(`verify-diff FAIL for ${label} (${violations.length} violation(s)):`);
     for (const v of violations) console.error(`  - ${v}`);
     return 1;
   }
   await recordEscalationAudit(targetRoot, options, changedFiles);
-  console.log(`verify-diff PASS for ${options.agent} (${changedFiles.length} file(s) in scope).`);
+  console.log(
+    options.prGate
+      ? `verify-diff PASS (pr-gate, ${changedFiles.length} file(s) inspected).`
+      : `verify-diff PASS for ${label} (${changedFiles.length} file(s) in scope).`,
+  );
   return 0;
 }

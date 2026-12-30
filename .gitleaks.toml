@@ -12,3 +12,13 @@ commits = [
 paths = [
   '''^tests/cli\.test\.ts$'''
 ]
+
+[[allowlists]]
+description = "Allowlist historical synthetic test fixtures in commit 3dd3d9e"
+condition = "AND"
+commits = [
+  "3dd3d9ecf3a1e1782d19c7fa41325f4ac0215303"
+]
+paths = [
+  '''^tests/unit-stage2-foundations-parity\.test\.ts$'''
+]

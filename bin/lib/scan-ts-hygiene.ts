@@ -262,6 +262,12 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
   if (!isRepo) return;
 
   checkCrossSchemaSqlAccess(relPath, content, ownerModule, issues);
+  const strippedRepo = stripTsComments(content);
+  if (/\bSELECT\s+\*\s+FROM\b/i.test(strippedRepo)) {
+    issues.push(
+      `${relPath}: wildcard 'SELECT *' detected in repository query (enumerate explicit columns)`,
+    );
+  }
 
   const hasDbQuery =
     /\b(?:SELECT|UPDATE|DELETE)\b[\s\S]{0,200}\bFROM\b/i.test(content) ||
