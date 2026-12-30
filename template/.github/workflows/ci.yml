@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   verify:
@@ -45,6 +46,35 @@ jobs:
             fi
           done
 
+      - name: Enforce HITL diff gate (verify-diff --pr-gate)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          TICKET=""
+          LABEL=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))][0] // ""')
+          if [ -n "$LABEL" ]; then
+            APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq '[.reviews[] | select(.state == "APPROVED" and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
+            if [ "$APPROVED" -lt 1 ]; then
+              echo "Error: approved-escalation label requires >= 1 APPROVED review from OWNER/MEMBER/COLLABORATOR."
+              exit 1
+            fi
+            TICKET="${LABEL#approved-escalation:}"
+          fi
+          if [ -x node_modules/.bin/dev-harness ]; then
+            CMD="node_modules/.bin/dev-harness"
+          else
+            CMD="bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}"
+          fi
+          if [ -n "$TICKET" ]; then
+            CI=true HARNESS_HUMAN_APPROVED_TICKET="$TICKET" $CMD verify-diff --pr-gate --base "origin/$BASE_REF" --approved-escalation "$TICKET" --reason "Approved via PR label and maintainer review"
+          else
+            CI=true $CMD verify-diff --pr-gate --base "origin/$BASE_REF"
+          fi
+
       - name: Run environment doctor (strict when toolchain configs present)
         run: |
           if [ -f tsconfig.json ] || [ -f biome.json ] || [ -f vite.config.ts ]; then
@@ -53,32 +83,44 @@ jobs:
 
       - name: Lint, format & strict typecheck (TS/Svelte/Astro)
         run: |
-          if [ -f biome.json ]; then bunx --no-install biome check . || bunx biome check .; fi
-          if [ -f tsconfig.json ]; then bunx --no-install tsc --noEmit || bunx tsc --noEmit; fi
+          if [ -f biome.json ]; then bunx --no-install biome check .; fi
+          if [ -f tsconfig.json ]; then bunx --no-install tsc --noEmit; fi
           if [ -f svelte.config.js ] || [ -f svelte.config.ts ] || ( [ -f package.json ] && grep -q '"svelte-check"' package.json ); then
-            bunx --no-install svelte-check || bunx svelte-check
+            bunx --no-install svelte-check
           fi
           if [ -f astro.config.mjs ] || [ -f astro.config.ts ]; then
-            bunx --no-install astro check || bunx astro check
+            bunx --no-install astro check
           fi
-          if [ -f frontend/biome.json ]; then (cd frontend && (bunx --no-install biome check . || bunx biome check .)); fi
-          if [ -f frontend/tsconfig.json ]; then (cd frontend && (bunx --no-install tsc --noEmit || bunx tsc --noEmit)); fi
+          if [ -f frontend/biome.json ]; then (cd frontend && bunx --no-install biome check .); fi
+          if [ -f frontend/tsconfig.json ]; then (cd frontend && bunx --no-install tsc --noEmit); fi
           if [ -f frontend/svelte.config.js ] || [ -f frontend/svelte.config.ts ] || ( [ -f frontend/package.json ] && grep -q '"svelte-check"' frontend/package.json ); then
-            (cd frontend && (bunx --no-install svelte-check || bunx svelte-check))
+            (cd frontend && bunx --no-install svelte-check)
           fi
           if [ -f frontend/astro.config.mjs ] || [ -f frontend/astro.config.ts ]; then
-            (cd frontend && (bunx --no-install astro check || bunx astro check))
+            (cd frontend && bunx --no-install astro check)
           fi
           if [ -f package.json ] && grep -q '"vite-plus"' package.json; then
-            bunx vp lint && bunx vp fmt --check
+            bunx --no-install vp lint && bunx --no-install vp fmt --check
           fi
 
       - name: Validate L3 API contracts (OpenAPI / Buf when present)
         run: |
-          if [ -f buf.yaml ]; then buf lint; fi
+          if [ -f buf.yaml ]; then
+            buf lint
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              buf breaking --against '.git#branch=${{ github.base_ref }}'
+            fi
+          fi
           for spec in openapi.yaml openapi.yml openapi.json; do
             if [ -f "$spec" ]; then
-              bun -e 'const p = process.argv[1]; const t = await Bun.file(p).text(); if (!t.trim()) process.exit(1); if (p.endsWith(".json")) JSON.parse(t); else if (!/openapi\s*:/i.test(t)) { console.error("Missing openapi version header in " + p); process.exit(1); }' "$spec"
+              bun -e 'const p = process.argv[1]; const t = await Bun.file(p).text(); if (!t.trim()) process.exit(1); if (p.endsWith(".json")) { const d = JSON.parse(t); if (!/^3\./.test(String(d.openapi ?? "")) || !d.info || !d.paths) { console.error("Invalid OpenAPI 3.x contract in " + p); process.exit(1); } } else if (!/openapi\s*:\s*["'\'']?3\./i.test(t) || !/^info\s*:/m.test(t) || !/^paths\s*:/m.test(t)) { console.error("Invalid OpenAPI 3.x contract (requires openapi 3.x, info, paths) in " + p); process.exit(1); }' "$spec"
+              if [ "${{ github.event_name }}" = "pull_request" ] && command -v oasdiff >/dev/null 2>&1; then
+                BASE_SPEC="$(mktemp)"
+                if git show "origin/${{ github.base_ref }}:$spec" > "$BASE_SPEC" 2>/dev/null; then
+                  oasdiff breaking "$BASE_SPEC" "$spec" --fail-on ERR
+                fi
+                rm -f "$BASE_SPEC"
+              fi
             fi
           done
 
@@ -105,8 +147,8 @@ jobs:
 
       - name: Detect unused files, exports & dependencies (knip)
         run: |
-          if [ -f package.json ]; then bunx --no-install knip --no-progress || bunx knip --no-progress; fi
-          if [ -f frontend/package.json ]; then (cd frontend && (bunx --no-install knip --no-progress || bunx knip --no-progress)); fi
+          if [ -f package.json ]; then bunx --no-install knip --no-progress; fi
+          if [ -f frontend/package.json ]; then (cd frontend && bunx --no-install knip --no-progress); fi
 
       - name: Check copy-paste code duplication (jscpd <= 5%, level-aware)
         run: |
@@ -115,8 +157,28 @@ jobs:
             if [ -d "$d" ]; then DIRS="$DIRS $d"; fi
           done
           if [ -n "$DIRS" ]; then
-            bunx --no-install jscpd $DIRS --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts,**/*_test.go,**/paraglide/**" || bunx jscpd $DIRS --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts,**/*_test.go,**/paraglide/**"
+            if [ -x node_modules/.bin/jscpd ]; then
+              node_modules/.bin/jscpd $DIRS --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts,**/*_test.go,**/paraglide/**"
+            else
+              bunx jscpd@4.0.5 $DIRS --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts,**/*_test.go,**/paraglide/**"
+            fi
           fi
+
+      - name: Verify client bundle budget (<= 512KB per JS chunk)
+        run: |
+          bun -e '
+          import { existsSync, statSync } from "node:fs";
+          const roots = ["dist", ".svelte-kit/output/client", "frontend/dist", "frontend/.svelte-kit/output/client"].filter(existsSync);
+          const MAX = 512 * 1024;
+          const over = [];
+          for (const root of roots) {
+            for await (const rel of new Bun.Glob("**/*.js").scan({ cwd: root })) {
+              const size = statSync(`${root}/${rel}`).size;
+              if (size > MAX) over.push(`${root}/${rel}: ${Math.round(size / 1024)}KB > 512KB`);
+            }
+          }
+          if (over.length > 0) { console.error(over.join("\n")); process.exit(1); }
+          '
 
       - name: Audit dependencies (Bun & Go L3)
         run: |
@@ -146,6 +208,23 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write structured CI diagnostics summary
+        if: always()
+        run: |
+          mkdir -p .agents
+          printf '{"schemaVersion":1,"workflow":"%s","job":"verify","jobStatus":"%s","runId":"%s","sha":"%s","ref":"%s","event":"%s"}\n' \
+            "${{ github.workflow }}" "${{ job.status }}" "${{ github.run_id }}" "${{ github.sha }}" "${{ github.ref_name }}" "${{ github.event_name }}" > .agents/ci-diagnostics.json
+
+      - name: Upload CI diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-diagnostics
+          path: .agents/ci-diagnostics.json
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 
   migrations-and-integration:
     name: Ephemeral DB Migrations & AuthZ Integration Tests
@@ -177,13 +256,26 @@ jobs:
       - name: Install dependencies
         run: if [ -f package.json ]; then bun install --frozen-lockfile; fi
 
-      - name: Apply SQL migrations on clean ephemeral database
+      - name: Apply SQL migrations on clean ephemeral database (and test down rollback)
         env:
           PGPASSWORD: ${{ format('ephemeral-ci-{0}', github.run_id) }}
         run: |
           for f in shared/database/migrations/*.sql internal/shared/database/migrations/*.sql migrations/*.sql; do
-            [ -f "$f" ] && psql -h 127.0.0.1 -U app_migrator -d app_test -v ON_ERROR_STOP=1 -f "$f"
+            [ -f "$f" ] || continue
+            case "$f" in *.down.sql) continue ;; esac
+            psql -h 127.0.0.1 -U app_migrator -d app_test -v ON_ERROR_STOP=1 -f "$f"
           done
+          DOWN_FILES=$(ls shared/database/migrations/*.down.sql internal/shared/database/migrations/*.down.sql migrations/*.down.sql 2>/dev/null || true)
+          if [ -n "$DOWN_FILES" ]; then
+            for f in $(printf '%s\n' $DOWN_FILES | sort -r); do
+              psql -h 127.0.0.1 -U app_migrator -d app_test -v ON_ERROR_STOP=1 -f "$f"
+            done
+            for f in shared/database/migrations/*.sql internal/shared/database/migrations/*.sql migrations/*.sql; do
+              [ -f "$f" ] || continue
+              case "$f" in *.down.sql) continue ;; esac
+              psql -h 127.0.0.1 -U app_migrator -d app_test -v ON_ERROR_STOP=1 -f "$f"
+            done
+          fi
 
       - name: Run integration & negative authorization tests
         run: |

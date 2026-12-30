@@ -34,6 +34,12 @@ jobs:
           bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
           bun audit --audit-level=high
 
+      - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
+        uses: google/osv-scanner-action/osv-scanner-action@1653c48550134f5be70d950e0e74e19853be06e4 # v2.0.0
+        with:
+          scan-args: |-
+            --sbom=/tmp/dev-harness.sbom.cdx.json
+
       - name: Scan Git history for secrets (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:

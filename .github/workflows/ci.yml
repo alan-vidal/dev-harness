@@ -28,6 +28,16 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Verify Conventional Commits on PR
+        if: github.event_name == 'pull_request'
+        run: |
+          git log --format=%s origin/${{ github.base_ref }}..HEAD | while read -r msg; do
+            if [ -n "$msg" ] && ! echo "$msg" | grep -qE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: .+'; then
+              echo "Invalid commit message: $msg"
+              exit 1
+            fi
+          done
+
       - name: Lint and format check (Biome)
         run: bun run lint
 
@@ -43,8 +53,34 @@ jobs:
       - name: Verify bundled template integrity, AST rules & OSS licenses
         run: bun bin/cli.ts check template --arch --strict --licenses
 
+      - name: Enforce CLI file LOC ceiling (<= 500 LOC)
+        run: |
+          bun -e '
+          const files = ["bin/cli.ts", ...(await Array.fromAsync(new Bun.Glob("bin/lib/*.ts").scan()))].sort();
+          const violations = [];
+          for (const f of files) {
+            const loc = (await Bun.file(f).text()).replace(/\r\n/g, "\n").split("\n").length;
+            if (loc > 500) violations.push(`${f}: ${loc} LOC (max 500)`);
+          }
+          if (violations.length > 0) {
+            console.error(violations.join("\n"));
+            process.exit(1);
+          }
+          '
+
       - name: Generate CycloneDX SBOM
         run: bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
+
+      - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
+        uses: google/osv-scanner-action/osv-scanner-action@1653c48550134f5be70d950e0e74e19853be06e4 # v2.0.0
+        with:
+          scan-args: |-
+            --sbom=/tmp/dev-harness.sbom.cdx.json
+
+      - name: Run blocking SAST taint analysis (Semgrep)
+        uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
+        with:
+          config: p/typescript
 
       - name: Audit dependencies (bun audit)
         run: bun audit --audit-level=high
