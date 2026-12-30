@@ -59,7 +59,7 @@ describe("Stage 5 — Semi-Automatic Operator Co-Pilot", () => {
     expect(co).not.toContain("@project-maintainers");
   });
 
-  test("scaffold --cutover generates 4 artifacts tailored to LLM SDKs & cloud-verify --dry-run writes attestation", async () => {
+  test("scaffold --cutover generates artifacts tailored to LLM SDKs & cloud-verify --dry-run never falsifies attestation", async () => {
     const dir = await makeTempDir("dh-s5-cut-");
     await runInstall(dir, "1.5.2", { level: "full", codeowner: "@acme/ops", ides: [] });
     await runScaffoldBackup(dir);
@@ -72,6 +72,7 @@ describe("Stage 5 — Semi-Automatic Operator Co-Pilot", () => {
     for (const rel of [
       "scripts/setup-github-protection.sh",
       ".github/workflows/escalation-approval.yml",
+      ".github/workflows/staging-verify.yml",
       "scripts/cloud-verify.ts",
       "docs/PRODUCTION_CUTOVER.md",
     ]) {
@@ -97,9 +98,12 @@ describe("Stage 5 — Semi-Automatic Operator Co-Pilot", () => {
     expect(verifyProc.exitCode).toBe(0);
     const reportPath = join(dir, ".agents/cloud-verify-report.json");
     expect(await Bun.file(reportPath).exists()).toBe(true);
+    const report = await Bun.file(reportPath).json();
+    expect(report.dryRun).toBe(true);
+    expect(report.results[0].status).toBe("dry_run");
     const ledger = await Bun.file(join(dir, ".harness/memory/prod-readiness.json")).json();
-    expect(ledger.checks.wormObjectLock.status).toBe("verified");
-    expect(ledger.checks.wormObjectLock.evidence).toContain("report-sha256:");
+    expect(ledger.checks.wormObjectLock.status).toBe("pending");
+    expect(await runCheck(dir, "1.5.2", { arch: false, dbPolicy: true, prod: true })).toBe(1);
   });
 
   test("db-policy detects multi-replica rate-limit gap, LLM billing hard cap requirement & emits nextActions", async () => {

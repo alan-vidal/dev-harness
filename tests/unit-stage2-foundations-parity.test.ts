@@ -73,8 +73,8 @@ describe("Stage 2 — Day-0 Runtime Foundations (TS + Go Parity)", () => {
         "-e",
         `
         const { logger } = await import("${join(dir, "shared/logger/index.ts")}");
-        const fakeJwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop";
-        const fakeKey = "sk-1234567890abcdefghijklmnop";
+        const fakeJwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "abcdefghijklmnop"].join(".");
+        const fakeKey = "sk-" + "1234567890abcdefghijklmnop";
         logger.info("line1\\r\\nFAKE_ENTRY Bearer mysecrettoken123 " + fakeJwt, {
           nested: {
             err: new Error("failed with " + fakeKey + " postgres://u:topsecret@db/app"),

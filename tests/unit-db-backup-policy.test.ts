@@ -145,7 +145,7 @@ describe("Phase 1 (Priority High): DB backup SSOT, multi-engine & control gaps",
     });
     await runScaffoldGate2B(pgGoDir, { level: "go" });
     const pgSql = await Bun.file(
-      join(pgGoDir, "shared/database/migrations/0000_audit_logs_partitioned.sql"),
+      join(pgGoDir, "internal/shared/database/migrations/0000_audit_logs_partitioned.sql"),
     ).text();
     expect(pgSql).toContain("SET search_path = ''");
     expect(pgSql).toContain("audit_logs_default");
@@ -503,7 +503,7 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
     expect(
       await runVerifyDiff(mysqlDir, {
         agent: "SA_BUILDER",
-        files: ["shared/database/migrations/0001.sql"],
+        files: ["shared/database/0001.sql"],
         diffText: "+CREATE INDEX idx_users_email ON users(email);\n",
       }),
     ).toBe(0);
@@ -513,7 +513,7 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
     expect(
       await runVerifyDiff(noneDir, {
         agent: "SA_BUILDER",
-        files: ["shared/database/migrations/0001.sql"],
+        files: ["shared/database/0001.sql"],
         diffText: "+DROP TABLE users;\n",
       }),
     ).toBe(0);
