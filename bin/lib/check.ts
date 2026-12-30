@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { checkArchitectureBoundaries } from "./arch-scan.ts";
 import { type AstGrepResult, runAstGrepScan } from "./ast-grep.ts";
 import {
+  checkDecisionsIntegrity,
   checkFrontmatterIntegrity,
   checkGitignorePolicy,
   checkLessonsInbox,
@@ -144,10 +145,19 @@ async function checkModuleSpecsSync(
   const specSet = new Set(specs.map((rel) => rel.replace(/^docs\/specs\/|\.md$/g, "")));
   const moduleIndices = await listSortedGlob("modules/*/index.ts", targetRoot);
   const missing: string[] = [];
+  const seen = new Set<string>();
   for (const rel of moduleIndices) {
     const slug = rel.split("/")[1] ?? "";
-    if (!slug || slug === "core" || specSet.has(slug)) continue;
+    if (!slug || slug === "core" || seen.has(slug) || specSet.has(slug)) continue;
+    seen.add(slug);
     missing.push(`modules/${slug}/: missing synchronized spec docs/specs/${slug}.md`);
+  }
+  for (const rel of await listSortedGlob("internal/modules/*/*.go", targetRoot)) {
+    if (rel.endsWith("_test.go")) continue;
+    const slug = rel.split("/")[2] ?? "";
+    if (!slug || slug === "core" || seen.has(slug) || specSet.has(slug)) continue;
+    seen.add(slug);
+    missing.push(`internal/modules/${slug}/: missing synchronized spec docs/specs/${slug}.md`);
   }
   if (missing.length > 0) {
     reportSection("Module specification sync (anti-opacity)", "", missing, failures);
@@ -298,6 +308,7 @@ async function runMemoryAndWikiChecks(
 ): Promise<void> {
   const antiRotIssues = [
     ...(await checkExemplarsIntegrity(targetRoot)),
+    ...(await checkDecisionsIntegrity(targetRoot)),
     ...(await checkSunsetDates(targetRoot)),
     ...(await checkHarnessVersionDrift(targetRoot, version)),
   ];

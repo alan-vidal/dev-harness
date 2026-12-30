@@ -225,6 +225,24 @@ export async function checkLessonsInbox(targetRoot: string): Promise<string[]> {
   return issues;
 }
 
+export async function checkDecisionsIntegrity(targetRoot: string): Promise<string[]> {
+  const issues: string[] = [];
+  for (const relPath of await listSortedGlob(".harness/memory/decisions/*.md", targetRoot)) {
+    const text = await Bun.file(join(targetRoot, relPath)).text();
+    const missing: string[] = [];
+    if (!/\bdate\s*:/i.test(text)) missing.push("Date");
+    if (!/\bstatus\s*:/i.test(text)) missing.push("Status");
+    if (!/\bdecision\s*:/i.test(text)) missing.push("Decision");
+    if (!/\b(?:reason|trade-?offs?|consequences)\s*:/i.test(text)) {
+      missing.push("Reason/Trade-offs");
+    }
+    if (missing.length > 0) {
+      issues.push(`${relPath}: ADR missing required field(s): ${missing.join(", ")}`);
+    }
+  }
+  return issues;
+}
+
 export async function checkWikiIntegrity(
   targetRoot: string,
 ): Promise<{ issues: string[]; checkedLinks: number; scannedFiles: number }> {

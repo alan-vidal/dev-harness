@@ -14,5 +14,6 @@ role: Compact 5-line Architecture Decision Records (ADRs) to prevent re-debating
 - **Date:** 2026-12-17 | **Status:** Accepted | **Layers:** Events, Persistence
 - **Decision:** Persist domain events in `billing_outbox` inside the local transaction.
 - **Reason:** Prevents split-brain between `orders` and `billing` without distributed transactions.
+- **Trade-offs:** Adds eventual consistency delay; rejected synchronous cross-module command chaining.
 - **Files:** `shared/events/outbox.ts`, `modules/billing/infrastructure/schema.ts`
 -->

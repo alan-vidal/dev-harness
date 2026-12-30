@@ -175,6 +175,35 @@ async function checkBiomeConfig(
   }
 }
 
+async function checkVitePlusConfig(params: {
+  configRoot: string;
+  labelPrefix: string;
+  biomeExists: boolean;
+  warnings: string[];
+  failures: string[];
+  pushConfigIssue: (msg: string) => void;
+}): Promise<void> {
+  const { configRoot, labelPrefix, biomeExists, warnings, failures, pushConfigIssue } = params;
+  if (biomeExists) {
+    failures.push(
+      `toolchain_profile is 'vite-plus' but ${labelPrefix}biome.json still exists (XOR rule: remove biome.json to avoid dual linters)`,
+    );
+  }
+  const viteCfgFile = Bun.file(join(configRoot, "vite.config.ts"));
+  if (!(await viteCfgFile.exists())) {
+    pushConfigIssue(
+      `toolchain_profile is 'vite-plus' but ${labelPrefix}vite.config.ts was not found`,
+    );
+    return;
+  }
+  const viteText = await viteCfgFile.text();
+  if (viteText.includes("lint") && !/complexity|no-explicit-any|oxlint/i.test(viteText)) {
+    warnings.push(
+      `${labelPrefix}vite.config.ts configures lint without explicit complexity/no-explicit-any rules`,
+    );
+  }
+}
+
 async function checkStrictConfigs(
   targetRoot: string,
   meta: AgentStateMeta,
@@ -198,16 +227,14 @@ async function checkStrictConfigs(
 
   const biomeExists = await Bun.file(join(configRoot, "biome.json")).exists();
   if (meta.profile === "vite-plus") {
-    if (biomeExists) {
-      failures.push(
-        `toolchain_profile is 'vite-plus' but ${labelPrefix}biome.json still exists (XOR rule: remove biome.json to avoid dual linters)`,
-      );
-    }
-    if (!(await Bun.file(join(configRoot, "vite.config.ts")).exists())) {
-      pushConfigIssue(
-        `toolchain_profile is 'vite-plus' but ${labelPrefix}vite.config.ts was not found`,
-      );
-    }
+    await checkVitePlusConfig({
+      configRoot,
+      labelPrefix,
+      biomeExists,
+      warnings,
+      failures,
+      pushConfigIssue,
+    });
   } else if (biomeExists) {
     await checkBiomeConfig(configRoot, labelPrefix, pushConfigIssue);
   }

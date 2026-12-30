@@ -183,6 +183,9 @@ export async function checkSunsetDates(
   const issues: string[] = [];
   await checkDocSunsetDate(targetRoot, "docs/STACK_ADJUSTMENT.md", todayIso, issues);
   await checkDocSunsetDate(targetRoot, "docs/DESIGN_BRIEF.md", todayIso, issues);
+  for (const adrRel of await listSortedGlob(".harness/memory/decisions/*.md", targetRoot)) {
+    await checkDocSunsetDate(targetRoot, adrRel, todayIso, issues);
+  }
   await checkFlagRegistrySunsets(targetRoot, todayIso, issues);
   return issues;
 }
