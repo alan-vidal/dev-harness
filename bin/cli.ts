@@ -2,6 +2,7 @@
 
 import { resolve } from "node:path";
 import { runCheck } from "./lib/check.ts";
+import { runCiWatch } from "./lib/ci-watch.ts";
 import { runDoctor } from "./lib/doctor.ts";
 import type { DatabaseEngine } from "./lib/frontmatter.ts";
 import { pathExists, runInstall, runUpdate } from "./lib/fs-ops.ts";
@@ -48,7 +49,8 @@ Commands:
   scaffold --backup [dir] [--force]                                   Generate backup verifier, DR drill workflow & prod-readiness ledger
   scaffold --cutover [dir] [--provider aws|gcp|generic] [--force]     Generate GitHub protection script, escalation workflow, cloud verifier & runbook
   kickoff [dir] [--level l1|l2|l3] [--write] [--force]                Print or regenerate level-specific .harness/kickoff/KICKOFF.md prompt
-  verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
+  verify-diff [dir] (--agent <ID> | --pr-gate) [--base <ref>] [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
+  ci-watch [dir] [--workflow <name>] [--run-id <id>] [--branch <name>] [--wait] [--no-lesson]  Watch CI run, sanitize feedback & record lesson
   --version, -v                                                       Show CLI version
   --help, -h                                                          Show this help message
 `);
@@ -128,6 +130,10 @@ function parseCloudProvider(raw: string | undefined): CloudProvider {
 function resolveTargetDir(args: string[], command: string): string {
   const valueFlags = new Set([
     "--ref",
+    "--base",
+    "--workflow",
+    "--run-id",
+    "--branch",
     "--agent",
     "--files",
     "--module",
@@ -159,9 +165,12 @@ function resolveTargetDir(args: string[], command: string): string {
 }
 
 async function dispatchVerifyDiff(args: string[]): Promise<number> {
+  const prGate = args.includes("--pr-gate");
   const agent = getFlagValue(args, "--agent");
-  if (!agent) {
-    console.error("Error: verify-diff requires --agent <SA_BUILDER|SA3_DESIGN|SA_QA|...>");
+  if (!prGate && !agent) {
+    console.error(
+      "Error: verify-diff requires --agent <SA_BUILDER|SA3_DESIGN|SA_QA|...> or --pr-gate",
+    );
     return 1;
   }
   const hasEscalationFlag = args.includes("--approved-escalation");
@@ -171,6 +180,8 @@ async function dispatchVerifyDiff(args: string[]): Promise<number> {
   const filesRaw = getFlagValue(args, "--files");
   return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
     agent,
+    prGate,
+    baseRef: getFlagValue(args, "--base"),
     modules: parseModulesFlag(args),
     files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
     approvedEscalation: escalationTicket,
@@ -343,6 +354,14 @@ async function dispatch(
       });
     case "verify-diff":
       return dispatchVerifyDiff(args);
+    case "ci-watch":
+      return runCiWatch(resolveTargetDir(args, "ci-watch"), {
+        workflow: getFlagValue(args, "--workflow"),
+        runId: getFlagValue(args, "--run-id"),
+        branch: getFlagValue(args, "--branch"),
+        wait: args.includes("--wait"),
+        recordLesson: !args.includes("--no-lesson"),
+      });
     default:
       console.error(`Unknown command: ${command}\n`);
       printHelp(version);

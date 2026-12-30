@@ -15,6 +15,7 @@ export interface AgentStateMeta {
   databaseEngine: DatabaseEngine;
   multitenancy: boolean;
   i18nEnabled: boolean;
+  ciFirstRunPending: boolean;
   frontendRoot: string;
 }
 
@@ -176,6 +177,7 @@ export async function readAgentStateMeta(targetRoot: string): Promise<AgentState
       databaseEngine: "postgresql",
       multitenancy: false,
       i18nEnabled: false,
+      ciFirstRunPending: false,
       frontendRoot: ".",
     };
   }
@@ -195,6 +197,7 @@ export async function readAgentStateMeta(targetRoot: string): Promise<AgentState
     databaseEngine: parseDatabaseEngine(dbMatch?.[1], stackLevel),
     multitenancy: /^multitenancy:\s*true\b/m.test(text),
     i18nEnabled: /^i18n_enabled:\s*true\b/m.test(text),
+    ciFirstRunPending: /^\s*gate_ci_first_run:\s*pending\b/m.test(text),
     frontendRoot,
   };
 }

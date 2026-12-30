@@ -46,6 +46,7 @@ gates:
   gate_1_prd: pending
   gate_2_stack_hosting: pending
   gate_3_design_locked: pending
+  gate_ci_first_run: pending
 ---
 
 # Project Structural State (L1 Minimal)
