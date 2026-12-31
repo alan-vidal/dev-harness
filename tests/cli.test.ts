@@ -178,7 +178,7 @@ describe("dev-harness CLI", () => {
     expect(archRes.stdout).toContain(
       "client/UI layer must not import application or infrastructure",
     );
-    expect(archRes.stdout).toContain("empty catch block detected");
+    expect(archRes.stdout).toContain("error[no-empty-catch]");
     expect(archRes.stdout).toContain("Circular module dependency");
   });
 
@@ -224,7 +224,7 @@ describe("dev-harness CLI", () => {
       "must import from '$modules/billing/client', not server barrel '$modules/billing'",
     );
     expect(archRes.stdout).toContain("direct console.* call in production code");
-    expect(archRes.stdout).toContain("hardcoded role check detected");
+    expect(archRes.stdout).toContain("error[no-hardcoded-role-check]");
     expect(archRes.stdout).toContain("hardcoded secret fallback detected");
     expect(archRes.stdout).toContain("exceeds soft service ceiling (500 LOC)");
     expect(archRes.stdout).not.toContain("modules/core/domain/rbac.ts");
@@ -311,9 +311,9 @@ describe("dev-harness CLI", () => {
 
     const res = await runCli(["check", "--arch"], dir);
     expect(res.exitCode).toBe(1);
-    expect(res.stdout).toContain("unsanitized {@html} detected");
+    expect(res.stdout).toContain("error[no-unsafe-html]");
     expect(res.stdout).not.toContain("Safe.svelte");
-    expect(res.stdout).toContain("interpolated template inside sql.raw() detected");
+    expect(res.stdout).toContain("error[no-sql-string-interp]");
     expect(res.stdout).toContain("potential literal OpenAI/API key detected in source code");
     expect(res.stdout).toContain(".gitignore must exclude `.env`");
   });
@@ -337,7 +337,7 @@ describe("dev-harness CLI", () => {
 
     const res = await runCli(["check", "--arch"], dir);
     expect(res.exitCode).toBe(1);
-    expect(res.stdout).toContain("wildcard cache KEYS * / .keys('*') detected");
+    expect(res.stdout).toContain("error[no-cache-keys-wildcard]");
     expect(res.stdout).toContain("Cache-Control 'public' detected alongside auth/RBAC context");
   });
 

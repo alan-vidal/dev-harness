@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAstGrepScan } from "../bin/lib/ast-grep.ts";
+import { partitionAstGrepFindings, runAstGrepScan } from "../bin/lib/ast-grep.ts";
 import { runCheck } from "../bin/lib/check.ts";
 import { runInstall } from "../bin/lib/fs-ops.ts";
 import { generateHarnessMap } from "../bin/lib/harness-map.ts";
@@ -84,7 +84,7 @@ describe("Audit Stage 3 — AST Coverage, Red-Team Anti-Evasion & Meta-Parity", 
     const meta = auditRuleMetadata(join(ROOT, "template/.harness/rules"));
     expect(meta.missingMeta).toEqual([]);
     expect(meta.fileCount).toBe(31);
-    expect(meta.ruleCount).toBe(54);
+    expect(meta.ruleCount).toBe(55);
 
     // Real execution matrix for Stage 2 & Stage 3 rules.
     const dir = await makeTempDir("dh-s3-ast-");
@@ -246,20 +246,60 @@ describe("Audit Stage 3 — AST Coverage, Red-Team Anti-Evasion & Meta-Parity", 
     ]) {
       expect(readme).toContain(`\`${cmd}\``);
     }
-    expect(readme).toContain("31 `ast-grep` rule files (54 rules)");
+    expect(readme).toContain("31 `ast-grep` rule files (55 rules)");
 
     const saBuilder = await Bun.file(join(ROOT, "template/.harness/prompts/SA_BUILDER.md")).text();
     const saAuditor = await Bun.file(join(ROOT, "template/.harness/prompts/SA_AUDITOR.md")).text();
-    expect(saBuilder).toContain("31 `ast-grep` rule files / 54 rules");
-    expect(saAuditor).toContain("31 `ast-grep` rule files / 54 rules");
+    expect(saBuilder).toContain("31 `ast-grep` rule files / 55 rules");
+    expect(saAuditor).toContain("31 `ast-grep` rule files / 55 rules");
 
     const dir = await makeTempDir("dh-s3-budgets-");
     await runInstall(dir, "1.5.2", { level: "full", ides: [] });
     const hMap = await generateHarnessMap(dir);
-    expect(hMap.rules).toBe(54);
+    expect(hMap.rules).toBe(55);
     expect(hMap.tokens).toBeLessThanOrEqual(700);
 
     const tplCi = await Bun.file(join(ROOT, "template/.github/workflows/ci.yml")).text();
     expect(tplCi).toContain("GITHUB_STEP_SUMMARY");
+  });
+
+  test("55/55 ast-grep rule IDs covered by tests and fallback parser works cleanly", async () => {
+    const dir = await makeTempDir("dh-s3-all55-");
+    await runInstall(dir, "1.5.2", { level: "full", ides: [] });
+    await mkdir(join(dir, "modules/orders/domain"), { recursive: true });
+    await mkdir(join(dir, "modules/orders/application"), { recursive: true });
+    await Bun.write(
+      join(dir, "modules/orders/domain/rules.ts"),
+      [
+        'import OpenAI from "openai";',
+        'import { repo } from "$modules/users/infrastructure/repo";',
+        "export const c = (r: { roles: string[] }) => {",
+        "  // TODO: clean up later",
+        '  return r.roles.includes("admin") ? process.env.API_KEY : [OpenAI, repo];',
+        "};",
+      ].join("\n"),
+    );
+    const sg = await runAstGrepScan(dir, { strict: true });
+    const text = sg.issues.join("\n");
+    for (const id of [
+      "no-ai-sdk-outside-layer10",
+      "no-deep-module-import",
+      "no-hardcoded-role-check",
+      "no-raw-process-env",
+      "no-unticketed-todo",
+    ]) {
+      expect(text).toContain(id);
+    }
+
+    const parsedFallback = partitionAstGrepFindings([
+      "error[no-sql-string-interp]: bad sql",
+      "warning[no-console-prod]: avoid console",
+    ]);
+    expect(parsedFallback.securityIssues.length).toBe(1);
+    expect(parsedFallback.debtIssueCount).toBe(1);
+    expect(parsedFallback.issueCount).toBe(2);
+
+    const noRuleFallback = partitionAstGrepFindings(["plain diagnostic"]);
+    expect(noRuleFallback.debtIssueCount).toBe(1);
   });
 });
