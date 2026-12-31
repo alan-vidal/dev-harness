@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { generateHarnessMap } from "./harness-map.ts";
 
 interface ModuleSummary {
@@ -41,12 +41,21 @@ export function extractTsExportNames(source: string): string[] {
   return [...names].sort();
 }
 
-export function extractTsModuleDeps(source: string, ownSlug: string): string[] {
+export function extractTsModuleDeps(source: string, ownSlug: string, relPath?: string): string[] {
   const deps = new Set<string>();
   const regex = /from\s+["'](?:\$modules|\.\.\/\.\.)\/([^/'"]+)/g;
   for (const match of source.matchAll(regex)) {
     if (match[1] && match[1] !== ownSlug) {
       deps.add(match[1]);
+    }
+  }
+  if (relPath) {
+    const relRe = /from\s+["'](\.[^"']+)["']/g;
+    for (const match of source.matchAll(relRe)) {
+      if (!match[1]) continue;
+      const normalized = posix.normalize(posix.join(posix.dirname(relPath), match[1]));
+      const target = normalized.match(/^modules\/([^/]+)/)?.[1];
+      if (target && target !== ownSlug) deps.add(target);
     }
   }
   return [...deps].sort();
@@ -90,7 +99,7 @@ async function scanSingleTsModule(targetRoot: string, slug: string): Promise<Mod
     cwd: targetRoot,
   })) {
     const text = await Bun.file(join(targetRoot, f)).text();
-    for (const dep of extractTsModuleDeps(text, slug)) depSet.add(dep);
+    for (const dep of extractTsModuleDeps(text, slug, f.replace(/\\/g, "/"))) depSet.add(dep);
   }
   return {
     slug,

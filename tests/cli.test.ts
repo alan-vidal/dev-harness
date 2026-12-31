@@ -174,11 +174,11 @@ describe("dev-harness CLI", () => {
     expect(archRes.stdout).toContain(
       "domain layer must not import infrastructure/ORM/src/framework",
     );
-    expect(archRes.stdout).toContain("domain layer must not access process.env/Bun.env directly");
+    expect(archRes.stdout).toContain("no-raw-process-env");
     expect(archRes.stdout).toContain(
       "client/UI layer must not import application or infrastructure",
     );
-    expect(archRes.stdout).toContain("empty catch block detected");
+    expect(archRes.stdout).toContain("error[no-empty-catch]");
     expect(archRes.stdout).toContain("Circular module dependency");
   });
 
@@ -224,7 +224,7 @@ describe("dev-harness CLI", () => {
       "must import from '$modules/billing/client', not server barrel '$modules/billing'",
     );
     expect(archRes.stdout).toContain("direct console.* call in production code");
-    expect(archRes.stdout).toContain("hardcoded role check detected");
+    expect(archRes.stdout).toContain("error[no-hardcoded-role-check]");
     expect(archRes.stdout).toContain("hardcoded secret fallback detected");
     expect(archRes.stdout).toContain("exceeds soft service ceiling (500 LOC)");
     expect(archRes.stdout).not.toContain("modules/core/domain/rbac.ts");
@@ -311,9 +311,9 @@ describe("dev-harness CLI", () => {
 
     const res = await runCli(["check", "--arch"], dir);
     expect(res.exitCode).toBe(1);
-    expect(res.stdout).toContain("unsanitized {@html} detected");
+    expect(res.stdout).toContain("error[no-unsafe-html]");
     expect(res.stdout).not.toContain("Safe.svelte");
-    expect(res.stdout).toContain("interpolated template inside sql.raw() detected");
+    expect(res.stdout).toContain("error[no-sql-string-interp]");
     expect(res.stdout).toContain("potential literal OpenAI/API key detected in source code");
     expect(res.stdout).toContain(".gitignore must exclude `.env`");
   });
@@ -337,7 +337,7 @@ describe("dev-harness CLI", () => {
 
     const res = await runCli(["check", "--arch"], dir);
     expect(res.exitCode).toBe(1);
-    expect(res.stdout).toContain("wildcard cache KEYS * / .keys('*') detected");
+    expect(res.stdout).toContain("error[no-cache-keys-wildcard]");
     expect(res.stdout).toContain("Cache-Control 'public' detected alongside auth/RBAC context");
   });
 
@@ -450,7 +450,7 @@ describe("dev-harness CLI", () => {
       "forbidden Go deep import into module 'billing/infrastructure'",
     );
     expect(archRes.stdout).toContain("Go domain layer must not import infrastructure/DB/transport");
-    expect(archRes.stdout).toContain("Go domain layer must not call os.Getenv directly");
+    expect(archRes.stdout).toContain("go-no-raw-env");
     expect(archRes.stdout).toContain(
       "Circular module dependency: go:billing -> go:orders -> go:billing",
     );
@@ -470,7 +470,7 @@ describe("dev-harness CLI", () => {
     expect(Math.ceil(content.length / 4)).toBeLessThanOrEqual(700);
     expect(content).toContain("c/ARCHITECTURE.md");
     expect(content).toContain("SA_BUILDER");
-    expect(content).toMatch(/\b2\d ast-grep/);
+    expect(content).toMatch(/\b[5-9]\d ast-grep/);
 
     const agentsLines = (await Bun.file(join(dir, "AGENTS.md")).text()).split("\n").length;
     expect(agentsLines).toBeLessThanOrEqual(60);

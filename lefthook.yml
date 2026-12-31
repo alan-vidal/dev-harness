@@ -1,0 +1,23 @@
+pre-commit:
+  parallel: true
+  commands:
+    lint:
+      run: bunx biome check --staged
+    typecheck:
+      run: bun run typecheck
+    gitleaks-staged:
+      run: gitleaks protect --staged --redact --exit-code 1
+    governance:
+      run: bun run check:governance
+    template:
+      run: bun run check:template
+
+commit-msg:
+  commands:
+    conventional-commit:
+      run: >
+        bun -e 'const msg = await Bun.file(process.argv[1]).text();
+        if (!/^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: .+/.test(msg.trim())) {
+          console.error("Commit message must follow Conventional Commits (e.g. feat(security): enforce RLS)");
+          process.exit(1);
+        }' {1}

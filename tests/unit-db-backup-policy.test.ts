@@ -145,7 +145,7 @@ describe("Phase 1 (Priority High): DB backup SSOT, multi-engine & control gaps",
     });
     await runScaffoldGate2B(pgGoDir, { level: "go" });
     const pgSql = await Bun.file(
-      join(pgGoDir, "shared/database/migrations/0000_audit_logs_partitioned.sql"),
+      join(pgGoDir, "internal/shared/database/migrations/0000_audit_logs_partitioned.sql"),
     ).text();
     expect(pgSql).toContain("SET search_path = ''");
     expect(pgSql).toContain("audit_logs_default");
@@ -180,8 +180,10 @@ describe("Phase 2 (Priority Medium): Runtime safeguards, logger, verify-diff & b
 
     const envText = await Bun.file(join(dir, "shared/config/env.ts")).text();
     expect(envText).toContain("validateProductionDatabaseUrl");
+    expect(envText).toContain("validateNonProdDatabaseIsolation");
     expect(envText).toContain("sslmode=(?:verify-full|verify-ca|require)");
-    expect(envText).toContain("ALLOW_DB_SUPERUSER");
+    expect(envText).not.toContain("ALLOW_DB_SUPERUSER");
+    expect(envText).not.toContain("ALLOW_INSECURE_DB_TLS");
 
     const loggerText = await Bun.file(join(dir, "shared/logger/index.ts")).text();
     expect(loggerText).toContain("database_url");
@@ -251,15 +253,22 @@ describe("Phase 2 (Priority Medium): Runtime safeguards, logger, verify-diff & b
       }),
     ).toBe(1);
 
-    expect(
-      await runVerifyDiff(dir, {
-        agent: "SA_BUILDER",
-        files: ["Dockerfile", "docker-compose.prod.yml", "postgresql.conf"],
-        diffText: "",
-        approvedEscalation: "INC-404",
-        reason: "Enable PostgreSQL TLS and archive_mode",
-      }),
-    ).toBe(0);
+    const prevCi = process.env.CI;
+    delete process.env.CI;
+    try {
+      expect(
+        await runVerifyDiff(dir, {
+          agent: "SA_BUILDER",
+          files: ["Dockerfile", "docker-compose.prod.yml", "postgresql.conf"],
+          diffText: "",
+          approvedEscalation: "INC-404",
+          reason: "Enable PostgreSQL TLS and archive_mode",
+        }),
+      ).toBe(0);
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
+    }
 
     // Forbidden governance files remain blocked even with escalation
     expect(
@@ -431,11 +440,7 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
         periodicRestoreDrill: verifiedCheck,
         deepSastTaint: verifiedCheck,
         stagingDastZap: verifiedCheck,
-        liveRlsIdorTests: {
-          status: "not_applicable",
-          evidence: "single-tenant",
-          verifiedBy: "sre",
-        },
+        liveRlsIdorTests: verifiedCheck,
       },
     };
     await Bun.write(join(dir, ".harness/memory/prod-readiness.json"), JSON.stringify(staleLedger));
@@ -475,6 +480,13 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
     expect(await runCheck(dir, "1.4.1", { arch: false, dbPolicy: true, prod: true })).toBe(1);
 
     await Bun.write(join(dir, ".harness/memory/prod-readiness.json"), JSON.stringify(staleLedger));
+    // Placeholder @project-maintainers in CODEOWNERS blocks --prod until real reviewers are set
+    expect(await runCheck(dir, "1.4.1", { arch: false, dbPolicy: true, prod: true })).toBe(1);
+    const coPath = join(dir, ".github/CODEOWNERS");
+    await Bun.write(
+      coPath,
+      (await Bun.file(coPath).text()).replaceAll("@project-maintainers", "@acme/platform"),
+    );
     expect(await runCheck(dir, "1.4.1", { arch: false, dbPolicy: true, prod: true })).toBe(0);
   });
 
@@ -494,7 +506,7 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
     expect(
       await runVerifyDiff(mysqlDir, {
         agent: "SA_BUILDER",
-        files: ["shared/database/migrations/0001.sql"],
+        files: ["shared/database/0001.sql"],
         diffText: "+CREATE INDEX idx_users_email ON users(email);\n",
       }),
     ).toBe(0);
@@ -504,7 +516,7 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
     expect(
       await runVerifyDiff(noneDir, {
         agent: "SA_BUILDER",
-        files: ["shared/database/migrations/0001.sql"],
+        files: ["shared/database/0001.sql"],
         diffText: "+DROP TABLE users;\n",
       }),
     ).toBe(0);

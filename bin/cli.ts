@@ -2,6 +2,7 @@
 
 import { resolve } from "node:path";
 import { runCheck } from "./lib/check.ts";
+import { runCiWatch } from "./lib/ci-watch.ts";
 import { runDoctor } from "./lib/doctor.ts";
 import type { DatabaseEngine } from "./lib/frontmatter.ts";
 import { pathExists, runInstall, runUpdate } from "./lib/fs-ops.ts";
@@ -11,12 +12,14 @@ import { runLearn } from "./lib/learn.ts";
 import { parseIdeList, runUninstall } from "./lib/lifecycle.ts";
 import { type InstallLevel, readManifest } from "./lib/manifest.ts";
 import { runMap } from "./lib/map.ts";
-import { runScaffoldBackup, runScaffoldGate2B } from "./lib/scaffold.ts";
+import { runScaffoldBackup, runScaffoldCutover, runScaffoldGate2B } from "./lib/scaffold.ts";
+import type { CloudProvider } from "./lib/scaffold-cutover.ts";
 import { runSkillAudit, type SkillApprovalStatus } from "./lib/skill-audit.ts";
 import { runGenerateSbom } from "./lib/supply-chain.ts";
 import { runVerifyDiff } from "./lib/verify-diff.ts";
 import {
   isInteractiveTerminal,
+  parseCodeownerChoice,
   promptInstallWizard,
   type SelectedStackLevel,
 } from "./lib/wizard.ts";
@@ -31,21 +34,23 @@ Usage:
   bunx github:alan-vidal/dev-harness <command> [options]
 
 Commands:
-  init / install [dir] [--level l1|l2|l3|full] [--db <engine>] [--ides ...] [--yes]  Interactive setup (db: postgresql|mysql|sqlite|mongodb|none)
+  init / install [dir] [--level l1|l2|l3|full] [--db <engine>] [--ides ...] [--codeowner @org/team] [--yes]  Interactive setup
   ides [dir] [claude,gemini,copilot,cursor,windsurf|all|none]         Add, switch, or remove IDE shims anytime after install (interactive in TTY)
   update [--local] [--ref <tag|sha>] [--dry-run] [--ides ...]         Refresh governance, backup customizations, migrate & prune orphans
   uninstall [dir] [--dry-run] [--include-memory]                      Remove tracked harness files safely via manifest.lock.json
   check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses] [--db-policy] [--prod]  Validate SHA-256, arch, AST, licenses & DB policy
   sbom [dir] [--out <path>]                                           Generate offline CycloneDX 1.5 SBOM JSON
   map [dir] [--wiki] [--harness] [--self] [--scope <slug>]            Generate .agents/repo_map.md & L3 .agents/harness_map.md jump index
-  doctor [dir] [--strict]                                             Zero-token environment preflight (Bun, git, linter, ast-grep)
+  doctor [dir] [--strict] [--offline]                                 Zero-token environment preflight (Bun, git, linter, ast-grep)
   skill-audit [dir] [--path <path>] [--approve <slug>] [--status approved|adapted|quarantined]  Audit external skills & manage SHA-256 adapters
   learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
   scaffold --gate2b [dir] [--level l1|ts|go] [--force]                Generate Day-0 L2 (TS), L3 (Go) or L1 foundations
   scaffold --visual-audit [dir] [--force]                             Generate scripts/visual-audit.ts (Playwright + axe-core + CWV) for any level
   scaffold --backup [dir] [--force]                                   Generate backup verifier, DR drill workflow & prod-readiness ledger
+  scaffold --cutover [dir] [--provider aws|gcp|generic] [--force]     Generate GitHub protection script, escalation workflow, cloud verifier & runbook
   kickoff [dir] [--level l1|l2|l3] [--write] [--force]                Print or regenerate level-specific .harness/kickoff/KICKOFF.md prompt
-  verify-diff [dir] --agent <ID> [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
+  verify-diff [dir] (--agent <ID> | --pr-gate) [--base <ref>] [--modules a,b] [--approved-escalation <scope>:<TICKET>] [--escalation-scope <s1,s2>] [--reason "..."]  Scopes: sensitive,sql,deps,hooks,harness,public-route,all
+  ci-watch [dir] [--workflow <name>] [--run-id <id>] [--branch <name>] [--wait] [--no-lesson]  Watch CI run, sanitize feedback & record lesson
   --version, -v                                                       Show CLI version
   --help, -h                                                          Show this help message
 `);
@@ -115,9 +120,20 @@ function parseModulesFlag(args: string[]): string[] | undefined {
     .filter((m) => m.length > 0);
 }
 
+function parseCloudProvider(raw: string | undefined): CloudProvider {
+  if (!raw) return "generic";
+  const lower = raw.toLowerCase();
+  if (lower === "aws" || lower === "gcp" || lower === "generic") return lower;
+  throw new Error(`Invalid --provider '${raw}'. Expected aws, gcp, or generic.`);
+}
+
 function resolveTargetDir(args: string[], command: string): string {
   const valueFlags = new Set([
     "--ref",
+    "--base",
+    "--workflow",
+    "--run-id",
+    "--branch",
     "--agent",
     "--files",
     "--module",
@@ -125,6 +141,8 @@ function resolveTargetDir(args: string[], command: string): string {
     "--level",
     "--db",
     "--ides",
+    "--codeowner",
+    "--provider",
     "--set",
     "--path",
     "--approve",
@@ -132,6 +150,7 @@ function resolveTargetDir(args: string[], command: string): string {
     "--out",
     "--scope",
     "--approved-escalation",
+    "--escalation-scope",
     "--reason",
   ]);
   for (let i = 0; i < args.length; i += 1) {
@@ -147,21 +166,37 @@ function resolveTargetDir(args: string[], command: string): string {
 }
 
 async function dispatchVerifyDiff(args: string[]): Promise<number> {
+  const prGate = args.includes("--pr-gate");
   const agent = getFlagValue(args, "--agent");
-  if (!agent) {
-    console.error("Error: verify-diff requires --agent <SA_BUILDER|SA3_DESIGN|SA_QA|...>");
+  if (!prGate && !agent) {
+    console.error(
+      "Error: verify-diff requires --agent <SA_BUILDER|SA3_DESIGN|SA_QA|...> or --pr-gate",
+    );
     return 1;
   }
   const hasEscalationFlag = args.includes("--approved-escalation");
   const escalationTicket = hasEscalationFlag
     ? (getFlagValue(args, "--approved-escalation") ?? "")
     : undefined;
+  const scopesRaw = getFlagValue(args, "--escalation-scope");
   const filesRaw = getFlagValue(args, "--files");
+  if (filesRaw !== undefined && process.env.CI === "true") {
+    console.error("verify-diff FAIL: --files override is forbidden when CI=true");
+    return 1;
+  }
   return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
     agent,
+    prGate,
+    baseRef: getFlagValue(args, "--base"),
     modules: parseModulesFlag(args),
     files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
     approvedEscalation: escalationTicket,
+    escalationScopes: scopesRaw
+      ? scopesRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      : undefined,
     reason: getFlagValue(args, "--reason"),
   });
 }
@@ -175,17 +210,20 @@ async function dispatchInstallOrInit(
   const rawLevel = getFlagValue(args, "--level");
   const databaseEngine = parseDatabaseEngineFlag(getFlagValue(args, "--db"));
   const idesFlag = getFlagValue(args, "--ides");
+  const codeownerFlag = parseCodeownerChoice(getFlagValue(args, "--codeowner") ?? "");
   const nonInteractive =
     args.includes("--yes") ||
     args.includes("-y") ||
     rawLevel !== undefined ||
     databaseEngine !== undefined ||
     idesFlag !== undefined ||
+    codeownerFlag !== undefined ||
     !isInteractiveTerminal();
 
   let level = parseLevel(rawLevel);
   let stackLevel = parseStackLevelHint(rawLevel);
   let ides = idesFlag !== undefined ? parseIdeList(idesFlag) : undefined;
+  let codeowner = codeownerFlag;
   let runScaffold = args.includes("--scaffold");
 
   if (!nonInteractive) {
@@ -193,10 +231,11 @@ async function dispatchInstallOrInit(
     level = wizard.installLevel;
     stackLevel = wizard.stackLevel;
     ides = wizard.ides;
+    codeowner = wizard.codeowner;
     runScaffold = wizard.runScaffold;
   }
 
-  await runInstall(target, version, { level, stackLevel, databaseEngine, ides });
+  await runInstall(target, version, { level, stackLevel, databaseEngine, ides, codeowner });
   if (runScaffold) {
     console.log("");
     await runScaffoldGate2B(target, { level: stackLevel === "L3" ? "go" : "ts" });
@@ -287,7 +326,10 @@ async function dispatch(
         scope: getFlagValue(args, "--scope"),
       });
     case "doctor":
-      return runDoctor(target, version, { strict: args.includes("--strict") });
+      return runDoctor(target, version, {
+        strict: args.includes("--strict"),
+        offline: args.includes("--offline"),
+      });
     case "skill-audit":
       return runSkillAudit(target, {
         targetPath: getFlagValue(args, "--path"),
@@ -300,9 +342,17 @@ async function dispatch(
       if (args.includes("--backup")) {
         return runScaffoldBackup(target, { force: args.includes("--force") });
       }
+      if (args.includes("--cutover")) {
+        return runScaffoldCutover(target, {
+          force: args.includes("--force"),
+          provider: parseCloudProvider(getFlagValue(args, "--provider")),
+        });
+      }
       const visualAuditOnly = args.includes("--visual-audit");
       if (!args.includes("--gate2b") && !visualAuditOnly) {
-        console.error("Error: scaffold supports `--gate2b`, `--visual-audit`, or `--backup`");
+        console.error(
+          "Error: scaffold supports `--gate2b`, `--visual-audit`, `--backup`, or `--cutover`",
+        );
         return 1;
       }
       return runScaffoldGate2B(target, {
@@ -319,6 +369,14 @@ async function dispatch(
       });
     case "verify-diff":
       return dispatchVerifyDiff(args);
+    case "ci-watch":
+      return runCiWatch(resolveTargetDir(args, "ci-watch"), {
+        workflow: getFlagValue(args, "--workflow"),
+        runId: getFlagValue(args, "--run-id"),
+        branch: getFlagValue(args, "--branch"),
+        wait: args.includes("--wait"),
+        recordLesson: !args.includes("--no-lesson"),
+      });
     default:
       console.error(`Unknown command: ${command}\n`);
       printHelp(version);

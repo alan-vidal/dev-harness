@@ -1,7 +1,14 @@
 import { join } from "node:path";
 import { checkArchitectureBoundaries } from "./arch-scan.ts";
-import { type AstGrepResult, runAstGrepScan } from "./ast-grep.ts";
+import { runAstGrepScan } from "./ast-grep.ts";
 import {
+  printWarnings,
+  reportAstGrepResult,
+  reportSection,
+  runHygieneChecks,
+} from "./check-hygiene.ts";
+import {
+  checkDecisionsIntegrity,
   checkFrontmatterIntegrity,
   checkGitignorePolicy,
   checkLessonsInbox,
@@ -21,7 +28,13 @@ import { type DatabaseEngine, readAgentStateMeta } from "./frontmatter.ts";
 import { pathExists } from "./fs-ops.ts";
 import { verifyGovernanceIntegrity } from "./lifecycle.ts";
 import { COLD_START_MAX_TOKENS, getFilesForLevel, type InstallLevel } from "./manifest.ts";
-import { checkGate2BFoundations, checkGoGate2BFoundations } from "./scan-sql-secrets.ts";
+import { auditMcpConfigs } from "./mcp-audit.ts";
+import {
+  checkGate2BFoundations,
+  checkGoGate2BFoundations,
+  checkStrictEdgeSecurity,
+  listSortedGlob,
+} from "./scan-sql-secrets.ts";
 import { auditInstalledSkills } from "./skill-audit.ts";
 import { checkTransitiveLicenses } from "./supply-chain.ts";
 import { readGitChangedAndUntrackedFiles } from "./verify-diff.ts";
@@ -34,39 +47,6 @@ export interface CheckOptions {
   licenses?: boolean;
   dbPolicy?: boolean;
   prod?: boolean;
-}
-
-function reportSection(label: string, passMsg: string, issues: string[], failures: string[]): void {
-  if (issues.length === 0) {
-    console.log(`  [PASS] ${label} (${passMsg})`);
-    return;
-  }
-  console.log(`  [FAIL] ${label} (${issues.length} issue(s))`);
-  for (const issue of issues) {
-    console.log(`         - ${issue}`);
-    failures.push(issue);
-  }
-}
-
-function reportAstGrepResult(
-  sgResult: AstGrepResult,
-  ratchetActive: boolean,
-  failures: string[],
-): void {
-  if (sgResult.status === "pass") {
-    console.log("  [PASS] ast-grep YAML rules (.harness/sgconfig.yml)");
-  } else if (sgResult.status === "fail") {
-    if (ratchetActive && !sgResult.missingBinary) {
-      const count = sgResult.issueCount ?? sgResult.issues.length;
-      console.log(
-        `  [WARN] ast-grep YAML rules (${count} baseline finding(s) tracked by debt-budget.json)`,
-      );
-      return;
-    }
-    reportSection("ast-grep YAML rules", "", sgResult.issues, failures);
-  } else {
-    console.log(`  [WARN] ast-grep YAML rules skipped (${sgResult.reason})`);
-  }
 }
 
 async function reportBoundariesOrRatchet(params: {
@@ -97,6 +77,62 @@ async function reportBoundariesOrRatchet(params: {
   );
 }
 
+async function appendStrictEdgeIssues(
+  targetRoot: string,
+  arch: { issues: string[]; securityIssues: string[] },
+): Promise<void> {
+  for (const edgeIssue of await checkStrictEdgeSecurity(targetRoot)) {
+    if (!arch.securityIssues.includes(edgeIssue)) arch.securityIssues.push(edgeIssue);
+    if (!arch.issues.includes(edgeIssue)) arch.issues.push(edgeIssue);
+  }
+}
+
+async function checkModuleSpecsSync(
+  targetRoot: string,
+  enabled: boolean,
+  failures: string[],
+): Promise<void> {
+  if (!enabled) return;
+  const specs = await listSortedGlob("docs/specs/*.md", targetRoot);
+  if (specs.length === 0) return;
+  const specSet = new Set(specs.map((rel) => rel.replace(/^docs\/specs\/|\.md$/g, "")));
+  const moduleIndices = await listSortedGlob("modules/*/index.ts", targetRoot);
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const rel of moduleIndices) {
+    const slug = rel.split("/")[1] ?? "";
+    if (!slug || slug === "core" || seen.has(slug) || specSet.has(slug)) continue;
+    seen.add(slug);
+    missing.push(`modules/${slug}/: missing synchronized spec docs/specs/${slug}.md`);
+  }
+  for (const rel of await listSortedGlob("internal/modules/*/*.go", targetRoot)) {
+    if (rel.endsWith("_test.go")) continue;
+    const slug = rel.split("/")[2] ?? "";
+    if (!slug || slug === "core" || seen.has(slug) || specSet.has(slug)) continue;
+    seen.add(slug);
+    missing.push(`internal/modules/${slug}/: missing synchronized spec docs/specs/${slug}.md`);
+  }
+  if (missing.length > 0) {
+    reportSection("Module specification sync (anti-opacity)", "", missing, failures);
+  }
+}
+
+async function collectGate2BWarnings(
+  targetRoot: string,
+  level: InstallLevel,
+  stackLevel: "L1" | "L2" | "L3" | "uninitialized",
+): Promise<string[]> {
+  if (level !== "full") return [];
+  const warnings: string[] = [];
+  if (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists()) {
+    warnings.push(...(await checkGate2BFoundations(targetRoot)));
+  }
+  if (stackLevel === "L3" && (await pathExists(join(targetRoot, "internal")))) {
+    warnings.push(...(await checkGoGate2BFoundations(targetRoot)));
+  }
+  return warnings;
+}
+
 async function runArchSection(params: {
   targetRoot: string;
   level: InstallLevel;
@@ -120,36 +156,35 @@ async function runArchSection(params: {
     failures,
   } = params;
   const changed = Boolean(options.changed);
+  const sgResult = await runAstGrepScan(targetRoot, {
+    strict: Boolean(options.strict),
+    changedFiles: changedList,
+  });
+  const hasAstGrep = sgResult.status !== "skipped" && !sgResult.missingBinary;
   const arch = await checkArchitectureBoundaries(targetRoot, {
     changedFiles: changedList ? new Set(changedList) : undefined,
     multitenancy,
     i18nEnabled,
     databaseEngine,
+    hasAstGrep,
   });
   const archDebtCount = Math.max(0, arch.issues.length - arch.securityIssues.length);
-  const gate2bWarnings: string[] = [];
-  if (level === "full" && (await Bun.file(join(targetRoot, "src/hooks.server.ts")).exists())) {
-    gate2bWarnings.push(...(await checkGate2BFoundations(targetRoot)));
-  }
-  if (level === "full" && stackLevel === "L3" && (await pathExists(join(targetRoot, "internal")))) {
-    gate2bWarnings.push(...(await checkGoGate2BFoundations(targetRoot)));
-  }
-  const allWarnings = [...arch.warnings, ...gate2bWarnings];
-  const sgResult = await runAstGrepScan(targetRoot, {
-    strict: Boolean(options.strict),
-    changedFiles: changedList,
-  });
+  const allWarnings = [
+    ...arch.warnings,
+    ...(await collectGate2BWarnings(targetRoot, level, stackLevel)),
+  ];
+  if (options.strict) await appendStrictEdgeIssues(targetRoot, arch);
   const astGrepIssues =
     sgResult.status === "fail" && !sgResult.missingBinary
-      ? (sgResult.issueCount ?? sgResult.issues.length)
+      ? (sgResult.debtIssueCount ?? sgResult.issueCount ?? sgResult.issues.length)
       : 0;
   const ratchet = await evaluateDebtRatchet(
     targetRoot,
     { archIssues: archDebtCount, softWarnings: allWarnings.length, astGrepIssues },
     { snapshotDebt: Boolean(options.snapshotDebt) },
   );
-  const hasBudgetFile = await Bun.file(join(targetRoot, ".harness/debt-budget.json")).exists();
-  const ratchetActive = hasBudgetFile && !changed;
+  const ratchetActive =
+    (await Bun.file(join(targetRoot, ".harness/debt-budget.json")).exists()) && !changed;
   if (arch.securityIssues.length > 0) {
     reportSection(
       "Security & schema blockers (never ratcheted)",
@@ -176,6 +211,39 @@ async function runArchSection(params: {
     for (const warn of allWarnings) console.log(`         - ${warn}`);
   }
   reportAstGrepResult(sgResult, ratchetActive, failures);
+  await checkModuleSpecsSync(targetRoot, Boolean(options.strict) && !changed, failures);
+}
+
+async function runSkillAndMcpChecks(
+  targetRoot: string,
+  strict: boolean,
+  failures: string[],
+): Promise<void> {
+  const hasSkills =
+    (await pathExists(join(targetRoot, ".harness/skills"))) ||
+    (await pathExists(join(targetRoot, ".agents/skills")));
+  if (hasSkills) {
+    const skillAudit = await auditInstalledSkills(targetRoot, { strict });
+    if (skillAudit.skills.length > 0) {
+      reportSection(
+        "Installed skills security gate (.harness/skills/ & .agents/skills/)",
+        `${skillAudit.skills.length} skill(s) scanned, 0 critical security blockers`,
+        skillAudit.blockers,
+        failures,
+      );
+      printWarnings("Installed skill admission & friction advisories", skillAudit.warnings);
+    }
+  }
+  const mcpAudit = await auditMcpConfigs(targetRoot, { strict });
+  if (mcpAudit.foundFiles.length > 0) {
+    reportSection(
+      "MCP configuration governance",
+      `${mcpAudit.foundFiles.length} config file(s) verified`,
+      mcpAudit.blockers,
+      failures,
+    );
+    printWarnings("MCP advisories", mcpAudit.warnings);
+  }
 }
 
 async function runMemoryAndWikiChecks(
@@ -186,6 +254,7 @@ async function runMemoryAndWikiChecks(
 ): Promise<void> {
   const antiRotIssues = [
     ...(await checkExemplarsIntegrity(targetRoot)),
+    ...(await checkDecisionsIntegrity(targetRoot)),
     ...(await checkSunsetDates(targetRoot)),
     ...(await checkHarnessVersionDrift(targetRoot, version)),
   ];
@@ -211,23 +280,7 @@ async function runMemoryAndWikiChecks(
       failures,
     );
   }
-  if (await pathExists(join(targetRoot, ".agents/skills"))) {
-    const skillAudit = await auditInstalledSkills(targetRoot, { strict });
-    if (skillAudit.skills.length > 0) {
-      reportSection(
-        "Installed skills security gate (.agents/skills/)",
-        `${skillAudit.skills.length} skill(s) scanned, 0 critical security blockers`,
-        skillAudit.blockers,
-        failures,
-      );
-      if (skillAudit.warnings.length > 0) {
-        console.log(
-          `  [WARN] Installed skill admission & friction advisories (${skillAudit.warnings.length} item(s))`,
-        );
-        for (const warn of skillAudit.warnings) console.log(`         - ${warn}`);
-      }
-    }
-  }
+  await runSkillAndMcpChecks(targetRoot, strict, failures);
 }
 
 async function runCoreIntegrityChecks(
@@ -313,6 +366,27 @@ async function runDbPolicySection(
   } else {
     for (const notice of res.prodOnlyNotices) console.log(`  [INFO] ${notice}`);
   }
+  for (const action of res.nextActions) console.log(`  [NEXT] ${action}`);
+}
+
+async function runLicensesSection(
+  targetRoot: string,
+  strict: boolean,
+  failures: string[],
+): Promise<void> {
+  const lic = await checkTransitiveLicenses(targetRoot);
+  reportSection(
+    "Transitive OSS license policy",
+    `${lic.scanned} package(s) compliant`,
+    lic.issues,
+    failures,
+  );
+  if (lic.warnings.length === 0) return;
+  if (strict && lic.missingNodeModules) {
+    reportSection("OSS license resolution (--strict)", "", lic.warnings, failures);
+  } else {
+    printWarnings("OSS license advisories", lic.warnings);
+  }
 }
 
 export async function runCheck(
@@ -333,15 +407,7 @@ export async function runCheck(
   if (!changedSet) {
     await runMemoryAndWikiChecks(targetRoot, version, Boolean(options.strict), failures);
   }
-  if (options.licenses) {
-    const lic = await checkTransitiveLicenses(targetRoot);
-    reportSection(
-      "Transitive OSS license policy",
-      `${lic.scanned} package(s) compliant`,
-      lic.issues,
-      failures,
-    );
-  }
+  if (options.licenses) await runLicensesSection(targetRoot, Boolean(options.strict), failures);
 
   const hasModules =
     (await pathExists(join(targetRoot, "modules"))) ||
@@ -359,6 +425,13 @@ export async function runCheck(
       failures,
     });
   }
+  await runHygieneChecks({
+    targetRoot,
+    strict: Boolean(options.strict),
+    changedSet,
+    report: reportSection,
+    failures,
+  });
   if (options.dbPolicy || options.prod) {
     await runDbPolicySection(targetRoot, meta.databaseEngine, options, failures);
   }

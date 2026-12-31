@@ -31,7 +31,23 @@ jobs:
           bun run knip
           bun test --coverage
           bun bin/cli.ts check template --arch --strict --licenses
-          bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
+          bun bin/cli.ts sbom --out .agents/sbom.cdx.json
+          bun audit --audit-level=high
+
+      - name: Enforce root governance (LOC <= 500, SHA-40 Actions, ASCII-only comments)
+        run: bun run check:governance
+
+      - name: Run blocking SAST taint analysis (Semgrep)
+        uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
+        with:
+          config: p/typescript
+
+      - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+        with:
+          scan-args: |-
+            -L
+            .agents/sbom.cdx.json
 
       - name: Scan Git history for secrets (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
@@ -41,6 +57,7 @@ jobs:
   github-release:
     name: Publish GitHub Release
     needs: verify
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write

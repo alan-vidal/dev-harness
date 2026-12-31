@@ -2,6 +2,7 @@ id: no-console-prod
 language: typescript
 severity: error
 message: "Direct console.* call in production code. Use the structured logger in shared/logger/."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Example: logger.info({ event: \"order.created\" })"
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -14,3 +15,23 @@ ignores:
   - "**/*.spec.ts"
 rule:
   pattern: console.$METHOD($$$ARGS)
+---
+id: no-raw-stdout-write
+language: typescript
+severity: error
+message: "Avoid raw process.stdout.write/stderr.write in production code (bypasses PII redaction). Use shared/logger/."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Use structured logger in shared/logger/."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "shared/logger/**"
+  - "scripts/**"
+  - "**/seed.ts"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: call_expression
+  regex: "^process\\.(?:stdout|stderr)\\.write\\s*\\("

@@ -3,12 +3,9 @@ title = "dev-harness gitleaks config"
 [extend]
 useDefault = true
 
-[[allowlists]]
-description = "Allowlist historical synthetic test fixture in commit 3a86964"
-condition = "AND"
+[allowlist]
+description = "Allowlist historical synthetic test fixtures in commits 3a86964 and 3dd3d9e"
 commits = [
-  "3a86964ff6fdb162667e6adf0b7d7aa332f8f492"
-]
-paths = [
-  '''^tests/cli\.test\.ts$'''
+  "3a86964ff6fdb162667e6adf0b7d7aa332f8f492",
+  "3dd3d9ecf3a1e1782d19c7fa41325f4ac0215303",
 ]

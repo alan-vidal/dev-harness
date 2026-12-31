@@ -1,10 +1,117 @@
 export const GATE_2B_OPS_FILES: Readonly<Record<string, string>> = {
+  "shared/events/bus.ts": `// Minimal typed in-process domain event bus (Gate 2B, Layer 5).
+// All events MUST carry an explicit literal version field for additive evolution.
+export interface DomainEvent<TType extends string = string, TPayload = unknown> {
+  readonly type: TType;
+  readonly version: number;
+  readonly occurredAt: string;
+  readonly payload: TPayload;
+  readonly requestId?: string;
+}
+
+export type EventHandler<E extends DomainEvent = DomainEvent> = (event: E) => Promise<void> | void;
+
+export interface EventBus {
+  subscribe: <E extends DomainEvent>(type: E["type"], handler: EventHandler<E>) => () => void;
+  publish: <E extends DomainEvent>(event: E) => Promise<void>;
+}
+
+export function createEventBus(): EventBus {
+  const handlers = new Map<string, Set<EventHandler>>();
+
+  return {
+    subscribe<E extends DomainEvent>(type: E["type"], handler: EventHandler<E>): () => void {
+      const existing = handlers.get(type) ?? new Set<EventHandler>();
+      const wrapped = handler as EventHandler;
+      existing.add(wrapped);
+      handlers.set(type, existing);
+      return () => {
+        existing.delete(wrapped);
+      };
+    },
+    async publish<E extends DomainEvent>(event: E): Promise<void> {
+      const set = handlers.get(event.type);
+      if (!set || set.size === 0) return;
+      for (const handler of [...set]) {
+        await handler(event);
+      }
+    },
+  };
+}
+`,
+  "shared/cache/port.ts": `// Opt-in CachePort contract with mandatory TTL, namespace versioning & fail-open reads (Gate 2B, Layer 9).
+export interface CacheKeyParts {
+  readonly version: number;
+  readonly tenantId: string;
+  readonly module: string;
+  readonly entity: string;
+  readonly id: string;
+}
+
+export interface CacheSetOptions {
+  readonly ttlSeconds: number;
+}
+
+export interface CachePort {
+  get: <T>(key: string) => Promise<T | null>;
+  set: <T>(key: string, value: T, options: CacheSetOptions) => Promise<void>;
+  del: (key: string) => Promise<void>;
+}
+
+export function buildCacheKey(parts: CacheKeyParts): string {
+  const tenant = parts.tenantId.trim() || "global";
+  return \`v\${parts.version}:t:\${tenant}:m:\${parts.module}:\${parts.entity}:\${parts.id}\`;
+}
+
+export async function readThroughCache<T>(
+  cache: CachePort | null,
+  key: string,
+  ttlSeconds: number,
+  loader: () => Promise<T>,
+): Promise<T> {
+  if (!cache || ttlSeconds <= 0) return loader();
+  try {
+    const cached = await cache.get<T>(key);
+    if (cached !== null) return cached;
+  } catch (error: unknown) {
+    // Fail open to source of truth when cache is unavailable.
+    void error;
+  }
+  const fresh = await loader();
+  const jitter = Math.max(1, Math.round(ttlSeconds * 0.1 * Math.random()));
+  try {
+    await cache.set(key, fresh, { ttlSeconds: ttlSeconds + jitter });
+  } catch (error: unknown) {
+    void error;
+  }
+  return fresh;
+}
+`,
   "shared/http/resilience.ts": `// Bounded HTTP retries with exponential backoff, jitter, AbortSignal timeout & CircuitBreaker (Gate 2B).
 export interface RetryOptions {
   retries?: number;
   baseDelayMs?: number;
   timeoutMs?: number;
   allowPrivateNetwork?: boolean;
+  idempotent?: boolean;
+}
+
+const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]);
+
+export function isRetryableRequest(init: RequestInit, explicitIdempotent?: boolean): boolean {
+  if (explicitIdempotent === true) return true;
+  const method = (init.method ?? "GET").toUpperCase();
+  if (IDEMPOTENT_METHODS.has(method)) return true;
+  return new Headers(init.headers).has("idempotency-key");
+}
+
+function parseRetryAfterMs(res: Response): number | null {
+  if (res.status !== 429) return null;
+  const raw = res.headers.get("retry-after");
+  if (!raw) return null;
+  const seconds = Number(raw.trim());
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(Math.round(seconds * 1000), 10_000);
 }
 
 const BLOCKED_HOST_RE =
@@ -16,10 +123,11 @@ export function assertSafeOutboundUrl(rawUrl: string, allowPrivate = false): URL
     throw new Error(\`SSRF guard blocked disallowed protocol '\${parsed.protocol}'\`);
   }
   if (!allowPrivate) {
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
     const isIpv6Private =
-      host === "[::1]" || host === "::1" || /^\\[?(?:fc|fd|fe80)/i.test(host);
-    if (isIpv6Private || BLOCKED_HOST_RE.test(host)) {
+      host === "::1" || host === "::" || /^(?:fc|fd|fe80|::ffff:)/i.test(host);
+    const isNumericHost = /^\\d+$|^0x[0-9a-f]+$/i.test(host);
+    if (isIpv6Private || isNumericHost || BLOCKED_HOST_RE.test(host)) {
       throw new Error(\`SSRF guard blocked private/loopback host '\${host}'\`);
     }
   }
@@ -57,23 +165,31 @@ export async function fetchWithRetry(
   options: RetryOptions = {},
 ): Promise<Response> {
   const retries = options.retries ?? 2;
+  const maxAttempts = isRetryableRequest(init, options.idempotent) ? retries : 0;
   const baseDelayMs = options.baseDelayMs ?? 200;
   const timeoutMs = options.timeoutMs ?? 8_000;
   assertSafeOutboundUrl(url, Boolean(options.allowPrivateNetwork));
 
   let lastError: unknown;
-  for (let attempt = 0; attempt <= retries; attempt += 1) {
+  for (let attempt = 0; attempt <= maxAttempts; attempt += 1) {
+    let retryDelayMs: number | null = null;
     try {
       const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
-      const res = await fetch(url, { ...init, signal });
-      if (res.status < 500 || attempt === retries) return res;
+      const res = await fetch(url, { ...init, redirect: "manual", signal });
+      if (res.status >= 300 && res.status < 400 && !options.allowPrivateNetwork) {
+        const loc = res.headers.get("location");
+        if (loc) assertSafeOutboundUrl(new URL(loc, url).toString(), false);
+      }
+      const retryableStatus = res.status === 429 || res.status >= 500;
+      if (!retryableStatus || attempt === maxAttempts) return res;
+      retryDelayMs = parseRetryAfterMs(res);
       lastError = new Error(\`Upstream HTTP \${res.status}\`);
     } catch (error: unknown) {
       lastError = error;
-      if (attempt === retries) throw error;
+      if (attempt === maxAttempts) throw error;
     }
     const jitter = Math.floor(Math.random() * 100);
-    await Bun.sleep(baseDelayMs * 2 ** attempt + jitter);
+    await Bun.sleep(retryDelayMs ?? baseDelayMs * 2 ** attempt + jitter);
   }
   throw lastError;
 }
@@ -294,5 +410,72 @@ export default function () {
   check(res, { "status is 200": (r) => r.status === 200 });
   sleep(1);
 }
+`,
+  "tests/integration/authz-negative.test.ts": `import { describe, expect, test } from "bun:test";
+import { type ActorContext, requirePermission } from "../../shared/auth/context.ts";
+import { ForbiddenError, UnauthorizedError } from "../../shared/errors/app-error.ts";
+
+// Negative authorization & cross-tenant isolation template (Gate 2B, Domain 6.1).
+// Live DB and HTTP assertions activate automatically when DATABASE_URL or APP_BASE_URL are set.
+describe("Negative authorization & tenant isolation", () => {
+  const tenantAActor: ActorContext = {
+    actorId: "user-a",
+    tenantId: "tenant-a",
+    permissions: new Set(["orders:read"]),
+    requestId: "req-1",
+  };
+
+  test("rejects unauthenticated requests with 401 UnauthorizedError", () => {
+    expect(() => requirePermission(null, "orders:read")).toThrow(UnauthorizedError);
+    expect(() => requirePermission(undefined, "orders:read")).toThrow(UnauthorizedError);
+  });
+
+  test("rejects missing permission with 403 ForbiddenError", () => {
+    expect(() => requirePermission(tenantAActor, "orders:delete")).toThrow(ForbiddenError);
+  });
+
+  test("denies cross-tenant record access", () => {
+    const resourceTenantId = "tenant-b";
+    const allowed = tenantAActor.tenantId === resourceTenantId;
+    expect(allowed).toBe(false);
+  });
+
+  test.skipIf(!process.env.DATABASE_URL)(
+    "enforces live PostgreSQL RLS tenant isolation on schema_core.audit_logs",
+    async () => {
+      const sql = new Bun.SQL(process.env.DATABASE_URL ?? "");
+      try {
+        await sql.begin(async (tx) => {
+          await tx\`SET LOCAL app.tenant_id = 'tenant-a'\`;
+          await tx\`
+            INSERT INTO schema_core.audit_logs (tenant_id, actor_id, action, entity_type, entity_id, metadata)
+            VALUES ('tenant-a', 'user-a', 'authz.test', 'order', 'ord-1', '{}'::jsonb)
+          \`;
+          await tx\`SET LOCAL app.tenant_id = 'tenant-b'\`;
+          const rows = await tx\`
+            SELECT id FROM schema_core.audit_logs WHERE entity_id = 'ord-1'
+          \`;
+          expect(rows.length).toBe(0);
+          throw new Error("ROLLBACK_SENTINEL");
+        });
+      } catch (err: unknown) {
+        if (!(err instanceof Error) || err.message !== "ROLLBACK_SENTINEL") throw err;
+      } finally {
+        await sql.close();
+      }
+    },
+  );
+
+  test.skipIf(!process.env.APP_BASE_URL)(
+    "rejects unauthenticated requests to protected HTTP endpoint with 401 or 403",
+    async () => {
+      const base = (process.env.APP_BASE_URL ?? "").replace(/\\/$/, "");
+      const res = await fetch(\`\${base}/api/private\`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect([401, 403]).toContain(res.status);
+    },
+  );
+});
 `,
 };

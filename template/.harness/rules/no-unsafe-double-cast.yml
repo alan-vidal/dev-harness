@@ -2,6 +2,7 @@ id: no-unsafe-double-cast
 language: typescript
 severity: error
 message: "Forbidden unsafe double cast ('as unknown as'). Parse and validate with Zod or a runtime type guard instead."
+note: "Ref: .harness/contracts/STACK.md §1.4. Validate unknown values with Zod or a type guard."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -12,4 +13,58 @@ ignores:
   - "**/*.spec.ts"
 rule:
   kind: as_expression
-  regex: "\\bas\\s+unknown\\s+as\\b"
+  regex: "\\bas\\s+(?:unknown|never)\\s+as\\b"
+---
+id: no-explicit-any-cast
+language: typescript
+severity: error
+message: "Forbidden 'as any' type escape. Validate with Zod or narrow with a type guard."
+note: "Ref: .harness/contracts/STACK.md §1.4. Replace as any with Zod parsing or type narrowing."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: as_expression
+  regex: "\\bas\\s+any\\b"
+---
+id: no-client-token-storage
+language: typescript
+severity: error
+message: "Never store session tokens/JWTs/secrets in Web Storage or mutate document.cookie directly. Use HttpOnly/Secure/SameSite server cookies."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §3.2. Store session tokens in HttpOnly, Secure, SameSite cookies."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  any:
+    - kind: call_expression
+      regex: "(?:localStorage|sessionStorage)\\.setItem\\s*\\(\\s*[\"'][^\"']*(?:token|session|jwt|auth|secret)[^\"']*[\"']"
+    - kind: assignment_expression
+      regex: "document\\.cookie\\s*="
+---
+id: no-insecure-cookie-flags
+language: typescript
+severity: error
+message: "Never disable httpOnly or secure flags on cookies. Use modules/core/infrastructure/session.ts helper."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §3.2. Set httpOnly: true, secure: isProd, sameSite: \"lax\"."
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: pair
+  regex: "^(?:httpOnly|secure)\\s*:\\s*false$"

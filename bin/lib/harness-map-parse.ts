@@ -96,14 +96,14 @@ export function extractMarkdownSectionRanges(markdown: string, includeH3 = true)
   });
 }
 
-export function parseAstGrepRuleSummary(yaml: string): AstRuleSummary | null {
-  const id = yaml.match(/^id:\s*["']?([^\n"']+)["']?/m)?.[1]?.trim();
-  const rawLang = yaml.match(/^language:\s*["']?([^\n"']+)["']?/m)?.[1]?.trim();
+function parseSingleAstGrepDoc(doc: string): AstRuleSummary | null {
+  const id = doc.match(/^id:\s*["']?([^\n"']+)["']?/m)?.[1]?.trim();
+  const rawLang = doc.match(/^language:\s*["']?([^\n"']+)["']?/m)?.[1]?.trim();
   if (!id || !rawLang) return null;
   const language = rawLang === "typescript" ? "ts" : rawLang;
   const files: string[] = [];
   let inFiles = false;
-  for (const line of yaml.replace(/\r\n/g, "\n").split("\n")) {
+  for (const line of doc.replace(/\r\n/g, "\n").split("\n")) {
     if (/^files\s*:/.test(line)) {
       inFiles = true;
       continue;
@@ -118,4 +118,17 @@ export function parseAstGrepRuleSummary(yaml: string): AstRuleSummary | null {
     }
   }
   return { id, language, files };
+}
+
+export function parseAstGrepRuleSummaries(yaml: string): AstRuleSummary[] {
+  const summaries: AstRuleSummary[] = [];
+  for (const doc of yaml.replace(/\r\n/g, "\n").split(/^---$/m)) {
+    const parsed = parseSingleAstGrepDoc(doc);
+    if (parsed) summaries.push(parsed);
+  }
+  return summaries;
+}
+
+export function parseAstGrepRuleSummary(yaml: string): AstRuleSummary | null {
+  return parseAstGrepRuleSummaries(yaml)[0] ?? null;
 }

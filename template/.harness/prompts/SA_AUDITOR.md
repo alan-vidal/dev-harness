@@ -39,11 +39,11 @@ You run **in parallel with `SA_QA`** in a clean context with **zero write permis
 
 ## 1. Zero-Redundancy Semantic Audit Checklist (Levels 2 & 3)
 
-**Trust deterministic `0`-token sensors first:** Do NOT burn `reasoning` tokens re-checking mechanical rules already enforced by `dev-harness check --arch --strict` + 27 `ast-grep` rules (deep imports, cycles, split barrels, `console.*`, `empty catch`, `{@html}`/`set:html`, `sql.raw`, `KEYS *`, `N+1` loops, global `Map`, `Promise.all.map`, LLM SDK leaks, webhook HMAC presence, `tenant_id` in repo/compact queries, `i18n` literals, Go `fmt.Print`/`http.Get`/`ListenAndServe`/unscoped goroutines/`//nolint`). Focus strictly on **semantic invariants static analysis cannot prove**:
+**Trust deterministic `0`-token sensors first:** Do NOT burn `reasoning` tokens re-checking mechanical rules already enforced by `dev-harness check --arch --strict` + 31 `ast-grep` rule files / 55 rules (deep imports, cycles, split barrels, `console.*`, `empty catch`, `{@html}`/`set:html`, `sql.raw`, `KEYS *`, `N+1` loops, global `Map`, `Promise.all.map`, LLM SDK leaks, webhook HMAC presence, `tenant_id` in repo/compact queries, `i18n` literals, Go `fmt.Print`/`http.Get`/`ListenAndServe`/unscoped goroutines/`//nolint`). Focus strictly on **semantic invariants static analysis cannot prove**:
 
 1. **Gate & Convergence Evidence:** Confirm `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER` exited `0`, and `./docs/specs/{{MODULE}}.tasks.md` has `status: "converged"` with zero open checkboxes.
 2. **Domain Semantics & Authorization (IDOR / Business Invariants):**
-   - Verify `requirePermission` checks resource **ownership and tenant scope** (preventing IDOR, not merely role/permission presence).
+   - Verify `requirePermission` checks resource **ownership and tenant scope** (preventing IDOR, not merely role/permission presence), inputs use strict schemas blocking mass assignment, and pricing/discounts/quotas/paywalls execute exclusively server-side.
    - Verify business invariants live in `domain/` with zero hidden side effects, and state transitions are atomic and idempotent.
 3. **Database, RLS & Zero-Downtime Migration Semantics:**
    - Confirm no cross-module `JOIN`s or `FOREIGN KEY`s, B-Tree indexes exist on internal FKs, multi-tenant tables enforce real RLS policies, schema changes follow reversible *expand-and-contract* with safe lock impact, functions/triggers declare `SET search_path = ''` (PostgreSQL), and backup/recovery compliance matches `DATABASE_BACKUP.md` for the active `database_engine` (3-role separation `app_rw`/`app_migrator`/`app_backup`, no inline DSN credentials).

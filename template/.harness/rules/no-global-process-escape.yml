@@ -2,6 +2,7 @@ id: no-global-process-escape
 language: ts
 severity: error
 message: "Accessing process via globalThis is forbidden outside shared/config/env.ts (potential env exfiltration bypass)."
+note: "Ref: .harness/contracts/STACK.md §1.4. Read validated config from shared/config/env.ts."
 rule:
   any:
     - kind: member_expression

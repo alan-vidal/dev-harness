@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "harnessVersion": "1.5.1",
+  "harnessVersion": "1.6.0",
   "policy": "latest-stable-only",
   "description": "Decoupled ecosystem capability profile separating volatile tool versions/idioms from immutable STACK.md and ARCHITECTURE.md invariants.",
   "runtime": {
@@ -13,7 +13,7 @@
         "@parcel/watcher",
         "lightningcss"
       ],
-      "projectLifecycleHooksForbidden": ["preinstall", "install", "postinstall"]
+      "projectLifecycleHooksForbidden": ["preinstall", "install", "postinstall", "db:push"]
     },
     "typescript": {
       "supportedMajors": [6, 7],
@@ -56,7 +56,7 @@
   },
   "libraries": {
     "zod": {
-      "v4TrimFormatPattern": "z.string().trim().pipe(z.email()) / z.string().trim().pipe(z.url())",
+      "v4TrimFormatPattern": "z.strictObject({ ... }) with z.string().trim().pipe(z.email()) / .pipe(z.url())",
       "v4ErrorFormatting": "z.treeifyError() / z.prettifyError()",
       "deprecatedV3Methods": ["z.string().email()", "z.string().url()", ".format()", ".flatten()"]
     },

@@ -2,6 +2,7 @@ id: no-dynamic-code-exec
 language: ts
 severity: error
 message: "Dynamic code execution via eval() or new Function() is forbidden (RCE / injection vector)."
+note: "Ref: .harness/contracts/STACK.md §1.4. Replace eval/Function with JSON.parse, Map lookup, or explicit parser."
 rule:
   any:
     - kind: call_expression

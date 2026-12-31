@@ -3,6 +3,7 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "lib": ["ESNext"],
     "types": ["bun"],
     "noEmit": true,
@@ -14,5 +15,5 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
   },
-  "include": ["bin/**/*.ts", "tests/**/*.ts"]
+  "include": ["bin/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
 }

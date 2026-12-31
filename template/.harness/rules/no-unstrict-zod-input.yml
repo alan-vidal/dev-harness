@@ -1,0 +1,27 @@
+id: no-unstrict-zod-input
+language: typescript
+severity: error
+message: "Zod object schema in contracts/schema uses z.object() without .strict() (mass-assignment risk). Use z.strictObject({...}), append .strict(), or annotate '// @output-dto'."
+note: "Ref: .harness/contracts/STACK.md §1.4 and .harness/contracts/ARCHITECTURE.md §3.2. Example: export const createOrderInputSchema = z.strictObject({ sku: z.string().trim().min(1) });"
+files:
+  - "modules/*/contracts/**/*.ts"
+  - "modules/*/schema.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: lexical_declaration
+  all:
+    - regex: "\\(?z\\.object\\)?\\s*\\("
+    - not:
+        regex: "\\.strict\\s*\\("
+    - not:
+        follows:
+          kind: comment
+          regex: "@output-dto"
+    - not:
+        inside:
+          kind: export_statement
+          follows:
+            kind: comment
+            regex: "@output-dto"

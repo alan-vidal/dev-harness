@@ -17,6 +17,7 @@ gates:
   gate_2_stack_hosting: pending
   gate_2b_foundations: pending
   gate_3_design_locked: pending
+  gate_ci_first_run: pending
 active_artifacts:
   design_brief: none
   stack_adjustment: none

@@ -10,6 +10,21 @@ export interface InstallWizardResult {
   stackLevel: SelectedStackLevel;
   ides: IdeTarget[];
   runScaffold: boolean;
+  codeowner?: string;
+}
+
+const CODEOWNER_RE = /^@[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/;
+
+export function parseCodeownerChoice(input: string): string | undefined {
+  const trimmed = input.trim();
+  if (!trimmed) return undefined;
+  const candidate = trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
+  if (!CODEOWNER_RE.test(candidate)) {
+    throw new Error(
+      `Invalid --codeowner '${input}'. Expected '@user' or '@org/team' (GitHub CODEOWNERS format).`,
+    );
+  }
+  return candidate;
 }
 
 const NUMBERED_IDES: readonly IdeTarget[] = ["claude", "gemini", "copilot", "cursor", "windsurf"];
@@ -105,8 +120,19 @@ export async function promptInstallWizard(
       runScaffold = parseYesNoChoice(scafAns, false);
     }
 
+    const ownerAns = await ask(
+      "GitHub CODEOWNERS team/handle (e.g. @org/platform, Enter to skip): ",
+    );
+    const codeowner = parseCodeownerChoice(ownerAns);
+
     console.log("");
-    return { installLevel, stackLevel, ides, runScaffold };
+    return {
+      installLevel,
+      stackLevel,
+      ides,
+      runScaffold,
+      ...(codeowner ? { codeowner } : {}),
+    };
   });
 }
 

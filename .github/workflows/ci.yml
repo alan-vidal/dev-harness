@@ -28,6 +28,16 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Verify Conventional Commits on PR
+        if: github.event_name == 'pull_request'
+        run: |
+          git log --no-merges --format=%s origin/${{ github.base_ref }}..HEAD | while read -r msg; do
+            if [ -n "$msg" ] && ! echo "$msg" | grep -qE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: .+'; then
+              echo "Invalid commit message: $msg"
+              exit 1
+            fi
+          done
+
       - name: Lint and format check (Biome)
         run: bun run lint
 
@@ -43,8 +53,26 @@ jobs:
       - name: Verify bundled template integrity, AST rules & OSS licenses
         run: bun bin/cli.ts check template --arch --strict --licenses
 
+      - name: Enforce root governance (LOC <= 500, SHA-40 Actions, ASCII-only comments)
+        run: bun run check:governance
+
       - name: Generate CycloneDX SBOM
-        run: bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
+        run: bun bin/cli.ts sbom --out .agents/sbom.cdx.json
+
+      - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+        with:
+          scan-args: |-
+            -L
+            .agents/sbom.cdx.json
+
+      - name: Run blocking SAST taint analysis (Semgrep)
+        uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
+        with:
+          config: p/typescript
+
+      - name: Audit dependencies (bun audit)
+        run: bun audit --audit-level=high
 
       - name: Scan Git history for secrets (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0

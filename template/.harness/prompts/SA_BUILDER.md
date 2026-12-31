@@ -29,9 +29,6 @@ write_permissions:
   - ./docs/specs/{{MODULE}}.tasks.md
   - ./package.json
   - ./bun.lock
-  - ./tsconfig.json
-  - ./biome.json
-  - ./knip.json
   - ./playwright.config.ts
   - ./drizzle.config.ts
   - ./vite.config.ts
@@ -45,7 +42,6 @@ write_permissions:
   - ./go.mod
   - ./go.sum
   - ./sqlc.yaml
-  - ./.golangci.yml
 forbidden_writes:
   - ./AGENTS.md
   - ./DESIGN.md
@@ -54,6 +50,10 @@ forbidden_writes:
   - ./docs/specs/{{MODULE}}.md
   - ./docs/wiki/**
   - ./tests/e2e/**
+  - ./tsconfig.json
+  - ./biome.json
+  - ./knip.json
+  - ./.golangci.yml
 escalation_tag: "[ESCALATION_REQUIRED]"
 ---
 
@@ -90,7 +90,7 @@ layer_impact_manifest:
 
 2. **Generate Tactical Tasks (`docs/specs/{{MODULE}}.tasks.md`):** Using `./.harness/contracts/PRD_TASKS.md`, break the module into layer-ordered micro-tasks (`Persistence -> Contracts/Domain -> Application/Barrels -> Delivery/Integration -> Convergence`). Check off each `T-XX` as you complete it and report `last_task_completed` back to the Orchestrator (which records session checkpoints in local gitignored `./.agents/handoff.md`).
 
-If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with `ARCHITECTURE.md`, adds `preinstall`/`postinstall` lifecycle scripts in `package.json`, or requires destructive SQL (`DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `TRUNCATE`, `DISABLE ROW LEVEL SECURITY`) or edits to sensitive foundations (`shared/auth/**`, `modules/core/**`, `src/hooks.server.ts`, `Dockerfile`, `docker-compose.prod.yml`, `postgresql.conf`, `pg_hba.conf`, `my.cnf`, `mongod.conf`, `scripts/db-backup*`, `.github/workflows/db-restore-drill.yml`), HALT and emit `[ESCALATION_REQUIRED]` (authorized only via `--approved-escalation <TICKET-ID> --reason "<why>"`).
+If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with `ARCHITECTURE.md`, adds `preinstall`/`postinstall` lifecycle scripts in `package.json`, or requires destructive SQL (`DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `TRUNCATE`, `DISABLE ROW LEVEL SECURITY`) or edits to sensitive foundations (`shared/auth/**`, `modules/core/**`, `src/hooks.server.ts`, `Dockerfile`, `docker-compose.prod.yml`, `postgresql.conf`, `pg_hba.conf`, `my.cnf`, `mongod.conf`, `scripts/db-backup*`, `.github/workflows/db-restore-drill.yml`), HALT and emit `[ESCALATION_REQUIRED]` (authorized only via `--approved-escalation <scope>:<TICKET-ID> --reason "<why>"`, scopes: `sensitive`, `sql`, `deps`, `hooks`, `harness`, `public-route`, `all`).
 
 ---
 
@@ -113,7 +113,7 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
 2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `bunx astro check` / `go vet ./...`
 3. **Architecture, AST & Diff Scope:**
    - **Fast iteration:** `dev-harness check --arch --changed` (scans only modified/untracked files; short-circuits `ast-grep` on non-code diffs).
-   - **Final handoff gate:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (full barrel isolation, DAG cycles, 27 TS/Astro/Go `ast-grep` rules, module write scope, and destructive-change guardrails; in brownfield repos, commit `.harness/debt-budget.json` after `--snapshot-debt` before running `verify-diff`).
+   - **Final handoff gate:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (full barrel isolation, DAG cycles, 31 `ast-grep` rule files / 55 rules covering TS/Astro/Go, module write scope, and destructive-change guardrails; in brownfield repos, commit `.harness/debt-budget.json` after `--snapshot-debt` before running `verify-diff`).
 4. **Unit & Contract Tests:**
    - `bun-biome` profile: `bun run test:unit` (`bun test`) / `go test -race ./...`
    - `vite-plus` profile: `bunx vp test run`
@@ -125,7 +125,6 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
 ## 4. Module Definition of Done (Mandatory Before Handoff)
 
 - [ ] **Tasks Converged:** `./docs/specs/{{MODULE}}.tasks.md` has all checkboxes complete and `status: "converged"`.
-- [ ] **Errors & Audit:** `AppError` hierarchy used, new DB constraints mapped in `shared/errors/pg-error.ts`, mutations wrapped in `guarded()` + logged to `schema_core.audit_logs`, Form Actions in `runAction()`, APIs in `runApiHandler()`, zero `console.*`.
-- [ ] **Security & Validation:** `requirePermission` enforced in `application/` (zero hardcoded `roles.includes`); Zod schemas apply `.trim()` before format/length checks; zero hardcoded secret fallbacks.
-- [ ] **Tests Included:** Deterministic unit tests for `domain/` (>= 90% coverage) + `application/` (fake repo, zero DB) + integration test for new DB constraints in `db-test`.
-- [ ] **Inner Loop Green:** Active `toolchain_profile` checks, typecheck, `dev-harness check --arch`, `test:unit`, and (if DB changed) `db:migrate` on clean `db-test`.
+- [ ] **Errors & Audit:** `AppError` hierarchy used, new DB constraints mapped in `shared/errors/pg-error.ts`, mutations wrapped in `guarded()` + logged to `schema_core.audit_logs`, Form Actions in `runAction()`, APIs in `runApiHandler()`.
+- [ ] **Semantic Security:** `requirePermission` enforces ownership/IDOR rules in `application/`; server-only pricing/paywalls (mechanical syntax checks enforced by `ast-grep` + `check --arch --strict`).
+- [ ] **Tests & Inner Loop Green:** Unit tests for `domain/` (>= 90%) + `application/` (fake repo, zero DB) + integration test for new DB constraints in `db-test`; linter, typecheck, `check --arch --strict`, `verify-diff`, and `test:unit` pass.

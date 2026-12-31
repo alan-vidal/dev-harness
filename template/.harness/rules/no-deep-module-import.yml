@@ -2,6 +2,7 @@ id: no-deep-module-import
 language: typescript
 severity: error
 message: "Forbidden deep import into module internals. Import only from modules/<domain>/index.ts or modules/<domain>/client.ts."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §2. Import from $modules/<domain> (server) or $modules/<domain>/client (UI)."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -14,6 +15,6 @@ ignores:
 rule:
   any:
     - kind: import_statement
-      regex: "modules/[^/]+/(domain|application|infrastructure)/"
+      regex: "(?:modules/[^/]+/(?:domain|application|infrastructure)/|\\$modules/[^/'\"]+/(?:schema|service)(?:['\"/]|$))"
     - kind: call_expression
-      regex: "(?:import|require)\\s*\\(\\s*[\"'][^\"']*modules/[^/]+/(domain|application|infrastructure)/"
+      regex: "(?:import|require)\\s*\\(\\s*[\"'][^\"']*(?:modules/[^/]+/(?:domain|application|infrastructure)/|\\$modules/[^/'\"]+/(?:schema|service)(?:['\"/]|$))"

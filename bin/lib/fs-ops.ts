@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type DatabaseEngine, readAgentStateMeta } from "./frontmatter.ts";
 import { resolveUpdateTemplateDir } from "./git-ref.ts";
 import { KICKOFF_REL_PATH, writeKickoffPrompt } from "./kickoff.ts";
-import { L1_SLIM_AGENT_STATE_MD, L1_SLIM_AGENTS_MD } from "./l1-templates.ts";
+import { L1_SLIM_AGENT_MD, L1_SLIM_AGENT_STATE_MD, L1_SLIM_AGENTS_MD } from "./l1-templates.ts";
 import {
   type IdeTarget,
   parseIdeList,
@@ -26,6 +26,7 @@ export interface InstallOptions {
   stackLevel?: "L1" | "L2" | "L3";
   databaseEngine?: DatabaseEngine;
   ides?: IdeTarget[];
+  codeowner?: string;
 }
 
 export interface UpdateOptions {
@@ -95,6 +96,7 @@ async function applyInstallStateMeta(
   const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
   if (level === "l1") {
     await Bun.write(join(targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
+    await Bun.write(join(targetRoot, ".harness/AGENT.md"), L1_SLIM_AGENT_MD);
     const existingState = await Bun.file(statePath).text();
     if (existingState.includes('stack_level: "[uninitialized | L1 | L2 | L3]"')) {
       const nextState = options.databaseEngine
@@ -123,6 +125,27 @@ async function applyInstallStateMeta(
   }
   await Bun.write(statePath, updatedState);
   if (options.stackLevel === "L3") await appendL3DependabotEntries(targetRoot);
+}
+
+async function applyCodeownerReplacement(targetRoot: string, codeowner?: string): Promise<void> {
+  if (!codeowner) return;
+  const coPath = join(targetRoot, ".github/CODEOWNERS");
+  if (!(await Bun.file(coPath).exists())) return;
+  const updated = (await Bun.file(coPath).text()).replaceAll("@project-maintainers", codeowner);
+  await Bun.write(coPath, updated);
+  console.log(`  [~] .github/CODEOWNERS (owner set to ${codeowner})`);
+}
+
+function printPostInstallHints(codeowner?: string): void {
+  const lefthookHint = Bun.which("lefthook")
+    ? "lefthook install"
+    : "install lefthook then run 'lefthook install'";
+  console.log(`  [NEXT] Activate local pre-commit hooks: ${lefthookHint}`);
+  if (!codeowner) {
+    console.log(
+      "  [NEXT] Before prod cutover, replace '@project-maintainers' in .github/CODEOWNERS (or re-run with --codeowner @org/team) and run 'dev-harness scaffold --cutover'.",
+    );
+  }
 }
 
 export async function runInstall(
@@ -164,6 +187,7 @@ export async function runInstall(
   if (await ensureMandatoryGitignoreEntries(targetRoot)) {
     console.log("  [~] .gitignore (appended missing dev-harness ignore entries)");
   }
+  await applyCodeownerReplacement(targetRoot, options.codeowner);
   for (const dir of set.dirs) await mkdir(join(targetRoot, dir), { recursive: true });
   await writeLockfile(targetRoot, {
     schemaVersion: 1,
@@ -176,6 +200,7 @@ export async function runInstall(
   console.log(
     `Next step: fill your brief in ${KICKOFF_REL_PATH} and tell your agent to execute it (switch level anytime via 'dev-harness kickoff --level l1|l2|l3 --write --force').`,
   );
+  printPostInstallHints(options.codeowner);
 }
 
 async function applyUpdateGovernance(params: {
@@ -248,6 +273,7 @@ async function finalizeUpdate(params: {
   if (!params.dryRun) {
     if (params.level === "l1") {
       await Bun.write(join(params.targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
+      await Bun.write(join(params.targetRoot, ".harness/AGENT.md"), L1_SLIM_AGENT_MD);
     }
     for (const dir of params.dirs) await mkdir(join(params.targetRoot, dir), { recursive: true });
     for (const note of await runVersionMigrations(params.targetRoot)) console.log(`  [M] ${note}`);

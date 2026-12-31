@@ -2,6 +2,7 @@ id: go-no-default-http-client
 language: go
 severity: error
 message: "Never use default http.Get/Post/Head or http.DefaultClient without timeout/context. Use http.NewRequestWithContext with an explicit http.Client{Timeout}."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §4. Example: client := &http.Client{Timeout: 10 * time.Second}"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"

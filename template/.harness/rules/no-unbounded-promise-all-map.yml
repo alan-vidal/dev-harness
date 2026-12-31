@@ -2,6 +2,7 @@ id: no-unbounded-promise-all-map
 language: typescript
 severity: error
 message: "Unbounded Promise.all(items.map(...)) risks DB pool exhaustion under high load. Use batch SQL (getByIds) or bounded concurrency (<= Math.floor(pool.max / 2))."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §4. Bound concurrency <= Math.floor(pool.max / 2) or batch SQL."
 files:
   - "modules/*/infrastructure/**/*.ts"
   - "modules/*/application/**/*.ts"

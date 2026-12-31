@@ -6,7 +6,14 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["bin/**/*.ts", "tests/**/*.ts", "package.json", "tsconfig.json", "biome.json"]
+    "includes": [
+      "bin/**/*.ts",
+      "scripts/**/*.ts",
+      "tests/**/*.ts",
+      "package.json",
+      "tsconfig.json",
+      "biome.json"
+    ]
   },
   "formatter": {
     "enabled": true,
@@ -33,12 +40,15 @@
             "maxAllowedComplexity": 15
           }
         }
+      },
+      "nursery": {
+        "noFloatingPromises": "error"
       }
     }
   },
   "overrides": [
     {
-      "includes": ["bin/cli.ts", "bin/lib/**/*.ts"],
+      "includes": ["bin/cli.ts", "bin/lib/**/*.ts", "scripts/**/*.ts"],
       "linter": {
         "rules": {
           "suspicious": {

@@ -1,5 +1,7 @@
 import { join } from "node:path";
+import { detectAiUsage, scanContainerFiles, validateProdAttestation } from "./db-policy-prod.ts";
 import type { DatabaseEngine } from "./frontmatter.ts";
+import { pathExists } from "./fs-ops.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 
 export interface DbPolicyResult {
@@ -10,28 +12,13 @@ export interface DbPolicyResult {
   readonly warnings: string[];
   readonly prodOnlyNotices: string[];
   readonly prodAttestationIssues: string[];
+  readonly nextActions: string[];
 }
 
 export interface DbPolicyOptions {
   readonly prod?: boolean;
   readonly todayIso?: string;
 }
-
-const MAX_ATTESTATION_AGE_DAYS = 90;
-
-const REQUIRED_PROD_CHECKS = [
-  "backup321",
-  "wormObjectLock",
-  "pitrContinuousArchiving",
-  "encryptionAtRestKms",
-  "deletionProtection",
-  "dedicatedBackupRole",
-  "backupFailureAlerts",
-  "periodicRestoreDrill",
-  "deepSastTaint",
-  "stagingDastZap",
-  "liveRlsIdorTests",
-] as const;
 
 const LIVE_VERIFY_COMMANDS: Readonly<Record<Exclude<DatabaseEngine, "none">, string>> = {
   postgresql:
@@ -41,10 +28,6 @@ const LIVE_VERIFY_COMMANDS: Readonly<Record<Exclude<DatabaseEngine, "none">, str
   sqlite: 'sqlite3 <prod.db> "PRAGMA journal_mode; PRAGMA integrity_check;"',
   mongodb: 'mongosh --eval "rs.status(); db.runCommand({connectionStatus: 1});"',
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function scanPostgresConf(text: string, issues: string[], warnings: string[]): void {
   if (!/^\s*ssl\s*=\s*(?:on|true)\b/im.test(text)) {
@@ -69,10 +52,10 @@ function scanPgHbaConf(text: string, issues: string[]): void {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     if (/^host(?:nossl)?\s+/i.test(line)) {
-      issues.push(`pg_hba.conf: non-TLS rule detected ('${line.slice(0, 60)}') — use 'hostssl'`);
+      issues.push(`pg_hba.conf: non-TLS rule detected ('${line.slice(0, 60)}') - use 'hostssl'`);
     }
     if (/^host\S*\s+/.test(line) && /\b(?:trust|md5)\s*$/i.test(line)) {
-      issues.push(`pg_hba.conf: weak auth method (trust/md5) detected — use 'scram-sha-256'`);
+      issues.push("pg_hba.conf: weak auth method (trust/md5) detected - use 'scram-sha-256'");
     }
   }
 }
@@ -213,6 +196,7 @@ async function scanEngineConfigFiles(params: {
   const compose = await readIfExists("docker-compose.prod.yml");
   if (compose !== null) scanComposeProd(compose, engine, issues, warnings);
   scanned += await scanTerraformFiles(targetRoot, issues, warnings);
+  scanned += await scanContainerFiles({ targetRoot, engine, issues, warnings });
   return scanned;
 }
 
@@ -240,64 +224,67 @@ async function scanUniversalRepoPosture(targetRoot: string, warnings: string[]):
   }
 }
 
-function validateProdCheckEntries(checks: Record<string, unknown>, prodIssues: string[]): void {
-  for (const key of REQUIRED_PROD_CHECKS) {
-    const entry = checks[key];
-    if (!isRecord(entry) || typeof entry.status !== "string") {
-      prodIssues.push(`prod-readiness.json: missing or invalid check entry '${key}'`);
-      continue;
-    }
-    if (entry.status === "pending") {
-      prodIssues.push(`prod-readiness.json: production control '${key}' is still pending`);
-    } else if (entry.status === "verified" && !String(entry.evidence ?? "").trim()) {
-      prodIssues.push(`prod-readiness.json: control '${key}' marked verified without evidence`);
-    }
+async function detectMultiReplicaRateLimitGap(
+  targetRoot: string,
+  warnings: string[],
+  nextActions: string[],
+): Promise<void> {
+  const composeFile = Bun.file(join(targetRoot, "docker-compose.prod.yml"));
+  const composeText = (await composeFile.exists()) ? await composeFile.text() : "";
+  const hasReplicas = /\breplicas\s*:\s*[2-9]\d*/i.test(composeText);
+  const hasK8s = await pathExists(join(targetRoot, "k8s"));
+  if (!hasReplicas && !hasK8s) return;
+
+  const rlFile = Bun.file(join(targetRoot, "shared/http/rate-limit.ts"));
+  const rlText = (await rlFile.exists()) ? await rlFile.text() : "";
+  if (/Valkey|CachePort|createDistributedRateLimiter\s*\(/i.test(rlText.replace(/\/\/.*$/gm, ""))) {
+    return;
   }
+  const msg =
+    "Multi-replica deployment detected without distributed rate-limit store (memory buckets do not share state across pods)";
+  warnings.push(msg);
+  nextActions.push(
+    "Inject a Valkey OSS RateLimitStore into createDistributedRateLimiter() in shared/http/rate-limit.ts (see docs/PRODUCTION_CUTOVER.md)",
+  );
 }
 
-async function validateProdAttestation(
+async function collectOperatorNextActions(
   targetRoot: string,
-  engine: Exclude<DatabaseEngine, "none">,
-  todayIso: string,
-): Promise<string[]> {
-  const rel = ".harness/memory/prod-readiness.json";
-  const file = Bun.file(join(targetRoot, rel));
-  if (!(await file.exists())) {
-    return [
-      `${rel} missing (run 'dev-harness scaffold --backup' and attest live production controls)`,
-    ];
-  }
-  let parsed: unknown;
-  try {
-    parsed = await file.json();
-  } catch {
-    return [`${rel}: invalid JSON`];
-  }
-  if (!isRecord(parsed)) return [`${rel}: expected JSON object`];
-
-  const prodIssues: string[] = [];
-  if (parsed.databaseEngine !== engine) {
-    prodIssues.push(
-      `${rel}: databaseEngine '${String(parsed.databaseEngine)}' does not match AGENT_STATE '${engine}'`,
+  aiUsage: string[],
+  nextActions: string[],
+): Promise<void> {
+  const coFile = Bun.file(join(targetRoot, ".github/CODEOWNERS"));
+  if (!(await coFile.exists()) || (await coFile.text()).includes("@project-maintainers")) {
+    nextActions.push(
+      "Replace '@project-maintainers' in .github/CODEOWNERS (or re-run 'dev-harness init --codeowner @org/team')",
     );
   }
-  const lastVerified = typeof parsed.lastVerifiedAt === "string" ? parsed.lastVerifiedAt : null;
-  if (!lastVerified || Number.isNaN(Date.parse(lastVerified))) {
-    prodIssues.push(`${rel}: lastVerifiedAt must be a valid ISO date string`);
-  } else {
-    const ageDays = Math.floor((Date.parse(todayIso) - Date.parse(lastVerified)) / 86_400_000);
-    if (ageDays > MAX_ATTESTATION_AGE_DAYS) {
-      prodIssues.push(
-        `${rel}: attestation is stale (${ageDays} days old > ${MAX_ATTESTATION_AGE_DAYS} days)`,
-      );
-    }
+  const hasVerifier = await Bun.file(join(targetRoot, "scripts/db-backup-verify.ts")).exists();
+  const hasDrill = await Bun.file(
+    join(targetRoot, ".github/workflows/db-restore-drill.yml"),
+  ).exists();
+  if (!hasVerifier || !hasDrill) {
+    nextActions.push("Run 'dev-harness scaffold --backup' to generate backup verifier & DR drill");
   }
-  if (!isRecord(parsed.checks)) {
-    prodIssues.push(`${rel}: missing 'checks' object`);
-  } else {
-    validateProdCheckEntries(parsed.checks, prodIssues);
+  const hasCutover = await Bun.file(join(targetRoot, "scripts/cloud-verify.ts")).exists();
+  const hasProtection = await Bun.file(
+    join(targetRoot, "scripts/setup-github-protection.sh"),
+  ).exists();
+  if (!hasCutover || !hasProtection) {
+    nextActions.push(
+      "Run 'dev-harness scaffold --cutover --provider aws|gcp|generic' to generate GitHub protection, escalation workflow, cloud verifier & runbook",
+    );
   }
-  return prodIssues;
+  if (!(await Bun.file(join(targetRoot, ".agents/cloud-verify-report.json")).exists())) {
+    nextActions.push(
+      "Run 'bun scripts/cloud-verify.ts --provider aws|gcp|generic --write-attestation' to record read-only cloud verification evidence",
+    );
+  }
+  if (aiUsage.length > 0) {
+    nextActions.push(
+      `Configure monthly hard billing caps for detected AI/LLM (${aiUsage.join(", ")}) and verify checks.llmBillingHardCaps in .harness/memory/prod-readiness.json`,
+    );
+  }
 }
 
 export async function runDbPolicyScan(
@@ -314,12 +301,17 @@ export async function runDbPolicyScan(
       warnings: [],
       prodOnlyNotices: [],
       prodAttestationIssues: [],
+      nextActions: [],
     };
   }
   const issues: string[] = [];
   const warnings: string[] = [];
+  const nextActions: string[] = [];
   const scannedConfigs = await scanEngineConfigFiles({ targetRoot, engine, issues, warnings });
   await scanUniversalRepoPosture(targetRoot, warnings);
+  const aiUsage = await detectAiUsage(targetRoot);
+  await detectMultiReplicaRateLimitGap(targetRoot, warnings, nextActions);
+  await collectOperatorNextActions(targetRoot, aiUsage, nextActions);
 
   const prodOnlyNotices = [
     `[PROD-ONLY] Live runtime attestation required for ${engine} (3-2-1 off-site, WORM/Object Lock, PITR, KMS, deletion_protection, dedicated backup role, alerts, DR drill).`,
@@ -328,8 +320,15 @@ export async function runDbPolicyScan(
   ];
   const todayIso = options.todayIso ?? new Date().toISOString().slice(0, 10);
   const prodAttestationIssues = options.prod
-    ? await validateProdAttestation(targetRoot, engine, todayIso)
+    ? await validateProdAttestation(targetRoot, engine, todayIso, aiUsage)
     : [];
+  if (options.prod) {
+    for (const w of warnings) {
+      if (w.includes("exposed publicly") || w.includes("log_statement = all")) {
+        prodAttestationIssues.push(w);
+      }
+    }
+  }
 
   return {
     engine,
@@ -339,5 +338,6 @@ export async function runDbPolicyScan(
     warnings,
     prodOnlyNotices,
     prodAttestationIssues,
+    nextActions,
   };
 }

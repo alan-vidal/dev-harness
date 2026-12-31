@@ -2,6 +2,7 @@ id: go-no-fmt-print
 language: go
 severity: error
 message: "Avoid fmt.Print/Println/Printf in production Go code (prevents PII/prompt stdout leaks). Use structured log/slog via internal/shared/logger."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Example: slog.Info(\"request handled\", \"request_id\", id)"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"
@@ -10,3 +11,18 @@ ignores:
 rule:
   kind: call_expression
   regex: "^fmt\\.Print(?:ln|f)?\\s*\\("
+---
+id: go-no-raw-env
+language: go
+severity: error
+message: "Avoid calling os.Getenv/os.LookupEnv outside internal/shared/config/. Pass validated Config values via DI."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Example: inject cfg.DatabaseURL from internal/shared/config"
+files:
+  - "internal/**/*.go"
+  - "cmd/**/*.go"
+ignores:
+  - "internal/shared/config/**"
+  - "**/*_test.go"
+rule:
+  kind: call_expression
+  regex: "^os\\.(?:Getenv|LookupEnv)\\s*\\("
