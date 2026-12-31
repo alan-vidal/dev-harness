@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { partitionAstGrepFindings, runAstGrepScan } from "../bin/lib/ast-grep.ts";
-import { runCheck } from "../bin/lib/check.ts";
 import { runInstall } from "../bin/lib/fs-ops.ts";
 import { generateHarnessMap } from "../bin/lib/harness-map.ts";
 import { computeSha256 } from "../bin/lib/lifecycle.ts";
@@ -198,7 +197,7 @@ describe("Audit Stage 3 — AST Coverage, Red-Team Anti-Evasion & Meta-Parity", 
       }),
     ).toBe(1);
 
-    // Vector 6: Trivial biome-ignore justification on noExplicitAny.
+    // Vector 6: Trivial biome-ignore justification on noExplicitAny (verify exact cause, not generic exit 1).
     const cleanDir = await makeTempDir("dh-s3-supp-");
     await runInstall(cleanDir, "1.5.2", { level: "full", ides: [] });
     await mkdir(join(cleanDir, "src/lib"), { recursive: true });
@@ -206,7 +205,14 @@ describe("Audit Stage 3 — AST Coverage, Red-Team Anti-Evasion & Meta-Parity", 
       join(cleanDir, "src/lib/x.ts"),
       "// biome-ignore lint/suspicious/noExplicitAny: x\nexport const v = 1;\n",
     );
-    expect(await runCheck(cleanDir, "1.5.2", { arch: true, strict: true })).toBe(1);
+    const v6Proc = Bun.spawnSync(
+      ["bun", join(ROOT, "bin/cli.ts"), "check", cleanDir, "--arch", "--strict"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(v6Proc.exitCode).toBe(1);
+    const v6Out = `${new TextDecoder().decode(v6Proc.stdout)}\n${new TextDecoder().decode(v6Proc.stderr)}`;
+    expect(v6Out).toContain("no-unjustified-suppression");
+    expect(v6Out).not.toContain("ast-grep binary not found");
   });
 
   test("manifest parity, zero template orphans, CLI-README sync, and token budgets", async () => {
@@ -301,5 +307,24 @@ describe("Audit Stage 3 — AST Coverage, Red-Team Anti-Evasion & Meta-Parity", 
 
     const noRuleFallback = partitionAstGrepFindings(["plain diagnostic"]);
     expect(noRuleFallback.debtIssueCount).toBe(1);
+
+    // Programmatically verify 100% of rule IDs are referenced in tests/ and zero #L<N> anchors exist.
+    const ruleDir = join(ROOT, "template/.harness/rules");
+    const allIds: string[] = [];
+    const lineAnchors: string[] = [];
+    for (const f of readdirSync(ruleDir).filter((x) => x.endsWith(".yml"))) {
+      const content = readFileSync(join(ruleDir, f), "utf8");
+      for (const m of content.matchAll(/^id:\s*(.+)$/gm)) {
+        if (m[1]) allIds.push(m[1].trim());
+      }
+      if (/^note:.*#L\d+/m.test(content)) lineAnchors.push(f);
+    }
+    expect(lineAnchors).toEqual([]);
+    const testCorpus = readdirSync(join(ROOT, "tests"))
+      .filter((f) => f.endsWith(".test.ts"))
+      .map((f) => readFileSync(join(ROOT, "tests", f), "utf8"))
+      .join("\n");
+    const missingFromTests = allIds.filter((id) => !testCorpus.includes(id));
+    expect(missingFromTests).toEqual([]);
   });
 });

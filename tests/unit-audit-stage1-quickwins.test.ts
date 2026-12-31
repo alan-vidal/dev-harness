@@ -52,7 +52,7 @@ describe("Audit Stage 1 — Quick Wins", () => {
     const rel = await Bun.file(join(ROOT, ".github/workflows/release.yml")).text();
     expect(rel).toContain("environment: release");
     expect(rel).toContain("semgrep/semgrep-action@");
-    expect(rel).toContain("bun run check:loc");
+    expect(rel).toContain("bun run check:governance");
   });
 
   test("ID-11: harness_map indexes all multi-doc ast-grep rules and stays <= 700 tokens", async () => {
@@ -101,7 +101,7 @@ describe("Audit Stage 1 — Quick Wins", () => {
     const pkg = await Bun.file(join(ROOT, "package.json")).json();
     expect(typeof pkg.scripts["harness:check:fast"]).toBe("string");
     expect(typeof pkg.scripts["harness:check"]).toBe("string");
-    expect(typeof pkg.scripts["check:loc"]).toBe("string");
+    expect(typeof pkg.scripts["check:governance"]).toBe("string");
     expect(typeof pkg.scripts["hooks:install"]).toBe("string");
   });
 });

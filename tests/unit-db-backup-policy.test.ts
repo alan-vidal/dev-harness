@@ -433,11 +433,7 @@ describe("Phase 3 (Priority Low): Static --db-policy scanner & --prod attestatio
         periodicRestoreDrill: verifiedCheck,
         deepSastTaint: verifiedCheck,
         stagingDastZap: verifiedCheck,
-        liveRlsIdorTests: {
-          status: "not_applicable",
-          evidence: "single-tenant",
-          verifiedBy: "sre",
-        },
+        liveRlsIdorTests: verifiedCheck,
       },
     };
     await Bun.write(join(dir, ".harness/memory/prod-readiness.json"), JSON.stringify(staleLedger));

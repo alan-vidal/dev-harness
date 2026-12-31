@@ -174,7 +174,7 @@ describe("dev-harness CLI", () => {
     expect(archRes.stdout).toContain(
       "domain layer must not import infrastructure/ORM/src/framework",
     );
-    expect(archRes.stdout).toContain("domain layer must not access process.env/Bun.env directly");
+    expect(archRes.stdout).toContain("no-raw-process-env");
     expect(archRes.stdout).toContain(
       "client/UI layer must not import application or infrastructure",
     );
@@ -450,7 +450,7 @@ describe("dev-harness CLI", () => {
       "forbidden Go deep import into module 'billing/infrastructure'",
     );
     expect(archRes.stdout).toContain("Go domain layer must not import infrastructure/DB/transport");
-    expect(archRes.stdout).toContain("Go domain layer must not call os.Getenv directly");
+    expect(archRes.stdout).toContain("go-no-raw-env");
     expect(archRes.stdout).toContain(
       "Circular module dependency: go:billing -> go:orders -> go:billing",
     );
