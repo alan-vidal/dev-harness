@@ -1,4 +1,5 @@
 import { join, posix } from "node:path";
+import { lineAtOffset } from "./line-utils.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 import {
   checkClientBusinessLogic,
@@ -242,58 +243,79 @@ function checkImportRef(ctx: TsFileContext, ref: TsImportRef): void {
   checkClientImportRef(ctx, ref);
 }
 
+function pushLineIssue(
+  relPath: string,
+  content: string,
+  regex: RegExp,
+  message: string,
+  issues: string[],
+): void {
+  const match = content.match(regex);
+  if (!match) return;
+  const lineTag = match.index !== undefined ? `:${lineAtOffset(content, match.index)}` : "";
+  issues.push(`${relPath}${lineTag}: ${message}`);
+}
+
 function checkAuthAndEnv(ctx: TsFileContext): void {
   const { relPath, content, ownerModule, issues } = ctx;
-  if (/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(content)) {
-    issues.push(`${relPath}: empty catch block detected (use structured logger or typed error)`);
-  }
-  if (
-    ownerModule &&
-    relPath.startsWith(`modules/${ownerModule}/domain/`) &&
-    /\b(?:process\.env|Bun\.env|import\.meta\.env)\b/.test(content)
-  ) {
-    issues.push(`${relPath}: domain layer must not access process.env/Bun.env directly`);
-  }
-  if (
-    ownerModule &&
-    relPath.startsWith(`modules/${ownerModule}/domain/`) &&
-    /\b(?:fetch\s*\(|Bun\.sql\b)/.test(
-      content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, ""),
-    )
-  ) {
-    issues.push(`${relPath}: domain layer must not perform direct I/O (fetch/Bun.sql)`);
-  }
-  if (
-    !relPath.startsWith("shared/logger/") &&
-    !relPath.endsWith("/seed.ts") &&
-    /\bconsole\.(?:log|error|warn|debug|info)\s*\(/.test(content)
-  ) {
-    issues.push(`${relPath}: direct console.* call in production code (use shared/logger/)`);
-  }
-  const hasHardcodedRole =
-    /\broles\.includes\s*\(\s*["'](?:admin|super_admin|superadmin|root)["']\s*\)/.test(content) ||
-    /\b(?:role|userRole|actorRole)\s*===?\s*["'](?:admin|super_admin|superadmin|root)["']/.test(
+  pushLineIssue(
+    relPath,
+    content,
+    /catch\s*(?:\([^)]*\))?\s*\{\s*\}/,
+    "empty catch block detected (use structured logger or typed error)",
+    issues,
+  );
+  if (ownerModule && relPath.startsWith(`modules/${ownerModule}/domain/`)) {
+    pushLineIssue(
+      relPath,
       content,
+      /\b(?:process\.env|Bun\.env|import\.meta\.env)\b/,
+      "domain layer must not access process.env/Bun.env directly",
+      issues,
     );
-  if (relPath !== "modules/core/domain/rbac.ts" && hasHardcodedRole) {
-    issues.push(`${relPath}: hardcoded role check detected (use requirePermission/hasPermission)`);
+    const cleaned = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, "");
+    if (/\b(?:fetch\s*\(|Bun\.sql\b)/.test(cleaned)) {
+      pushLineIssue(
+        relPath,
+        content,
+        /\b(?:fetch\s*\(|Bun\.sql\b)/,
+        "domain layer must not perform direct I/O (fetch/Bun.sql)",
+        issues,
+      );
+    }
   }
-  if (
-    /\b(?:process\.env|Bun\.env)\.[A-Z0-9_]*(?:KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL)\s*(?:\|\||\?\?)\s*["'][^"']+["']/.test(
+  if (!relPath.startsWith("shared/logger/") && !relPath.endsWith("/seed.ts")) {
+    pushLineIssue(
+      relPath,
       content,
-    )
-  ) {
-    issues.push(
-      `${relPath}: hardcoded secret fallback detected (validate fail-fast in shared/config/env.ts)`,
+      /\bconsole\.(?:log|error|warn|debug|info)\s*\(/,
+      "direct console.* call in production code (use shared/logger/)",
+      issues,
     );
   }
-  if (
-    /\b(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)\b/.test(
+  if (relPath !== "modules/core/domain/rbac.ts") {
+    pushLineIssue(
+      relPath,
       content,
-    )
-  ) {
-    issues.push(`${relPath}: secret exposed via PUBLIC_*/VITE_* client variable name`);
+      /\broles\.includes\s*\(\s*["'](?:admin|super_admin|superadmin|root)["']\s*\)|\b(?:role|userRole|actorRole)\s*===?\s*["'](?:admin|super_admin|superadmin|root)["']/,
+      "hardcoded role check detected (use requirePermission/hasPermission)",
+      issues,
+    );
   }
+  pushLineIssue(
+    relPath,
+    content,
+    /\b(?:process\.env|Bun\.env)\.[A-Z0-9_]*(?:KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL)\s*(?:\|\||\?\?)\s*["'][^"']+["']/,
+    "hardcoded secret fallback detected (validate fail-fast in shared/config/env.ts)",
+    issues,
+  );
+  pushLineIssue(
+    relPath,
+    content,
+    /\b(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)\b/,
+    "secret exposed via PUBLIC_*/VITE_* client variable name",
+    issues,
+  );
 }
 
 function extractAstroClientScripts(source: string): string {

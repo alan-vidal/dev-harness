@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { extractFrontmatterReferences, extractPromptWriteLists } from "./frontmatter.ts";
-import { extractMarkdownSectionRanges, parseAstGrepRuleSummary } from "./harness-map-parse.ts";
+import { extractMarkdownSectionRanges, parseAstGrepRuleSummaries } from "./harness-map-parse.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 
 interface SubAgentSummary {
@@ -151,20 +151,72 @@ async function collectPromptRows(harnessRoot: string): Promise<string[]> {
   return rows;
 }
 
+function compactRuleId(id: string): string {
+  return id
+    .replace(/^(?:go-)?no-/, "")
+    .replace("unjustified-", "unj-")
+    .replace("unbounded-", "unb-")
+    .replace("unsafe-", "unsf-")
+    .replace("server-global-mutable-", "glob-")
+    .replace("layout-thrash-animation", "layout")
+    .replace("promise-all-map", "prom-map")
+    .replace("default-http-client", "def-http")
+    .replace("naked-listen-and-serve", "listen")
+    .replace("unscoped-goroutine", "goroutine")
+    .replace("fetch-without-signal", "no-sig")
+    .replace("websocket-without-close", "ws-close")
+    .replace("cache-keys-wildcard", "keys*")
+    .replace("cache-set-without-ttl", "no-ttl")
+    .replace("svelte-server-barrel", "srv-brl")
+    .replace("hardcoded-role-check", "role-chk")
+    .replace("command-injection", "cmdi")
+    .replace("dynamic-code-exec", "dyn-exec")
+    .replace("global-process-escape", "proc-esc")
+    .replace("raw-process-env", "proc-env")
+    .replace("import-meta-env-secret", "meta-sec")
+    .replace("bracket-process-env", "brk-env")
+    .replace("public-env-secret-name", "pub-sec")
+    .replace("sql-string-interp", "sqli")
+    .replace("sql-string-plus", "sql+")
+    .replace("sql-concat", "sqlc")
+    .replace("shell-exec", "shell")
+    .replace("client-token-storage", "tok-stor")
+    .replace("insecure-cookie-flags", "cookie")
+    .replace("response-stack-leak", "stk-leak")
+    .replace("raw-stdout-write", "stdout")
+    .replace("explicit-any-cast", "as-any")
+    .replace("double-cast", "dbl-cast")
+    .replace("unticketed-todo", "todo")
+    .replace("n-plus-one-loop-await", "n+1")
+    .replace("fetch-retry-in-db-transaction", "tx-retry")
+    .replace("io-in-db-transaction", "tx-io")
+    .replace("ai-sdk-outside-layer10", "ai-l10")
+    .replace("raw-error-in-domain", "dom-err")
+    .replace("io-in-domain", "dom-io")
+    .replace("console-prod", "console")
+    .replace("empty-catch", "empty-cat")
+    .replace("deep-module-import", "deep-imp")
+    .replace("skipped-tests", "skip-tst")
+    .replace("playwright-wait-for-timeout", "wait-to")
+    .replace("ts-ignore-everywhere", "ts-ign")
+    .replace("unstrict-zod-input", "zod-str");
+}
+
 async function collectSensorLines(
   harnessRoot: string,
 ): Promise<{ lines: string[]; ruleCount: number }> {
   const grouped = new Map<string, string[]>();
   let ruleCount = 0;
   for (const rel of await listSortedGlob(".harness/rules/*.yml", harnessRoot)) {
-    const parsed = parseAstGrepRuleSummary(await Bun.file(join(harnessRoot, rel)).text());
-    if (!parsed) continue;
-    ruleCount += 1;
-    const lang = parsed.language === "typescript" ? "ts" : parsed.language;
-    const key = `${lang}[${compactScopeLabel(parsed.files)}]`;
-    const bucket = grouped.get(key) ?? [];
-    bucket.push(parsed.id.replace(/^(?:go-)?no-/, ""));
-    grouped.set(key, bucket);
+    const parsedList = parseAstGrepRuleSummaries(await Bun.file(join(harnessRoot, rel)).text());
+    for (const parsed of parsedList) {
+      ruleCount += 1;
+      const lang = parsed.language === "typescript" ? "ts" : parsed.language;
+      const key = `${lang}[${compactScopeLabel(parsed.files)}]`;
+      const bucket = grouped.get(key) ?? [];
+      bucket.push(compactRuleId(parsed.id));
+      grouped.set(key, bucket);
+    }
   }
   const lines = [...grouped.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -175,7 +227,7 @@ async function collectSensorLines(
     const lineCount = (await Bun.file(join(harnessRoot, rel)).text()).split("\n").length;
     scoped.push(`${basename(rel, ".md")}(${lineCount}L)`);
   }
-  if (scoped.length > 0) lines.push(`- \`memory/rules/\`: ${scoped.join(", ")}`);
+  if (scoped.length > 0) lines.push(`- \`mem/\`: ${scoped.join(",")}`);
   return { lines, ruleCount };
 }
 

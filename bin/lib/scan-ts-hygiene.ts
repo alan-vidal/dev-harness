@@ -1,3 +1,4 @@
+import { lineAtOffset } from "./line-utils.ts";
 import {
   COMPACT_SERVICE_MAX_LOC,
   HARD_COMPACT_SERVICE_MAX_LOC,
@@ -68,32 +69,57 @@ export function checkWebAndCache(ctx: TsFileContext): void {
   }
 }
 
+const HIGH_RISK_BIOME_RULES_RE = /\b(?:noExplicitAny|noFloatingPromises|noNonNullAssertion)\b/;
+const TICKET_REF_RE = /\((?:#\d+|[A-Z]{2,10}-\d+)\)/;
+
+function pushSuppressionIssues(
+  relPath: string,
+  line: string,
+  lineNo: number,
+  issues: string[],
+): void {
+  if (/\/\/\s*(?:@ts-ignore|@ts-nocheck)\b/.test(line)) {
+    issues.push(`${relPath}:${lineNo}: forbidden @ts-ignore/@ts-nocheck suppression detected`);
+  }
+  const biomeMatch = line.match(/\/\/\s*biome-ignore\s+([^:\n]+)(?::\s*(.*))?/);
+  if (biomeMatch) {
+    const rule = biomeMatch[1]?.trim() ?? "";
+    const reason = biomeMatch[2]?.trim() ?? "";
+    if (reason.length < 12) {
+      issues.push(
+        `${relPath}:${lineNo}: unjustified biome-ignore without ': <reason >= 12 chars>' explanation`,
+      );
+    } else if (HIGH_RISK_BIOME_RULES_RE.test(rule) && !TICKET_REF_RE.test(reason)) {
+      issues.push(
+        `${relPath}:${lineNo}: biome-ignore on high-risk rule '${rule}' requires ticket reference e.g. (#123)`,
+      );
+    }
+  }
+  const disableMatch = line.match(
+    /\/\/\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?\s+([^:\n-]+)(?:(?:--|:)\s*(.*))?/,
+  );
+  if (
+    /\/\/\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?\b/.test(line) &&
+    (disableMatch?.[2]?.trim().length ?? 0) < 12
+  ) {
+    issues.push(
+      `${relPath}:${lineNo}: unjustified oxlint/eslint-disable without '-- <reason >= 12 chars>' explanation`,
+    );
+  }
+  if (
+    /\/\/.*\b(?:TODO|FIXME)\b/.test(line) &&
+    !/\b(?:TODO|FIXME)\((?:#\d+|[A-Z]{2,10}-\d+)\)/.test(line)
+  ) {
+    issues.push(`${relPath}:${lineNo}: unticketed TODO/FIXME detected (use TODO(#123): format)`);
+  }
+}
+
 export function checkDebtRules(ctx: TsFileContext): void {
   const { relPath, content, issues } = ctx;
-  if (/\/\/\s*(?:@ts-ignore|@ts-nocheck)\b/.test(content)) {
-    issues.push(`${relPath}: forbidden @ts-ignore/@ts-nocheck suppression detected`);
-  }
-  for (const line of content.replace(/\r\n/g, "\n").split("\n")) {
-    if (/\/\/\s*biome-ignore\s+/.test(line) && !/biome-ignore\s+[^:\n]+:\s*\S+/.test(line)) {
-      issues.push(`${relPath}: unjustified biome-ignore without ': <reason>' explanation`);
-      break;
-    }
-    if (
-      /\/\/\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?\b/.test(line) &&
-      !/(?:oxlint|eslint)-disable(?:-next-line|-line)?\s+[^:\n]+(?:--|:)\s*\S+/.test(line)
-    ) {
-      issues.push(
-        `${relPath}: unjustified oxlint/eslint-disable without '-- <reason>' or ': <reason>' explanation`,
-      );
-      break;
-    }
-    if (
-      /\/\/.*\b(?:TODO|FIXME)\b/.test(line) &&
-      !/\b(?:TODO|FIXME)\((?:#\d+|[A-Z]{2,10}-\d+)\)/.test(line)
-    ) {
-      issues.push(`${relPath}: unticketed TODO/FIXME detected (use TODO(#123): format)`);
-      break;
-    }
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    pushSuppressionIssues(relPath, line, i + 1, issues);
   }
   if (
     relPath.startsWith("shared/events/") &&
@@ -263,9 +289,12 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
 
   checkCrossSchemaSqlAccess(relPath, content, ownerModule, issues);
   const strippedRepo = stripTsComments(content);
-  if (/\bSELECT\s+\*\s+FROM\b/i.test(strippedRepo)) {
+  const selectStarMatch = strippedRepo.match(/\bSELECT\s+\*\s+FROM\b/i);
+  if (selectStarMatch) {
+    const rawIdx = content.search(/\bSELECT\s+\*\s+FROM\b/i);
+    const lineTag = rawIdx >= 0 ? `:${lineAtOffset(content, rawIdx)}` : "";
     issues.push(
-      `${relPath}: wildcard 'SELECT *' detected in repository query (enumerate explicit columns)`,
+      `${relPath}${lineTag}: wildcard 'SELECT *' detected in repository query (enumerate explicit columns)`,
     );
   }
 
@@ -318,6 +347,34 @@ function stripTsComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, "");
 }
 
+function checkPerMethodEndpointAuthz(
+  relPath: string,
+  rawContent: string,
+  stripped: string,
+  issues: string[],
+): boolean {
+  const handlerRe = /\bexport\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|PATCH|DELETE)\b/g;
+  const matches = [...stripped.matchAll(handlerRe)];
+  if (matches.length <= 1) return false;
+  const authCallRe = /\b(?:requirePermission|guarded|verifySession|requireAuth)\s*\(/;
+  for (let i = 0; i < matches.length; i += 1) {
+    const curr = matches[i];
+    if (!curr || curr.index === undefined) continue;
+    const end = matches[i + 1]?.index ?? stripped.length;
+    const body = stripped.slice(curr.index, end);
+    const method = curr[1] ?? "HANDLER";
+    if (authCallRe.test(body)) continue;
+    const rawPos = rawContent.search(
+      new RegExp(`export\\s+(?:async\\s+)?(?:function|const)\\s+${method}\\b`),
+    );
+    const lineTag = rawPos >= 0 ? `:${lineAtOffset(rawContent, rawPos)}` : "";
+    issues.push(
+      `${relPath}${lineTag}: HTTP handler '${method}' missing authorization call (requirePermission/guarded/verifySession) or '// @public-route: <reason>'`,
+    );
+  }
+  return true;
+}
+
 export function checkEndpointAuthzAndInput(ctx: TsFileContext): void {
   const { relPath, content, issues } = ctx;
   const isServerEndpoint = /^(?:frontend\/)?src\/routes\/.+\/\+server\.ts$/.test(relPath);
@@ -329,20 +386,26 @@ export function checkEndpointAuthzAndInput(ctx: TsFileContext): void {
 
   const isPublic = /\/\/\s*@public-route\s*:\s*\S+/.test(content);
   const stripped = stripTsComments(content);
-  if (
-    !isPublic &&
-    !/\b(?:requirePermission|guarded|verifySession|requireAuth)\s*\(/.test(stripped)
-  ) {
-    issues.push(
-      `${relPath}: endpoint/action missing authorization call (requirePermission/guarded/verifySession) or '// @public-route: <reason>'`,
-    );
+  if (!isPublic) {
+    const checkedMulti =
+      isServerEndpoint && checkPerMethodEndpointAuthz(relPath, content, stripped, issues);
+    if (
+      !checkedMulti &&
+      !/\b(?:requirePermission|guarded|verifySession|requireAuth)\s*\(/.test(stripped)
+    ) {
+      issues.push(
+        `${relPath}: endpoint/action missing authorization call (requirePermission/guarded/verifySession) or '// @public-route: <reason>'`,
+      );
+    }
   }
   if (
     /\brequest\.(?:json|formData)\s*\(/.test(stripped) &&
     !/\.(?:safeParse|parse)\s*\(|\bparseStrictObject\s*\(|\bparseStrict\s*\(/.test(stripped)
   ) {
+    const rawIdx = content.search(/\brequest\.(?:json|formData)\s*\(/);
+    const lineTag = rawIdx >= 0 ? `:${lineAtOffset(content, rawIdx)}` : "";
     issues.push(
-      `${relPath}: request.json()/formData() parsed without strict runtime validator (.safeParse/.parse/parseStrictObject)`,
+      `${relPath}${lineTag}: request.json()/formData() parsed without strict runtime validator (.safeParse/.parse/parseStrictObject)`,
     );
   }
 }
@@ -355,10 +418,12 @@ export function checkStrictSchemaValidation(ctx: TsFileContext): void {
     /export\s+const\s+(?:create|update|[a-zA-Z0-9_]*(?:Input|Payload|Body))Schema\s*=\s*z\.object\s*\(/g;
   for (const match of stripped.matchAll(inputSchemaRe)) {
     const start = match.index ?? 0;
-    const window = stripped.slice(start, start + 400);
+    const stmtEnd = stripped.indexOf(";", start);
+    const window = stripped.slice(start, stmtEnd === -1 ? stripped.length : stmtEnd + 1);
     if (!/\.strict\s*\(/.test(window)) {
+      const lineTag = `:${lineAtOffset(stripped, start)}`;
       issues.push(
-        `${relPath}: input Zod schema uses z.object() without .strict() (use z.strictObject() to prevent mass assignment)`,
+        `${relPath}${lineTag}: input Zod schema uses z.object() without .strict() (use z.strictObject() to prevent mass assignment)`,
       );
       return;
     }
@@ -406,15 +471,18 @@ export function checkI18nHygiene(ctx: TsFileContext): void {
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "");
   const tagRe = /<(h[1-6]|p|button|label|th)\b([^>]*)>([^<>{}]+)<\/\1>/gi;
+  let found = 0;
   for (const match of markup.matchAll(tagRe)) {
     const attrs = match[2] ?? "";
     if (/aria-hidden\s*=\s*["']true["']|data-i18n-ignore/i.test(attrs)) continue;
     const text = (match[3] ?? "").trim();
-    if (/[A-Za-zÀ-ÿ]{3,}/.test(text)) {
-      issues.push(
-        `${relPath}: hardcoded visible UI text ('${text.slice(0, 32)}') with i18n_enabled: true (use i18n message key)`,
-      );
-      return;
-    }
+    if (!/[A-Za-zÀ-ÿ]{3,}/.test(text)) continue;
+    const rawIdx = content.indexOf(match[0]);
+    const lineTag = rawIdx >= 0 ? `:${lineAtOffset(content, rawIdx)}` : "";
+    issues.push(
+      `${relPath}${lineTag}: hardcoded visible UI text ('${text.slice(0, 32)}') with i18n_enabled: true (use i18n message key)`,
+    );
+    found += 1;
+    if (found >= 5) return;
   }
 }

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { lineAtOffset } from "./line-utils.ts";
 import { HARD_SERVICE_MAX_LOC, HARD_SHARED_MAX_LOC } from "./manifest.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 
@@ -93,6 +94,23 @@ function checkGoImportSpec(ctx: GoFileContext, spec: string): void {
   checkGoLayerImports(ctx, spec);
 }
 
+function checkGoLineHygiene(relPath: string, lines: readonly string[], issues: string[]): void {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    if (/\/\/nolint\b/.test(line) && !/\/\/nolint:[a-z0-9,_-]+\s*\/\/\s*.{12,}/i.test(line)) {
+      issues.push(
+        `${relPath}:${i + 1}: unjustified //nolint without '//nolint:<linter> // <reason >= 12 chars>'`,
+      );
+    }
+    if (
+      /\/\/.*\b(?:TODO|FIXME)\b/.test(line) &&
+      !/\b(?:TODO|FIXME)\((?:#\d+|[A-Z]{2,10}-\d+)\)/.test(line)
+    ) {
+      issues.push(`${relPath}:${i + 1}: unticketed TODO/FIXME detected (use TODO(#123): format)`);
+    }
+  }
+}
+
 function checkGoHygiene(ctx: GoFileContext, content: string): void {
   const { relPath, ownerModule, issues } = ctx;
   const lines = content.replace(/\r\n/g, "\n").split("\n");
@@ -112,19 +130,7 @@ function checkGoHygiene(ctx: GoFileContext, content: string): void {
       `${relPath}: ${lines.length} LOC exceeds hard shared/ ceiling (${HARD_SHARED_MAX_LOC} LOC)`,
     );
   }
-  for (const line of lines) {
-    if (/\/\/nolint\b/.test(line) && !/\/\/nolint:[a-z0-9,_-]+\s*\/\/\s*\S+/i.test(line)) {
-      issues.push(`${relPath}: unjustified //nolint without '//nolint:<linter> // <reason>'`);
-      break;
-    }
-    if (
-      /\/\/.*\b(?:TODO|FIXME)\b/.test(line) &&
-      !/\b(?:TODO|FIXME)\((?:#\d+|[A-Z]{2,10}-\d+)\)/.test(line)
-    ) {
-      issues.push(`${relPath}: unticketed TODO/FIXME detected (use TODO(#123): format)`);
-      break;
-    }
-  }
+  checkGoLineHygiene(relPath, lines, issues);
   if (
     relPath !== "internal/modules/core/domain/rbac.go" &&
     /\b(?:role|userRole|actorRole)\s*==\s*"(?:admin|super_admin|superadmin|root)"/.test(content)
@@ -182,6 +188,16 @@ function checkGoCrossSchemaSql(
   }
 }
 
+function pushGoSelectStar(relPath: string, content: string, issues: string[]): void {
+  const selectMatch = content.match(/\bSELECT\s+\*\s+FROM\b/i);
+  if (!selectMatch) return;
+  const lineTag =
+    selectMatch.index !== undefined ? `:${lineAtOffset(content, selectMatch.index)}` : "";
+  issues.push(
+    `${relPath}${lineTag}: wildcard 'SELECT *' detected in Go/sqlc query (enumerate explicit columns)`,
+  );
+}
+
 async function auditSingleGoFile(params: {
   targetRoot: string;
   relPath: string;
@@ -198,11 +214,7 @@ async function auditSingleGoFile(params: {
 
   if (ownerModule && relPath.startsWith(`internal/modules/${ownerModule}/infrastructure/`)) {
     checkGoCrossSchemaSql(relPath, content, ownerModule, issues);
-    if (/\bSELECT\s+\*\s+FROM\b/i.test(content)) {
-      issues.push(
-        `${relPath}: wildcard 'SELECT *' detected in Go/sqlc query (enumerate explicit columns)`,
-      );
-    }
+    pushGoSelectStar(relPath, content, issues);
   }
 
   if (
@@ -263,11 +275,7 @@ async function scanSqlcQueries(
     scanned += 1;
     const content = await Bun.file(join(targetRoot, relPath)).text();
     checkGoCrossSchemaSql(relPath, content, ownerModule, issues);
-    if (/\bSELECT\s+\*\s+FROM\b/i.test(content)) {
-      issues.push(
-        `${relPath}: wildcard 'SELECT *' detected in Go/sqlc query (enumerate explicit columns)`,
-      );
-    }
+    pushGoSelectStar(relPath, content, issues);
   }
   return scanned;
 }
