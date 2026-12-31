@@ -1,6 +1,7 @@
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { runProcess } from "./exec.ts";
 import { PACKAGE_ROOT, resolveLocalBin } from "./manifest.ts";
+import { redactSecrets } from "./secret-redact.ts";
 
 export interface AstGrepResult {
   status: "pass" | "fail" | "skipped";
@@ -52,6 +53,7 @@ const SECURITY_AST_RULE_IDS: ReadonlySet<string> = new Set([
   "no-explicit-any-cast",
   "no-skipped-tests",
   "no-playwright-wait-for-timeout",
+  "no-tautological-assertion",
 ]);
 
 function formatJsonMatch(targetRoot: string, match: AstGrepJsonMatch): string {
@@ -59,13 +61,16 @@ function formatJsonMatch(targetRoot: string, match: AstGrepJsonMatch): string {
   const ruleId = match.ruleId?.trim() || "unknown-rule";
   const rawFile = match.file ?? "";
   const relFile = rawFile
-    ? (relative(targetRoot, rawFile) || rawFile).replace(/\\/g, "/")
+    ? (isAbsolute(rawFile) ? relative(targetRoot, rawFile) : rawFile).replace(/\\/g, "/")
     : "unknown-file";
   const line = (match.range?.start?.line ?? 0) + 1;
   const col = (match.range?.start?.column ?? 0) + 1;
   const message = (match.message ?? "").replace(/\s+/g, " ").trim();
-  const snippet = (match.lines ?? "").replace(/\s+/g, " ").trim().slice(0, 90);
-  const note = (match.note ?? "").replace(/\s+/g, " ").trim();
+  const snippet = redactSecrets((match.lines ?? "").replace(/\s+/g, " ").trim()).slice(0, 90);
+  const note = (match.note ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^Ref:\s*/i, "");
   const parts = [`${sev}[${ruleId}] ${relFile}:${line}:${col} -- ${message}`];
   if (snippet) parts.push(`| Found: ${snippet}`);
   if (note) parts.push(`| Ref: ${note}`);
@@ -109,7 +114,7 @@ function parseAstGrepJsonFindings(
   return { lines, securityIssues, debtIssueCount, issueCount: lines.length };
 }
 
-function partitionAstGrepFindings(allLines: string[]): {
+export function partitionAstGrepFindings(allLines: string[]): {
   securityIssues: string[];
   debtIssueCount: number;
   issueCount: number;
@@ -226,7 +231,7 @@ export async function runAstGrepScan(
 
   const allLines = `${res.stdout}\n${res.stderr}`
     .split("\n")
-    .map((line) => line.trim())
+    .map((line) => redactSecrets(line.trim()))
     .filter((line) => line.length > 0 && !line.startsWith("[warn]"));
   const { securityIssues, debtIssueCount, issueCount } = partitionAstGrepFindings(allLines);
   const lines = allLines.slice(0, 40);

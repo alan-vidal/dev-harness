@@ -1,9 +1,11 @@
 import { join } from "node:path";
+import type { AstGrepResult } from "./ast-grep.ts";
 import { lineAtOffset } from "./line-utils.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 
 const EXTERNAL_ACTION_RE = /^\s*(?:-\s*)?uses:\s*["']?([^"'\s#]+)["']?/gm;
 const SHA40_PIN_RE = /@[0-9a-f]{40}$/i;
+const INCIDENT_SLA_MS = 72 * 3_600_000;
 
 export async function checkPinnedWorkflowActions(targetRoot: string): Promise<string[]> {
   const issues: string[] = [];
@@ -30,38 +32,68 @@ function hasNonAscii(text: string): boolean {
   return false;
 }
 
-function extractCommentSegment(
+interface LexState {
+  inBlock: boolean;
+  quote: string | null;
+  buf: string;
+  comments: string[];
+}
+
+function stepBlockChar(ch: string, next: string, i: number, st: LexState): number {
+  if (ch === "*" && next === "/") {
+    st.comments.push(st.buf);
+    st.buf = "";
+    st.inBlock = false;
+    return i + 2;
+  }
+  st.buf += ch;
+  return i + 1;
+}
+
+function stepLexChar(line: string, i: number, st: LexState): number {
+  const ch = line[i] ?? "";
+  const next = line[i + 1] ?? "";
+  if (st.inBlock) return stepBlockChar(ch, next, i, st);
+  if (st.quote !== null) {
+    if (ch === "\\") return i + 2;
+    if (ch === st.quote) st.quote = null;
+    return i + 1;
+  }
+  if (ch === "'" || ch === '"' || ch === "`") {
+    st.quote = ch;
+    return i + 1;
+  }
+  if (ch === "/" && next === "/") {
+    st.comments.push(line.slice(i));
+    return line.length;
+  }
+  if (ch === "/" && next === "*") {
+    st.inBlock = true;
+    st.buf = "";
+    return i + 2;
+  }
+  return i + 1;
+}
+
+function scanLineComments(
   line: string,
-  inBlock: boolean,
-): { comment: string; nextInBlock: boolean } {
-  if (inBlock) {
-    const endIdx = line.indexOf("*/");
-    return {
-      comment: endIdx === -1 ? line : line.slice(0, endIdx),
-      nextInBlock: endIdx === -1,
-    };
-  }
-  const trimmed = line.trim();
-  if (trimmed.startsWith("//")) return { comment: trimmed, nextInBlock: false };
-  if (trimmed.startsWith("/*")) {
-    const endIdx = trimmed.indexOf("*/", 2);
-    return {
-      comment: endIdx === -1 ? trimmed : trimmed.slice(0, endIdx),
-      nextInBlock: endIdx === -1,
-    };
-  }
-  const inlineIdx = line.search(/(?<!:)\/\//);
-  return { comment: inlineIdx === -1 ? "" : line.slice(inlineIdx), nextInBlock: false };
+  state: { inBlock: boolean },
+): { comments: string[]; nextInBlock: boolean } {
+  const st: LexState = { inBlock: state.inBlock, quote: null, buf: "", comments: [] };
+  let i = 0;
+  while (i < line.length) i = stepLexChar(line, i, st);
+  if (st.inBlock && st.buf) st.comments.push(st.buf);
+  return { comments: st.comments, nextInBlock: st.inBlock };
 }
 
 function findNonAsciiCommentLines(source: string): number[] {
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   const bad: number[] = [];
-  let inBlock = false;
+  const state = { inBlock: false };
   for (let i = 0; i < lines.length; i += 1) {
-    const { comment, nextInBlock } = extractCommentSegment(lines[i] ?? "", inBlock);
-    inBlock = nextInBlock;
-    if (comment && hasNonAscii(comment)) bad.push(i + 1);
+    const { comments, nextInBlock } = scanLineComments(lines[i] ?? "", state);
+    state.inBlock = nextInBlock;
+    if (comments.some(hasNonAscii)) bad.push(i + 1);
   }
   return bad;
 }
@@ -126,6 +158,61 @@ export async function checkModuleTasksConvergence(targetRoot: string): Promise<s
   return issues;
 }
 
+async function readIncidentRecord(
+  absPath: string,
+): Promise<{ ticket: string; recordedAt: number } | null> {
+  try {
+    const parsed: unknown = await Bun.file(absPath).json();
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const obj = parsed as Record<string, unknown>;
+    const ticket = typeof obj.ticket === "string" ? obj.ticket.toLowerCase() : "";
+    const recordedAt = typeof obj.recordedAt === "string" ? Date.parse(obj.recordedAt) : Number.NaN;
+    return ticket && !Number.isNaN(recordedAt) ? { ticket, recordedAt } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkIncidentPostMortemSla(
+  targetRoot: string,
+  nowMs = Date.now(),
+): Promise<string[]> {
+  const issues: string[] = [];
+  const decisions = (await listSortedGlob(".harness/memory/decisions/*.md", targetRoot)).map((p) =>
+    p.toLowerCase(),
+  );
+  for (const rel of await listSortedGlob(".harness/memory/escalations/INC-*.json", targetRoot)) {
+    const rec = await readIncidentRecord(join(targetRoot, rel));
+    if (!rec || nowMs - rec.recordedAt <= INCIDENT_SLA_MS) continue;
+    if (!decisions.some((d) => d.includes(rec.ticket))) {
+      const hours = Math.round((nowMs - rec.recordedAt) / 3_600_000);
+      issues.push(
+        `${rel}: INCIDENT_PATH ticket '${rec.ticket.toUpperCase()}' exceeded 72h post-mortem SLA (${hours}h elapsed) without ADR in .harness/memory/decisions/*${rec.ticket}*.md`,
+      );
+    }
+  }
+  return issues;
+}
+
+const AST_DUP_RE: ReadonlyArray<[string, RegExp]> = [
+  ["no-empty-catch", /empty catch block detected/i],
+  ["no-console-prod", /direct console\.\* call/i],
+  ["no-hardcoded-role-check", /hardcoded role check detected/i],
+  ["no-unsafe-html", /unsanitized \{@html\}/i],
+  ["no-unsafe-astro-html", /unsanitized set:html/i],
+  ["no-sql-string-interp", /interpolated template inside sql\.raw/i],
+  ["no-cache-keys-wildcard", /wildcard cache KEYS/i],
+  ["no-unstrict-zod-input", /input Zod schema uses z\.object\(\)/i],
+];
+
+export function deduplicateArchAgainstAst(archIssues: string[], sgResult: AstGrepResult): string[] {
+  if (sgResult.status !== "fail") return archIssues;
+  const sgText = [...sgResult.issues, ...(sgResult.securityIssues ?? [])].join("\n");
+  return archIssues.filter(
+    (issue) => !AST_DUP_RE.some(([rule, re]) => re.test(issue) && sgText.includes(`[${rule}]`)),
+  );
+}
+
 export async function runHygieneChecks(params: {
   targetRoot: string;
   strict: boolean;
@@ -145,6 +232,10 @@ export async function runHygieneChecks(params: {
     const taskIssues = await checkModuleTasksConvergence(targetRoot);
     if (taskIssues.length > 0) {
       report("Module tactical tasks convergence", "", taskIssues, failures);
+    }
+    const slaIssues = await checkIncidentPostMortemSla(targetRoot);
+    if (slaIssues.length > 0) {
+      report("Incident 72h post-mortem ADR SLA", "", slaIssues, failures);
     }
   }
   const asciiIssues = await checkAsciiComments(targetRoot, changedSet);

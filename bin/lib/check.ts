@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { checkArchitectureBoundaries } from "./arch-scan.ts";
 import { type AstGrepResult, runAstGrepScan } from "./ast-grep.ts";
-import { runHygieneChecks } from "./check-hygiene.ts";
+import { deduplicateArchAgainstAst, runHygieneChecks } from "./check-hygiene.ts";
 import {
   checkDecisionsIntegrity,
   checkFrontmatterIntegrity,
@@ -50,10 +50,10 @@ function reportSection(label: string, passMsg: string, issues: string[], failure
     return;
   }
   console.log(`  [FAIL] ${label} (${issues.length} issue(s))`);
-  for (const issue of issues) {
-    console.log(`         - ${issue}`);
-    failures.push(issue);
-  }
+  for (const issue of issues.slice(0, 25)) console.log(`         - ${issue}`);
+  if (issues.length > 25)
+    console.log(`         - (... ${issues.length - 25} more issue(s) omitted)`);
+  failures.push(...issues);
 }
 
 function reportAstGrepFailure(
@@ -231,7 +231,10 @@ async function runArchSection(params: {
     ratchetActive,
     changed,
     arch: {
-      issues: arch.issues.filter((i) => !arch.securityIssues.includes(i)),
+      issues: deduplicateArchAgainstAst(
+        arch.issues.filter((i) => !arch.securityIssues.includes(i)),
+        sgResult,
+      ),
       scannedFiles: arch.scannedFiles,
     },
     ratchet,
