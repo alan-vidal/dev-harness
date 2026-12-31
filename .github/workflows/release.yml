@@ -43,7 +43,7 @@ jobs:
           config: p/typescript
 
       - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
-        uses: google/osv-scanner-action/osv-scanner-action@1653c48550134f5be70d950e0e74e19853be06e4 # v2.0.0
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
           scan-args: |-
             --sbom=/tmp/dev-harness.sbom.cdx.json

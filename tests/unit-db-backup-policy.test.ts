@@ -253,15 +253,22 @@ describe("Phase 2 (Priority Medium): Runtime safeguards, logger, verify-diff & b
       }),
     ).toBe(1);
 
-    expect(
-      await runVerifyDiff(dir, {
-        agent: "SA_BUILDER",
-        files: ["Dockerfile", "docker-compose.prod.yml", "postgresql.conf"],
-        diffText: "",
-        approvedEscalation: "INC-404",
-        reason: "Enable PostgreSQL TLS and archive_mode",
-      }),
-    ).toBe(0);
+    const prevCi = process.env.CI;
+    delete process.env.CI;
+    try {
+      expect(
+        await runVerifyDiff(dir, {
+          agent: "SA_BUILDER",
+          files: ["Dockerfile", "docker-compose.prod.yml", "postgresql.conf"],
+          diffText: "",
+          approvedEscalation: "INC-404",
+          reason: "Enable PostgreSQL TLS and archive_mode",
+        }),
+      ).toBe(0);
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
+    }
 
     // Forbidden governance files remain blocked even with escalation
     expect(

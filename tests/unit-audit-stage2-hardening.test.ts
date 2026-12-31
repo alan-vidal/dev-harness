@@ -96,17 +96,24 @@ describe("Audit Stage 2 — Anti-Cheating, Scoped HITL, LLM Diagnostics & Hygien
     ).toBe(1);
 
     // Unscoped local escalation marks record as local_unverified_pending_ci.
-    expect(
-      await runVerifyDiff(dir, {
-        prGate: true,
-        files: ["package.json"],
-        diffText: '+"zod": "^4.0.0"\n',
-        approvedEscalation: "deps:SEC-30",
-        reason: "add zod",
-      }),
-    ).toBe(0);
-    const auditRec = await Bun.file(join(dir, ".harness/memory/escalations/SEC-30.json")).json();
-    expect(auditRec.approvalStatus).toBe("local_unverified_pending_ci");
+    const prevCi = process.env.CI;
+    delete process.env.CI;
+    try {
+      expect(
+        await runVerifyDiff(dir, {
+          prGate: true,
+          files: ["package.json"],
+          diffText: '+"zod": "^4.0.0"\n',
+          approvedEscalation: "deps:SEC-30",
+          reason: "add zod",
+        }),
+      ).toBe(0);
+      const auditRec = await Bun.file(join(dir, ".harness/memory/escalations/SEC-30.json")).json();
+      expect(auditRec.approvalStatus).toBe("local_unverified_pending_ci");
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
+    }
 
     // Invalid escalation scope is rejected cleanly.
     expect(

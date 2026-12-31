@@ -263,34 +263,40 @@ describe("dev-harness core runtime, AST rules & security unit tests", () => {
   test("EC-06: verify-diff requires --approved-escalation for sensitive auth foundations", async () => {
     const dir = await createTempDir("verify-diff-escalation");
     await runInstall(dir, "0.4.0");
-
-    expect(
-      await runVerifyDiff(dir, {
-        agent: "SA_BUILDER",
-        files: ["shared/auth/context.ts"],
-        diffText: "+export const x = 1;",
-      }),
-    ).toBe(1);
-    expect(
-      await runVerifyDiff(dir, {
-        agent: "SA_BUILDER",
-        files: ["shared/auth/context.ts"],
-        diffText: "+export const x = 1;",
-        approvedEscalation: "INC-101",
-        reason: "Emergency session token hotfix",
-      }),
-    ).toBe(0);
-    expect(await Bun.file(join(dir, ".harness/memory/escalations/INC-101.json")).exists()).toBe(
-      true,
-    );
-    expect(
-      await runVerifyDiff(dir, {
-        agent: "SA_BUILDER",
-        files: ["shared/auth/context.ts"],
-        diffText: "+export const x = 1;",
-        approvedEscalation: "not-a-ticket",
-      }),
-    ).toBe(1);
+    const prevCi = process.env.CI;
+    delete process.env.CI;
+    try {
+      expect(
+        await runVerifyDiff(dir, {
+          agent: "SA_BUILDER",
+          files: ["shared/auth/context.ts"],
+          diffText: "+export const x = 1;",
+        }),
+      ).toBe(1);
+      expect(
+        await runVerifyDiff(dir, {
+          agent: "SA_BUILDER",
+          files: ["shared/auth/context.ts"],
+          diffText: "+export const x = 1;",
+          approvedEscalation: "INC-101",
+          reason: "Emergency session token hotfix",
+        }),
+      ).toBe(0);
+      expect(await Bun.file(join(dir, ".harness/memory/escalations/INC-101.json")).exists()).toBe(
+        true,
+      );
+      expect(
+        await runVerifyDiff(dir, {
+          agent: "SA_BUILDER",
+          files: ["shared/auth/context.ts"],
+          diffText: "+export const x = 1;",
+          approvedEscalation: "not-a-ticket",
+        }),
+      ).toBe(1);
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
+    }
   });
 
   test("Q-01: verify-diff handles unborn HEAD git repository cleanly", async () => {
