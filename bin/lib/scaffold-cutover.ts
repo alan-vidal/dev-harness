@@ -120,28 +120,45 @@ jobs:
           PR_NUMBER: \${{ github.event.pull_request.number }}
           REPO: \${{ github.repository }}
         run: |
-          LABEL=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))][0] // ""')
-          if [ -z "$LABEL" ]; then
+          LABELS=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))] | join(",")')
+          if [ -z "$LABELS" ]; then
             echo "ticket=" >> "$GITHUB_OUTPUT"
+            echo "scopes=" >> "$GITHUB_OUTPUT"
             echo "No approved-escalation:<TICKET> label present; skipping."
             exit 0
           fi
-          APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq '[.reviews[] | select(.state == "APPROVED" and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
+          HEAD_SHA=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json headRefOid --jq '.headRefOid')
+          APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq --arg head "$HEAD_SHA" '[.reviews[] | select(.state == "APPROVED" and .commit.oid == $head and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
           if [ "$APPROVED" -lt 1 ]; then
-            echo "Error: approved-escalation label requires >= 1 APPROVED review from OWNER/MEMBER/COLLABORATOR."
+            echo "Error: approved-escalation label requires >= 1 APPROVED review matching HEAD ($HEAD_SHA) from OWNER/MEMBER/COLLABORATOR."
             exit 1
           fi
-          TICKET="\${LABEL#approved-escalation:}"
+          IFS=',' read -r -a LABEL_ARR <<< "$LABELS"
+          TICKET="\${LABEL_ARR[0]#approved-escalation:}"
+          SCOPES=""
+          for L in "\${LABEL_ARR[@]}"; do
+            RAW="\${L#approved-escalation:}"
+            if [[ "$RAW" == *:* ]]; then
+              SC="\${RAW%%:*}"
+              if [ -z "$SCOPES" ]; then SCOPES="$SC"; else SCOPES="$SCOPES,$SC"; fi
+            fi
+          done
           echo "ticket=$TICKET" >> "$GITHUB_OUTPUT"
+          echo "scopes=$SCOPES" >> "$GITHUB_OUTPUT"
 
       - name: Run verify-diff with verified human-approved ticket
         if: steps.ticket.outputs.ticket != ''
         env:
           CI: "true"
           HARNESS_HUMAN_APPROVED_TICKET: \${{ steps.ticket.outputs.ticket }}
+          HARNESS_SCOPES: \${{ steps.ticket.outputs.scopes }}
         run: |
           if [ -f package.json ]; then bun install --frozen-lockfile; fi
-          bunx --no-install dev-harness verify-diff --pr-gate --base "origin/\${{ github.event.pull_request.base.ref }}" --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --reason "Approved via PR label and maintainer review"
+          if [ -n "$HARNESS_SCOPES" ]; then
+            bunx --no-install dev-harness verify-diff --pr-gate --base "origin/\${{ github.event.pull_request.base.ref }}" --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --escalation-scope "$HARNESS_SCOPES" --reason "Approved via PR label and HEAD-pinned maintainer review"
+          else
+            bunx --no-install dev-harness verify-diff --pr-gate --base "origin/\${{ github.event.pull_request.base.ref }}" --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --reason "Approved via PR label and HEAD-pinned maintainer review"
+          fi
 `;
 }
 

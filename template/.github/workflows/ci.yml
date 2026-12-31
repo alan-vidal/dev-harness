@@ -55,14 +55,24 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           TICKET=""
-          LABEL=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))][0] // ""')
-          if [ -n "$LABEL" ]; then
-            APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq '[.reviews[] | select(.state == "APPROVED" and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
+          SCOPES=""
+          LABELS=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))] | join(",")')
+          if [ -n "$LABELS" ]; then
+            HEAD_SHA=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json headRefOid --jq '.headRefOid')
+            APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq --arg head "$HEAD_SHA" '[.reviews[] | select(.state == "APPROVED" and .commit.oid == $head and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
             if [ "$APPROVED" -lt 1 ]; then
-              echo "Error: approved-escalation label requires >= 1 APPROVED review from OWNER/MEMBER/COLLABORATOR."
+              echo "Error: approved-escalation label requires >= 1 APPROVED review matching HEAD ($HEAD_SHA) from OWNER/MEMBER/COLLABORATOR."
               exit 1
             fi
-            TICKET="${LABEL#approved-escalation:}"
+            IFS=',' read -r -a LABEL_ARR <<< "$LABELS"
+            TICKET="${LABEL_ARR[0]#approved-escalation:}"
+            for L in "${LABEL_ARR[@]}"; do
+              RAW="${L#approved-escalation:}"
+              if [[ "$RAW" == *:* ]]; then
+                SC="${RAW%%:*}"
+                if [ -z "$SCOPES" ]; then SCOPES="$SC"; else SCOPES="$SCOPES,$SC"; fi
+              fi
+            done
           fi
           if [ -x node_modules/.bin/dev-harness ]; then
             CMD="node_modules/.bin/dev-harness"
@@ -70,7 +80,11 @@ jobs:
             CMD="bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}}"
           fi
           if [ -n "$TICKET" ]; then
-            CI=true HARNESS_HUMAN_APPROVED_TICKET="$TICKET" $CMD verify-diff --pr-gate --base "origin/$BASE_REF" --approved-escalation "$TICKET" --reason "Approved via PR label and maintainer review"
+            if [ -n "$SCOPES" ]; then
+              CI=true HARNESS_HUMAN_APPROVED_TICKET="$TICKET" $CMD verify-diff --pr-gate --base "origin/$BASE_REF" --approved-escalation "$TICKET" --escalation-scope "$SCOPES" --reason "Approved via PR label and HEAD-pinned maintainer review"
+            else
+              CI=true HARNESS_HUMAN_APPROVED_TICKET="$TICKET" $CMD verify-diff --pr-gate --base "origin/$BASE_REF" --approved-escalation "$TICKET" --reason "Approved via PR label and HEAD-pinned maintainer review"
+            fi
           else
             CI=true $CMD verify-diff --pr-gate --base "origin/$BASE_REF"
           fi
@@ -232,18 +246,29 @@ jobs:
 
       - name: Emit high-risk layer review summary (SA_AUDITOR reminder)
         if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
         run: |
           CHANGED=$(git diff --name-only origin/${{ github.base_ref }}..HEAD)
+          SHORTSTAT=$(git diff --shortstat origin/${{ github.base_ref }}..HEAD)
+          ESC_LABELS=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))] | join(", ") // "none"')
           RISK=$(printf '%s\n' "$CHANGED" | grep -E '(^|/)(shared/auth/|migrations/|payments/|checkout/|subscriptions/|webhooks/|\.harness/|AGENTS\.md$|\.github/workflows/)' || true)
-          if [ -n "$RISK" ]; then
-            {
-              echo "### High-Risk Layers Touched (Semantic Review Recommended)"
+          {
+            echo "### PR Governance Summary"
+            echo "- **Diff stat:** ${SHORTSTAT:-0 files changed}"
+            echo "- **Escalation labels:** ${ESC_LABELS:-none}"
+            echo "- **Gates verified above:** \`verify-diff --pr-gate\`, \`check --arch --strict\`, \`tsc\`, \`biome\`, \`tests\`, \`gitleaks\`"
+            if [ -n "$RISK" ]; then
+              echo ""
+              echo "#### High-Risk Layers Touched (Semantic Review Recommended)"
               echo "Run \`SA_AUDITOR\` on the PR diff and verify ownership/IDOR, RLS, and rollback semantics:"
               echo '```text'
               printf '%s\n' "$RISK" | head -n 25
               echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write structured CI diagnostics summary
         if: always()

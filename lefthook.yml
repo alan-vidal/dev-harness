@@ -7,6 +7,10 @@ pre-commit:
       run: bun run typecheck
     gitleaks-staged:
       run: gitleaks protect --staged --redact --exit-code 1
+    governance:
+      run: bun run check:governance
+    template:
+      run: bun run check:template
 
 commit-msg:
   commands:
