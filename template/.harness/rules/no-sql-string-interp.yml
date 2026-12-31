@@ -2,9 +2,10 @@ id: no-sql-string-interp
 language: typescript
 severity: error
 message: "Potential SQL injection: never interpolate template variables or concatenate strings inside sql.raw(), Bun.sql.unsafe(), or db.execute(). Use parameterized queries."
-note: "Ref: .harness/contracts/STACK.md#L46. Example: db.execute(sql`SELECT id FROM t WHERE id = ${id}`)"
+note: "Ref: .harness/contracts/STACK.md §1.4. Example: db.execute(sql`SELECT id FROM t WHERE id = ${id}`)"
 files:
   - "src/**/*.ts"
+  - "frontend/src/**/*.ts"
   - "modules/**/*.ts"
   - "shared/**/*.ts"
   - "scripts/**/*.ts"
@@ -14,6 +15,6 @@ ignores:
 rule:
   any:
     - kind: call_expression
-      regex: "(?:sql\\.raw|Bun\\.sql\\.unsafe|db\\.execute)\\s*\\(\\s*`[^`]*\\$\\{"
+      regex: "(?:sql\\.raw|\\.unsafe|db\\.execute)\\s*\\(\\s*`[^`]*\\$\\{"
     - kind: call_expression
-      regex: "(?:sql\\.raw|Bun\\.sql\\.unsafe|db\\.execute)\\s*\\(\\s*[\"'][^\"']*(?:SELECT|INSERT|UPDATE|DELETE)[^\"']*[\"']\\s*\\+"
+      regex: "(?:sql\\.raw|\\.unsafe|db\\.execute)\\s*\\(\\s*[\"'][^\"']*(?:SELECT|INSERT|UPDATE|DELETE)[^\"']*[\"']\\s*\\+"

@@ -123,10 +123,11 @@ export function assertSafeOutboundUrl(rawUrl: string, allowPrivate = false): URL
     throw new Error(\`SSRF guard blocked disallowed protocol '\${parsed.protocol}'\`);
   }
   if (!allowPrivate) {
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
     const isIpv6Private =
-      host === "[::1]" || host === "::1" || /^\\[?(?:fc|fd|fe80)/i.test(host);
-    if (isIpv6Private || BLOCKED_HOST_RE.test(host)) {
+      host === "::1" || host === "::" || /^(?:fc|fd|fe80|::ffff:)/i.test(host);
+    const isNumericHost = /^\\d+$|^0x[0-9a-f]+$/i.test(host);
+    if (isIpv6Private || isNumericHost || BLOCKED_HOST_RE.test(host)) {
       throw new Error(\`SSRF guard blocked private/loopback host '\${host}'\`);
     }
   }
@@ -174,7 +175,11 @@ export async function fetchWithRetry(
     let retryDelayMs: number | null = null;
     try {
       const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
-      const res = await fetch(url, { ...init, signal });
+      const res = await fetch(url, { ...init, redirect: "manual", signal });
+      if (res.status >= 300 && res.status < 400 && !options.allowPrivateNetwork) {
+        const loc = res.headers.get("location");
+        if (loc) assertSafeOutboundUrl(new URL(loc, url).toString(), false);
+      }
       const retryableStatus = res.status === 429 || res.status >= 500;
       if (!retryableStatus || attempt === maxAttempts) return res;
       retryDelayMs = parseRetryAfterMs(res);

@@ -2,7 +2,7 @@ id: go-no-sql-concat
 language: go
 severity: error
 message: "Potential Go SQL injection via fmt.Sprintf with SQL keywords. Use parameterized sqlc/pgx placeholders ($1, $2)."
-note: "Ref: .harness/contracts/STACK.md#L46. Example: pool.Query(ctx, \"SELECT id FROM items WHERE id = $1\", id)"
+note: "Ref: .harness/contracts/STACK.md §1.4. Example: pool.Query(ctx, \"SELECT id FROM items WHERE id = $1\", id)"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"
@@ -18,7 +18,7 @@ id: go-no-sql-string-plus
 language: go
 severity: error
 message: "Potential Go SQL injection via string concatenation with SQL keywords. Use parameterized sqlc/pgx placeholders ($1, $2)."
-note: "Ref: .harness/contracts/STACK.md#L46. Example: pool.Query(ctx, \"SELECT id FROM items WHERE id = $1\", id)"
+note: "Ref: .harness/contracts/STACK.md §1.4. Example: pool.Query(ctx, \"SELECT id FROM items WHERE id = $1\", id)"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"

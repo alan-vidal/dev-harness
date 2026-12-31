@@ -41,7 +41,7 @@ Commands:
   check [dir] [--arch] [--strict] [--changed] [--snapshot-debt] [--licenses] [--db-policy] [--prod]  Validate SHA-256, arch, AST, licenses & DB policy
   sbom [dir] [--out <path>]                                           Generate offline CycloneDX 1.5 SBOM JSON
   map [dir] [--wiki] [--harness] [--self] [--scope <slug>]            Generate .agents/repo_map.md & L3 .agents/harness_map.md jump index
-  doctor [dir] [--strict]                                             Zero-token environment preflight (Bun, git, linter, ast-grep)
+  doctor [dir] [--strict] [--offline]                                 Zero-token environment preflight (Bun, git, linter, ast-grep)
   skill-audit [dir] [--path <path>] [--approve <slug>] [--status approved|adapted|quarantined]  Audit external skills & manage SHA-256 adapters
   learn [dir] [--prune]                                               Analyze lessons & archive promoted lessons
   scaffold --gate2b [dir] [--level l1|ts|go] [--force]                Generate Day-0 L2 (TS), L3 (Go) or L1 foundations
@@ -49,7 +49,7 @@ Commands:
   scaffold --backup [dir] [--force]                                   Generate backup verifier, DR drill workflow & prod-readiness ledger
   scaffold --cutover [dir] [--provider aws|gcp|generic] [--force]     Generate GitHub protection script, escalation workflow, cloud verifier & runbook
   kickoff [dir] [--level l1|l2|l3] [--write] [--force]                Print or regenerate level-specific .harness/kickoff/KICKOFF.md prompt
-  verify-diff [dir] (--agent <ID> | --pr-gate) [--base <ref>] [--modules a,b] [--approved-escalation <TICKET> --reason "..."]  Enforce scope, SQL & audit escalations
+  verify-diff [dir] (--agent <ID> | --pr-gate) [--base <ref>] [--modules a,b] [--approved-escalation <scope>:<TICKET>] [--escalation-scope <s1,s2>] [--reason "..."]  Scopes: sensitive,sql,deps,hooks,harness,public-route,all
   ci-watch [dir] [--workflow <name>] [--run-id <id>] [--branch <name>] [--wait] [--no-lesson]  Watch CI run, sanitize feedback & record lesson
   --version, -v                                                       Show CLI version
   --help, -h                                                          Show this help message
@@ -180,6 +180,10 @@ async function dispatchVerifyDiff(args: string[]): Promise<number> {
     : undefined;
   const scopesRaw = getFlagValue(args, "--escalation-scope");
   const filesRaw = getFlagValue(args, "--files");
+  if (filesRaw !== undefined && process.env.CI === "true") {
+    console.error("verify-diff FAIL: --files override is forbidden when CI=true");
+    return 1;
+  }
   return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
     agent,
     prGate,
@@ -322,7 +326,10 @@ async function dispatch(
         scope: getFlagValue(args, "--scope"),
       });
     case "doctor":
-      return runDoctor(target, version, { strict: args.includes("--strict") });
+      return runDoctor(target, version, {
+        strict: args.includes("--strict"),
+        offline: args.includes("--offline"),
+      });
     case "skill-audit":
       return runSkillAudit(target, {
         targetPath: getFlagValue(args, "--path"),

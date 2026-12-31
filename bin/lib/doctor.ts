@@ -6,6 +6,7 @@ import { resolveLocalBin } from "./manifest.ts";
 
 export interface DoctorOptions {
   strict?: boolean;
+  offline?: boolean;
 }
 
 interface ToolRequirement {
@@ -51,15 +52,20 @@ function parseJsonc(raw: string): Record<string, unknown> | null {
   }
 }
 
+type TsConfigResolution =
+  | { status: "missing" }
+  | { status: "malformed" }
+  | { status: "ok"; options: Record<string, unknown> };
+
 async function resolveMergedCompilerOptions(
   tsconfigPath: string,
   depth = 0,
-): Promise<Record<string, unknown> | null> {
-  if (depth > 4) return {};
+): Promise<TsConfigResolution> {
+  if (depth > 4) return { status: "ok", options: {} };
   const file = Bun.file(tsconfigPath);
-  if (!(await file.exists())) return null;
+  if (!(await file.exists())) return { status: "missing" };
   const parsed = parseJsonc(await file.text());
-  if (!parsed) return null;
+  if (!parsed) return { status: "malformed" };
 
   let merged: Record<string, unknown> = {};
   const ext = typeof parsed.extends === "string" ? parsed.extends.trim() : "";
@@ -68,28 +74,14 @@ async function resolveMergedCompilerOptions(
   } else if (ext.startsWith(".")) {
     const basePath = resolve(dirname(tsconfigPath), ext.endsWith(".json") ? ext : `${ext}.json`);
     const parent = await resolveMergedCompilerOptions(basePath, depth + 1);
-    if (parent) merged = { ...parent };
+    if (parent.status === "malformed") return parent;
+    if (parent.status === "ok") merged = { ...parent.options };
   }
 
   if (isRecord(parsed.compilerOptions)) {
     merged = { ...merged, ...parsed.compilerOptions };
   }
-  return merged;
-}
-
-function collectActiveBiomeRules(node: unknown, active: Set<string>): void {
-  if (!isRecord(node)) return;
-  for (const [key, val] of Object.entries(node)) {
-    if (val === "error" || val === "warn") {
-      active.add(key);
-    } else if (isRecord(val)) {
-      if (val.level === "error" || val.level === "warn") {
-        active.add(key);
-      } else {
-        collectActiveBiomeRules(val, active);
-      }
-    }
-  }
+  return { status: "ok", options: merged };
 }
 
 function parseEnvKeys(content: string): string[] {
@@ -154,6 +146,44 @@ async function checkEnvParity(
   return { status: "pass", message: `${requiredKeys.length} key(s) aligned with .env.example` };
 }
 
+function collectBiomeRuleStates(node: unknown, out: Set<string>, target: "active" | "off"): void {
+  if (!isRecord(node)) return;
+  const hit = (v: unknown) => (target === "off" ? v === "off" : v === "error" || v === "warn");
+  for (const [key, val] of Object.entries(node)) {
+    if (hit(val)) out.add(key);
+    else if (isRecord(val)) {
+      if (hit(val.level)) out.add(key);
+      else collectBiomeRuleStates(val, out, target);
+    }
+  }
+}
+
+function findDisabledRulesInOverrides(
+  overrides: unknown,
+  labelPrefix: string,
+  pushConfigIssue: (msg: string) => void,
+): void {
+  if (!Array.isArray(overrides)) return;
+  for (const ov of overrides) {
+    if (!isRecord(ov) || !Array.isArray(ov.includes)) continue;
+    const targetsProd = ov.includes.some(
+      (inc) =>
+        typeof inc === "string" &&
+        /(?:^|\/)(?:src|modules|shared)\b|\*\*/.test(inc) &&
+        !/(?:logger|scripts|cli|test|seed|paraglide)/.test(inc),
+    );
+    if (!targetsProd || !isRecord(ov.linter) || !isRecord(ov.linter.rules)) continue;
+    const disabled = new Set<string>();
+    collectBiomeRuleStates(ov.linter.rules, disabled, "off");
+    const bad = REQUIRED_BIOME_RULES.filter((r) => disabled.has(r));
+    if (bad.length > 0) {
+      pushConfigIssue(
+        `${labelPrefix}biome.json override disables required rule(s) in production paths: ${bad.join(", ")}`,
+      );
+    }
+  }
+}
+
 async function checkBiomeConfig(
   configRoot: string,
   labelPrefix: string,
@@ -166,14 +196,19 @@ async function checkBiomeConfig(
     pushConfigIssue(`${labelPrefix}biome.json is malformed JSON/JSONC`);
     return;
   }
+  if (isRecord(parsed.linter) && parsed.linter.enabled === false) {
+    pushConfigIssue(`${labelPrefix}biome.json disables linter ('linter.enabled: false')`);
+    return;
+  }
   const activeRules = new Set<string>();
-  if (isRecord(parsed.linter)) collectActiveBiomeRules(parsed.linter.rules, activeRules);
+  if (isRecord(parsed.linter)) collectBiomeRuleStates(parsed.linter.rules, activeRules, "active");
   const missingRules = REQUIRED_BIOME_RULES.filter((rule) => !activeRules.has(rule));
   if (missingRules.length > 0) {
     pushConfigIssue(
       `${labelPrefix}biome.json missing recommended rules: ${missingRules.join(", ")}`,
     );
   }
+  findDisabledRulesInOverrides(parsed.overrides, labelPrefix, pushConfigIssue);
 }
 
 async function checkVitePlusConfig(params: {
@@ -218,9 +253,11 @@ async function checkStrictConfigs(
   const configRoot = meta.frontendRoot === "." ? targetRoot : join(targetRoot, meta.frontendRoot);
   const labelPrefix = meta.frontendRoot === "." ? "" : `${meta.frontendRoot}/`;
 
-  const compilerOpts = await resolveMergedCompilerOptions(join(configRoot, "tsconfig.json"));
-  if (compilerOpts !== null) {
-    const missing = REQUIRED_TS_FLAGS.filter((flag) => compilerOpts[flag] !== true);
+  const tsRes = await resolveMergedCompilerOptions(join(configRoot, "tsconfig.json"));
+  if (tsRes.status === "malformed") {
+    pushConfigIssue(`${labelPrefix}tsconfig.json is malformed JSON/JSONC`);
+  } else if (tsRes.status === "ok") {
+    const missing = REQUIRED_TS_FLAGS.filter((flag) => tsRes.options[flag] !== true);
     if (missing.length > 0) {
       pushConfigIssue(`${labelPrefix}tsconfig.json missing strict flags: ${missing.join(", ")}`);
     }
@@ -438,7 +475,11 @@ export async function runDoctor(
   );
   blockingFailures += await checkExternalTools(targetRoot, meta, options);
   blockingFailures += await reportConfigAndEnvChecks(targetRoot, meta, options);
-  await reportDependencyFreshness(targetRoot, meta);
+  if (options.offline) {
+    console.log("  [INFO] Dependency freshness network check skipped (--offline).");
+  } else {
+    await reportDependencyFreshness(targetRoot, meta);
+  }
 
   if (blockingFailures > 0) {
     console.error(`\nDoctor Result: FAIL (${blockingFailures} blocking environment issue(s)).`);

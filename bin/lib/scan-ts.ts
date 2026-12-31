@@ -257,24 +257,28 @@ function pushLineIssue(
 }
 
 function checkAuthAndEnv(ctx: TsFileContext): void {
-  const { relPath, content, ownerModule, issues } = ctx;
-  pushLineIssue(
-    relPath,
-    content,
-    /catch\s*(?:\([^)]*\))?\s*\{\s*\}/,
-    "empty catch block detected (use structured logger or typed error)",
-    issues,
-  );
-  if (ownerModule && relPath.startsWith(`modules/${ownerModule}/domain/`)) {
+  const { relPath, content, ownerModule, issues, hasAstGrep } = ctx;
+  if (!hasAstGrep) {
     pushLineIssue(
       relPath,
       content,
-      /\b(?:process\.env|Bun\.env|import\.meta\.env)\b/,
-      "domain layer must not access process.env/Bun.env directly",
+      /catch\s*(?:\([^)]*\))?\s*\{\s*\}/,
+      "empty catch block detected (use structured logger or typed error)",
       issues,
     );
+  }
+  if (ownerModule && relPath.startsWith(`modules/${ownerModule}/domain/`)) {
+    if (!hasAstGrep) {
+      pushLineIssue(
+        relPath,
+        content,
+        /\b(?:process\.env|Bun\.env|import\.meta\.env)\b/,
+        "domain layer must not access process.env/Bun.env directly",
+        issues,
+      );
+    }
     const cleaned = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, "");
-    if (/\b(?:fetch\s*\(|Bun\.sql\b)/.test(cleaned)) {
+    if (!hasAstGrep && /\b(?:fetch\s*\(|Bun\.sql\b)/.test(cleaned)) {
       pushLineIssue(
         relPath,
         content,
@@ -284,7 +288,11 @@ function checkAuthAndEnv(ctx: TsFileContext): void {
       );
     }
   }
-  if (!relPath.startsWith("shared/logger/") && !relPath.endsWith("/seed.ts")) {
+  if (
+    (!hasAstGrep || relPath.endsWith(".svelte") || relPath.endsWith(".astro")) &&
+    !relPath.startsWith("shared/logger/") &&
+    !relPath.endsWith("/seed.ts")
+  ) {
     pushLineIssue(
       relPath,
       content,
@@ -293,7 +301,7 @@ function checkAuthAndEnv(ctx: TsFileContext): void {
       issues,
     );
   }
-  if (relPath !== "modules/core/domain/rbac.ts") {
+  if (!hasAstGrep && relPath !== "modules/core/domain/rbac.ts") {
     pushLineIssue(
       relPath,
       content,
@@ -309,13 +317,15 @@ function checkAuthAndEnv(ctx: TsFileContext): void {
     "hardcoded secret fallback detected (validate fail-fast in shared/config/env.ts)",
     issues,
   );
-  pushLineIssue(
-    relPath,
-    content,
-    /\b(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)\b/,
-    "secret exposed via PUBLIC_*/VITE_* client variable name",
-    issues,
-  );
+  if (!hasAstGrep) {
+    pushLineIssue(
+      relPath,
+      content,
+      /\b(?:PUBLIC|VITE)_[A-Z0-9_]*(?:SECRET|PRIVATE|PASSWORD|TOKEN|DATABASE_URL|API_KEY|SIGNING_KEY)\b/,
+      "secret exposed via PUBLIC_*/VITE_* client variable name",
+      issues,
+    );
+  }
 }
 
 function extractAstroClientScripts(source: string): string {
@@ -343,16 +353,21 @@ async function auditSingleTsFile(params: {
   relPath: string;
   multitenancy: boolean;
   i18nEnabled: boolean;
+  hasAstGrep: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
   warnings: string[];
 }): Promise<void> {
-  const { targetRoot, relPath, multitenancy, i18nEnabled, graph, issues, warnings } = params;
+  const { targetRoot, relPath, multitenancy, i18nEnabled, hasAstGrep, graph, issues, warnings } =
+    params;
   const content = await Bun.file(join(targetRoot, relPath)).text();
   const ownerModule = relPath.match(/^modules\/([^/]+)\//)?.[1] ?? null;
   const isAstroFile = relPath.endsWith(".astro");
   const isClientFile =
     relPath.endsWith(".svelte") ||
+    /^(?:frontend\/)?src\/routes\/(?:.+\/)?\+(?:page|layout)\.ts$/.test(relPath) ||
+    /^(?:frontend\/)?src\/lib\/components\/.+\.ts$/.test(relPath) ||
+    relPath.startsWith("frontend/src/lib/") ||
     (ownerModule !== null &&
       (relPath === `modules/${ownerModule}/client.ts` ||
         relPath.startsWith(`modules/${ownerModule}/ui/`)));
@@ -366,6 +381,7 @@ async function auditSingleTsFile(params: {
     isClientFile,
     multitenancy,
     i18nEnabled,
+    hasAstGrep,
     graph,
     issues,
     warnings,
@@ -429,15 +445,16 @@ export async function scanTypeScriptBoundaries(params: {
   changedFiles?: Set<string>;
   multitenancy: boolean;
   i18nEnabled?: boolean;
+  hasAstGrep?: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
   warnings: string[];
 }): Promise<number> {
   let scanned = 0;
   const patterns = [
-    "src/**/*.{ts,js,svelte,astro}",
-    "frontend/src/**/*.{ts,js,svelte,astro}",
-    "modules/**/*.{ts,js,svelte}",
+    "src/**/*.{ts,js,tsx,jsx,svelte,astro}",
+    "frontend/src/**/*.{ts,js,tsx,jsx,svelte,astro}",
+    "modules/**/*.{ts,js,tsx,jsx,svelte}",
     "shared/**/*.{ts,js}",
   ];
   for (const pattern of patterns) {
@@ -450,7 +467,12 @@ export async function scanTypeScriptBoundaries(params: {
         continue;
       }
       scanned += 1;
-      await auditSingleTsFile({ ...params, i18nEnabled: Boolean(params.i18nEnabled), relPath });
+      await auditSingleTsFile({
+        ...params,
+        i18nEnabled: Boolean(params.i18nEnabled),
+        hasAstGrep: Boolean(params.hasAstGrep),
+        relPath,
+      });
     }
   }
   await checkPublicEnvExampleSecrets(params.targetRoot, params.issues);

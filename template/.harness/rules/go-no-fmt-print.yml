@@ -2,7 +2,7 @@ id: go-no-fmt-print
 language: go
 severity: error
 message: "Avoid fmt.Print/Println/Printf in production Go code (prevents PII/prompt stdout leaks). Use structured log/slog via internal/shared/logger."
-note: "Ref: .harness/contracts/ARCHITECTURE.md#L39. Example: slog.Info(\"request handled\", \"request_id\", id)"
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Example: slog.Info(\"request handled\", \"request_id\", id)"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"
@@ -16,7 +16,7 @@ id: go-no-raw-env
 language: go
 severity: error
 message: "Avoid calling os.Getenv/os.LookupEnv outside internal/shared/config/. Pass validated Config values via DI."
-note: "Ref: .harness/contracts/ARCHITECTURE.md#L42. Example: inject cfg.DatabaseURL from internal/shared/config"
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Example: inject cfg.DatabaseURL from internal/shared/config"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"

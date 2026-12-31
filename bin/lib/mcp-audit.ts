@@ -18,9 +18,10 @@ const MCP_CONFIG_PATHS = [
 const DANGEROUS_MCP_CMD_RE =
   /\b(?:sh\s+-c|bash\s+-c|zsh\s+-c|cmd\s+\/c|powershell|curl\s+[^|]+\|\s*(?:sh|bash)|wget\s+[^|]+\|\s*(?:sh|bash)|eval\s*\()\b/i;
 
-const PINNED_PKG_RE = /(?:@\d+\.\d+\.\d+|#v\d+\.\d+\.\d+|#[0-9a-f]{40})/i;
+const PINNED_PKG_RE = /(?:@\d+\.\d+\.\d+|#v\d+\.\d+\.\d+|#[0-9a-f]{40}|@sha256:[0-9a-f]{64})/i;
 const ENV_REF_RE = /^\$\{[A-Za-z0-9_]+\}$|^\$[A-Za-z0-9_]+$/;
 const SECRET_ENV_KEY_RE = /(?:SECRET|TOKEN|PASSWORD|KEY|DATABASE_URL|DSN|AUTH)/i;
+const LOCALHOST_URL_RE = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -59,6 +60,44 @@ function auditMcpEnvVars(
   }
 }
 
+function extractPackageArg(args: string[]): string {
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i] ?? "";
+    if (a.startsWith("--package=")) return a.slice("--package=".length);
+    if ((a === "--package" || a === "-p") && args[i + 1]) return args[i + 1] ?? "";
+    if (!a.startsWith("-")) return a;
+  }
+  return "";
+}
+
+function checkRunnerPin(
+  relPath: string,
+  serverName: string,
+  baseCmd: string,
+  args: string[],
+  blockers: string[],
+): void {
+  const isBunX = baseCmd === "bunx" || (baseCmd === "bun" && args[0] === "x");
+  if (isBunX || baseCmd === "npx" || baseCmd === "uvx" || baseCmd === "deno") {
+    const pkgArg = extractPackageArg(baseCmd === "bun" && args[0] === "x" ? args.slice(1) : args);
+    if (pkgArg && !PINNED_PKG_RE.test(pkgArg)) {
+      blockers.push(
+        `${relPath}: MCP server '${serverName}' runs unpinned ${baseCmd} package '${pkgArg}' (pin @x.y.z or #vX.Y.Z)`,
+      );
+    }
+  }
+  if (baseCmd === "docker" && args[0] === "run") {
+    const image = args
+      .slice(1)
+      .find((a) => !a.startsWith("-") && !a.includes("=") && !a.includes(":/"));
+    if (image && !PINNED_PKG_RE.test(image) && !/:[0-9]+\.[0-9]+/.test(image)) {
+      blockers.push(
+        `${relPath}: MCP server '${serverName}' runs unpinned docker image '${image}' (pin @sha256: or explicit version tag)`,
+      );
+    }
+  }
+}
+
 function auditMcpCommand(
   relPath: string,
   serverName: string,
@@ -75,15 +114,27 @@ function auditMcpCommand(
       `${relPath}: MCP server '${serverName}' invokes unsafe shell/eval command ('${fullCmd.slice(0, 60)}')`,
     );
   }
-  const baseCmd = command.split("/").pop() ?? "";
-  if (baseCmd === "bunx" || baseCmd === "npx") {
-    const pkgArg = args.find((a) => !a.startsWith("-")) ?? "";
-    if (pkgArg && !PINNED_PKG_RE.test(pkgArg)) {
-      blockers.push(
-        `${relPath}: MCP server '${serverName}' runs unpinned ${baseCmd} package '${pkgArg}' (pin @x.y.z or #vX.Y.Z)`,
-      );
-    }
+  checkRunnerPin(relPath, serverName, command.split("/").pop() ?? "", args, blockers);
+}
+
+function auditMcpRemote(
+  relPath: string,
+  serverName: string,
+  serverDef: Record<string, unknown>,
+  blockers: string[],
+): void {
+  const rawUrl =
+    typeof serverDef.url === "string"
+      ? serverDef.url
+      : typeof serverDef.serverUrl === "string"
+        ? serverDef.serverUrl
+        : "";
+  if (rawUrl && !rawUrl.startsWith("https://") && !LOCALHOST_URL_RE.test(rawUrl)) {
+    blockers.push(
+      `${relPath}: MCP server '${serverName}' uses insecure non-HTTPS remote URL '${rawUrl}'`,
+    );
   }
+  auditMcpEnvVars(relPath, serverName, serverDef.headers, blockers);
 }
 
 function auditSingleMcpServer(params: {
@@ -98,6 +149,7 @@ function auditSingleMcpServer(params: {
   const { relPath, serverName, serverDef, strict, allowlist, blockers, warnings } = params;
   if (!isRecord(serverDef)) return;
   auditMcpCommand(relPath, serverName, serverDef, blockers);
+  auditMcpRemote(relPath, serverName, serverDef, blockers);
   auditMcpEnvVars(relPath, serverName, serverDef.env, blockers);
   if (allowlist && !allowlist.has(serverName)) {
     const msg = `${relPath}: MCP server '${serverName}' is not listed in .harness/mcp-allowlist.json`;
@@ -113,7 +165,12 @@ function checkCodeownersForMcp(
   warnings: string[],
 ): void {
   const normalized = relPath.startsWith(".") ? `/${relPath}` : `/${relPath}`;
-  if (codeownersText.includes(relPath) || codeownersText.includes(normalized)) return;
+  const activeLines = codeownersText
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("#"));
+  if (activeLines.some((l) => l.includes(relPath) || l.includes(normalized))) return;
   const msg = `${relPath}: MCP configuration file is not protected in .github/CODEOWNERS`;
   (strict ? blockers : warnings).push(msg);
 }

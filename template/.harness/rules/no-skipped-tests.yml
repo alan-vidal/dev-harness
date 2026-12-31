@@ -1,14 +1,19 @@
 id: no-skipped-tests
 language: typescript
 severity: error
-message: "Forbidden .skip() or .only() in test suites (silences failing tests or skips suite coverage). Fix the test or use conditional test.skipIf(envFlag)."
+message: "Forbidden .skip(), .only(), .skipIf(true), .if(false), or .todo() in test suites (silences failing tests or skips suite coverage). Fix the test or use conditional test.skipIf(envFlag)."
 note: "Ref: .harness/prompts/SA_QA.md (Anti-False-Positive Protocol). Example: test.skipIf(!process.env.DATABASE_URL)('...', ...)."
 files:
+  - "**/*.test.{ts,js}"
+  - "**/*.spec.{ts,js}"
   - "tests/**/*.{ts,js}"
   - "modules/*/tests/**/*.{ts,js}"
 rule:
   kind: call_expression
-  regex: "^(?:test|it|describe)\\.(?:skip|only)\\s*\\("
+  any:
+    - regex: "^(?:test|it|describe)\\.(?:skip|only|todo)\\s*\\("
+    - regex: "^(?:test|it|describe)\\.skipIf\\s*\\(\\s*true\\s*\\)"
+    - regex: "^(?:test|it|describe)\\.if\\s*\\(\\s*false\\s*\\)"
 ---
 id: no-playwright-wait-for-timeout
 language: typescript
@@ -16,6 +21,8 @@ severity: error
 message: "Forbidden page.waitForTimeout() in E2E tests (causes flaky non-deterministic tests). Await explicit Playwright web-first assertions instead."
 note: "Ref: .harness/prompts/SA_QA.md. Example: await expect(page.getByRole('dialog')).toBeVisible();"
 files:
+  - "**/*.test.{ts,js}"
+  - "**/*.spec.{ts,js}"
   - "tests/**/*.{ts,js}"
   - "modules/*/tests/**/*.{ts,js}"
 rule:
@@ -27,6 +34,8 @@ severity: error
 message: "Tautological assertion detected (always passes without exercising real behavior). Assert observable outputs, state changes, or errors."
 note: "Ref: .harness/prompts/SA_QA.md (Anti-False-Positive Protocol). Replace expect(true).toBe(true) with a concrete behavioral assertion."
 files:
+  - "**/*.test.{ts,js}"
+  - "**/*.spec.{ts,js}"
   - "tests/**/*.{ts,js}"
   - "modules/*/tests/**/*.{ts,js}"
 rule:

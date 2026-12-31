@@ -2,7 +2,7 @@ id: no-console-prod
 language: typescript
 severity: error
 message: "Direct console.* call in production code. Use the structured logger in shared/logger/."
-note: "Ref: .harness/contracts/ARCHITECTURE.md#L39. Example: logger.info({ event: \"order.created\" })"
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Example: logger.info({ event: \"order.created\" })"
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -20,7 +20,7 @@ id: no-raw-stdout-write
 language: typescript
 severity: error
 message: "Avoid raw process.stdout.write/stderr.write in production code (bypasses PII redaction). Use shared/logger/."
-note: "Ref: .harness/contracts/ARCHITECTURE.md#L39. Use structured logger in shared/logger/."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Use structured logger in shared/logger/."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"

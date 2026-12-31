@@ -181,6 +181,7 @@ const DATABASE_ENGINE = parseDbEngine(process.env.DATABASE_ENGINE);
 const DATABASE_URL = DATABASE_ENGINE === "none" ? "" : requireEnv("DATABASE_URL");
 const SESSION_SECRET = requireEnv("SESSION_SECRET");
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS, NODE_ENV);
+const TRUST_PROXY = process.env.TRUST_PROXY === "true";
 
 if ((NODE_ENV === "production" || NODE_ENV === "staging") && SESSION_SECRET.length < 32) {
   throw new Error("Production/staging SESSION_SECRET must be at least 32 characters long");
@@ -193,6 +194,7 @@ export const env = {
   DATABASE_URL,
   SESSION_SECRET,
   ALLOWED_ORIGINS,
+  TRUST_PROXY,
 } as const;
 `;
 
@@ -226,10 +228,12 @@ const REDACTED_KEYS = new Set([
   "access_token",
   "refresh_token",
 ]);
-const URI_CRED_RE = /\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?):\\/\\/[^:\\s"']+:[^@\\s"']+@/gi;
-const BEARER_RE = /\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/gi;
+const URI_CRED_RE = /\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis(?:s)?|valkey(?:s)?|https?):\\/\\/[^:\\s"']+:[^@\\s"']+@/gi;
+const BEARER_RE = /\\b(?:Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]+/gi;
 const JWT_RE = /\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b/g;
-const API_KEY_RE = /\\b(?:sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16})\\b/g;
+const API_KEY_RE = /\\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,}|(?:whsec|rk_live|sk_live)_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16})\\b/g;
+const PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g;
+const REDACTED_SUBSTR_RE = /(?:password|secret|token|apikey|api_key|private_key|privatekey|authorization|cookie|email|dsn|database_url)/i;
 const CTRL_CHAR_RE = /[\\r\\n\\u0000-\\u001f\\u007f]+/g;
 const MAX_REDACT_DEPTH = 6;
 const logContextStore = new AsyncLocalStorage<LogContext>();
@@ -241,8 +245,9 @@ export function runWithLogContext<T>(ctx: LogContext, fn: () => T): T {
 function scrubString(raw: string): string {
   return raw
     .replace(CTRL_CHAR_RE, " ")
+    .replace(PEM_RE, "[REDACTED_PRIVATE_KEY]")
     .replace(URI_CRED_RE, (m) => \`\${m.slice(0, m.indexOf("://") + 3)}[REDACTED]@\`)
-    .replace(BEARER_RE, "Bearer [REDACTED]")
+    .replace(BEARER_RE, (m) => \`\${m.split(/\\s+/)[0]} [REDACTED]\`)
     .replace(JWT_RE, "[REDACTED_JWT]")
     .replace(API_KEY_RE, "[REDACTED_KEY]")
     .trim();
@@ -261,7 +266,10 @@ function sanitizeValue(value: unknown, depth: number): unknown {
   }
   const clean: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    clean[key] = REDACTED_KEYS.has(key.toLowerCase()) ? "[REDACTED]" : sanitizeValue(entry, depth + 1);
+    clean[key] =
+      REDACTED_KEYS.has(key.toLowerCase()) || REDACTED_SUBSTR_RE.test(key)
+        ? "[REDACTED]"
+        : sanitizeValue(entry, depth + 1);
   }
   return clean;
 }

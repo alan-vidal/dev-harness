@@ -2,7 +2,7 @@ id: no-ts-ignore-everywhere
 language: typescript
 severity: error
 message: "Forbidden @ts-ignore or @ts-nocheck directive (including in tests). Fix the type error or use @ts-expect-error: <12+ char reason>."
-note: "Ref: .harness/contracts/STACK.md#L44. Never silence the TypeScript compiler blindly."
+note: "Ref: .harness/contracts/STACK.md §1.4. Never silence the TypeScript compiler blindly."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -18,7 +18,7 @@ id: no-unjustified-suppression
 language: typescript
 severity: error
 message: "Avoid unjustified @ts-expect-error, biome-ignore, oxlint-disable, or eslint-disable. Provide a concrete reason (>= 12 chars)."
-note: "Ref: .harness/contracts/STACK.md#L44. Example: // biome-ignore lint/rule: external SDK lacks typed field"
+note: "Ref: .harness/contracts/STACK.md §1.4. Example: // biome-ignore lint/rule: external SDK lacks typed field"
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"

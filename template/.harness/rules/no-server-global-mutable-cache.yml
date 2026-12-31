@@ -2,7 +2,7 @@ id: no-server-global-mutable-cache
 language: typescript
 severity: error
 message: "Unbounded module-level mutable Map/Set in server code causes memory leaks and cross-tenant data leakage. Use CachePort (Valkey OSS) or request-scoped state."
-note: "Ref: .harness/contracts/ARCHITECTURE.md#L40. Use shared/cache/ CachePort (Valkey OSS) with TTL."
+note: "Ref: .harness/contracts/ARCHITECTURE.md §1. Use shared/cache/ CachePort (Valkey OSS) with TTL."
 files:
   - "src/routes/**/*.ts"
   - "modules/*/application/**/*.ts"

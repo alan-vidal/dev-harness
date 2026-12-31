@@ -11,11 +11,18 @@ const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: "Stripe live/webhook secret", regex: /\b(?:whsec|rk_live|sk_live)_[A-Za-z0-9]{16,}\b/ },
   { label: "Slack token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
   { label: "npm token", regex: /\bnpm_[A-Za-z0-9]{20,}\b/ },
-  { label: "GitHub token", regex: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
-  { label: "AWS access key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  {
+    label: "GitHub token",
+    regex: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/,
+  },
+  { label: "AWS access key", regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { label: "Postgres credential URI", regex: /\bpostgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
   { label: "MySQL credential URI", regex: /\bmysql:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
   { label: "MongoDB credential URI", regex: /\bmongodb(?:\+srv)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },
+  {
+    label: "Redis/Valkey credential URI",
+    regex: /\b(?:redis|valkey)s?:\/\/[^:\s]+:[^@\s]+@[^\s]+/,
+  },
   {
     label: "Inline DB password assignment",
     regex: /\b(?:PGPASSWORD|MYSQL_PWD)\s*=\s*["']?(?!\$)[^\s"';]{4,}/,

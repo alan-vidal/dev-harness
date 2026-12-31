@@ -271,7 +271,12 @@ function isAllowedOrigin(origin: string, requestOrigin: string): boolean {
 }
 
 function getClientKey(event: HandleEvent, req: Request): string {
-  return event.getClientAddress?.() ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+  const addr = event.getClientAddress?.();
+  if (addr) return addr;
+  if (env.TRUST_PROXY) {
+    return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+  }
+  return "local";
 }
 
 function checkRateLimit(event: HandleEvent, req: Request, pathname: string): Response | null {

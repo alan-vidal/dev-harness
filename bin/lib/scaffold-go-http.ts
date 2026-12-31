@@ -273,6 +273,7 @@ func ValidateOutboundURL(rawURL string, allowPrivate bool) error {
 		return fmt.Errorf("ssrf guard blocked local host %q", host)
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
 		if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsUnspecified() {
 			return fmt.Errorf("ssrf guard blocked private/loopback address %q", host)
 		}
@@ -344,13 +345,27 @@ func DoWithRetry(ctx context.Context, client *http.Client, req *http.Request, ma
 	if !isIdempotentRequest(req) {
 		maxRetries = 0
 	}
+	guarded := *client
+	prevRedirect := guarded.CheckRedirect
+	guarded.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if err := ValidateOutboundURL(next.URL.String(), false); err != nil {
+			return err
+		}
+		if prevRedirect != nil {
+			return prevRedirect(next, via)
+		}
+		if len(via) >= 5 {
+			return errors.New("stopped after 5 redirects")
+		}
+		return nil
+	}
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		cloned, cloneErr := cloneRetryRequest(ctx, req, attempt)
 		if cloneErr != nil {
 			return nil, cloneErr
 		}
-		resp, err := client.Do(cloned)
+		resp, err := guarded.Do(cloned)
 		if err == nil && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 			return resp, nil
 		}

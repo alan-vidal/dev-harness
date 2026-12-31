@@ -7,6 +7,7 @@ interface GoFileContext {
   relPath: string;
   ownerModule: string | null;
   graphKey: string | null;
+  hasAstGrep: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
 }
@@ -94,7 +95,19 @@ function checkGoImportSpec(ctx: GoFileContext, spec: string): void {
   checkGoLayerImports(ctx, spec);
 }
 
-function checkGoLineHygiene(relPath: string, lines: readonly string[], issues: string[]): void {
+function stripGoComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/\/\/[^\r\n]*/g, (m) => " ".repeat(m.length));
+}
+
+function checkGoLineHygiene(
+  relPath: string,
+  lines: readonly string[],
+  hasAstGrep: boolean,
+  issues: string[],
+): void {
+  if (hasAstGrep) return;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
     if (/\/\/nolint\b/.test(line) && !/\/\/nolint:[a-z0-9,_-]+\s*\/\/\s*.{12,}/i.test(line)) {
@@ -112,7 +125,7 @@ function checkGoLineHygiene(relPath: string, lines: readonly string[], issues: s
 }
 
 function checkGoHygiene(ctx: GoFileContext, content: string): void {
-  const { relPath, ownerModule, issues } = ctx;
+  const { relPath, ownerModule, hasAstGrep, issues } = ctx;
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const isGoModuleLogic =
     ownerModule !== null &&
@@ -130,12 +143,44 @@ function checkGoHygiene(ctx: GoFileContext, content: string): void {
       `${relPath}: ${lines.length} LOC exceeds hard shared/ ceiling (${HARD_SHARED_MAX_LOC} LOC)`,
     );
   }
-  checkGoLineHygiene(relPath, lines, issues);
+  checkGoLineHygiene(relPath, lines, hasAstGrep, issues);
   if (
+    !hasAstGrep &&
     relPath !== "internal/modules/core/domain/rbac.go" &&
     /\b(?:role|userRole|actorRole)\s*==\s*"(?:admin|super_admin|superadmin|root)"/.test(content)
   ) {
     issues.push(`${relPath}: hardcoded role check detected (use auth.RequirePermission)`);
+  }
+}
+
+const GO_AUTH_CALL_RE = /\b(?:RequirePermission|auth\.FromContext|VerifySession)\s*\(/;
+
+function checkGoHttpHandlers(
+  relPath: string,
+  content: string,
+  stripped: string,
+  issues: string[],
+): void {
+  const fnRe = /\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z0-9_]+)\s*\([^)]*http\.ResponseWriter[^)]*\)/g;
+  const fns = [...stripped.matchAll(fnRe)];
+  if (fns.length <= 1) {
+    if (!/\/\/\s*@public-route\s*:\s*\S+/.test(content) && !GO_AUTH_CALL_RE.test(stripped)) {
+      issues.push(
+        `${relPath}: Go HTTP handler missing authorization check (auth.RequirePermission/auth.FromContext) or '// @public-route: <reason>' (requires --approved-escalation public-route:<TICKET-ID> in verify-diff)`,
+      );
+    }
+    return;
+  }
+  for (let i = 0; i < fns.length; i += 1) {
+    const curr = fns[i];
+    if (!curr || curr.index === undefined) continue;
+    const end = fns[i + 1]?.index ?? stripped.length;
+    const sBody = stripped.slice(curr.index, end);
+    const rBody = content.slice(Math.max(0, curr.index - 120), end);
+    if (GO_AUTH_CALL_RE.test(sBody) || /\/\/\s*@public-route\s*:\s*\S+/.test(rBody)) continue;
+    issues.push(
+      `${relPath}:${lineAtOffset(content, curr.index)}: Go HTTP handler '${curr[1] ?? "handler"}' missing authorization check (auth.RequirePermission/auth.FromContext) or local '// @public-route: <reason>'`,
+    );
   }
 }
 
@@ -144,12 +189,13 @@ function checkGoTransportAuthzAndWebhooks(
   content: string,
   issues: string[],
 ): void {
-  if (!relPath.startsWith("internal/transport/http/")) return;
+  if (!/^internal\/transport\/(?:http|rpc|grpc|connect)\//.test(relPath)) return;
   const lower = relPath.toLowerCase();
+  const stripped = stripGoComments(content);
   if (lower.includes("webhook")) {
     const hasHmac =
       /\b(?:hmac\.Equal|subtle\.ConstantTimeCompare|VerifySignature|VerifyWebhook)\s*\(/.test(
-        content,
+        stripped,
       );
     if (!hasHmac) {
       issues.push(
@@ -158,14 +204,8 @@ function checkGoTransportAuthzAndWebhooks(
     }
     return;
   }
-  if (lower.includes("healthz")) return;
-  if (!content.includes("http.ResponseWriter")) return;
-  const isPublic = /\/\/\s*@public-route\s*:\s*\S+/.test(content);
-  const hasAuth = /\b(?:RequirePermission|auth\.FromContext|VerifySession)\s*\(/.test(content);
-  if (!isPublic && !hasAuth) {
-    issues.push(
-      `${relPath}: Go HTTP handler missing authorization check (auth.RequirePermission/auth.FromContext) or '// @public-route: <reason>'`,
-    );
+  if (!lower.includes("healthz") && stripped.includes("http.ResponseWriter")) {
+    checkGoHttpHandlers(relPath, content, stripped, issues);
   }
 }
 
@@ -201,15 +241,16 @@ function pushGoSelectStar(relPath: string, content: string, issues: string[]): v
 async function auditSingleGoFile(params: {
   targetRoot: string;
   relPath: string;
+  hasAstGrep: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
 }): Promise<void> {
-  const { targetRoot, relPath, graph, issues } = params;
+  const { targetRoot, relPath, hasAstGrep, graph, issues } = params;
   const content = await Bun.file(join(targetRoot, relPath)).text();
   const ownerModule = relPath.match(/^internal\/modules\/([^/]+)\//)?.[1] ?? null;
   const graphKey = ownerModule ? `go:${ownerModule}` : null;
   if (graphKey && !graph.has(graphKey)) graph.set(graphKey, new Set());
-  const ctx: GoFileContext = { relPath, ownerModule, graphKey, graph, issues };
+  const ctx: GoFileContext = { relPath, ownerModule, graphKey, hasAstGrep, graph, issues };
   for (const spec of extractGoImports(content)) checkGoImportSpec(ctx, spec);
 
   if (ownerModule && relPath.startsWith(`internal/modules/${ownerModule}/infrastructure/`)) {
@@ -218,6 +259,7 @@ async function auditSingleGoFile(params: {
   }
 
   if (
+    !hasAstGrep &&
     ownerModule &&
     relPath.startsWith(`internal/modules/${ownerModule}/domain/`) &&
     /\bos\.(?:Getenv|LookupEnv)\s*\(/.test(content)
@@ -225,6 +267,7 @@ async function auditSingleGoFile(params: {
     issues.push(`${relPath}: Go domain layer must not call os.Getenv directly`);
   }
   if (
+    !hasAstGrep &&
     /fmt\.Sprintf\s*\(\s*["`][^"`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^"`]*%[sv]/i.test(content)
   ) {
     issues.push(
@@ -283,6 +326,7 @@ async function scanSqlcQueries(
 export async function scanGoBoundaries(params: {
   targetRoot: string;
   changedFiles?: Set<string>;
+  hasAstGrep?: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
 }): Promise<number> {
@@ -298,7 +342,7 @@ export async function scanGoBoundaries(params: {
         continue;
       }
       scanned += 1;
-      await auditSingleGoFile({ ...params, relPath });
+      await auditSingleGoFile({ ...params, hasAstGrep: Boolean(params.hasAstGrep), relPath });
     }
   }
   scanned += await scanSqlcQueries(params.targetRoot, params.changedFiles, params.issues);

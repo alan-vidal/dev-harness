@@ -54,8 +54,8 @@ PAYLOAD="$(cat <<'JSON'
   "required_status_checks": {
     "strict": true,
     "contexts": [
-      "verify",
-      "migrations-and-integration"
+      "Harness, Lint, Typecheck, Tests, Security & Anti-Debt CI",
+      "Ephemeral DB Migrations & AuthZ Integration Tests"
     ]
   },
   "enforce_admins": true,
@@ -92,73 +92,28 @@ function buildEscalationApprovalWorkflow(): string {
 on:
   pull_request_review:
     types: [submitted]
-  pull_request:
-    types: [labeled]
 
 permissions:
   contents: read
+  actions: write
   pull-requests: read
 
 jobs:
-  verify-approved-escalation:
-    name: Verify Approved Escalation Ticket
-    if: github.event.pull_request != null
+  retrigger-ci-on-approval:
+    name: Retrigger Governance CI on Approval
+    if: github.event.review.state == 'approved'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
-      - name: Extract approved escalation ticket from PR label & maintainer review
-        id: ticket
+      - name: Re-run Governance & Quality CI for HEAD review
         env:
           GH_TOKEN: \${{ github.token }}
           PR_NUMBER: \${{ github.event.pull_request.number }}
           REPO: \${{ github.repository }}
+          HEAD_SHA: \${{ github.event.pull_request.head.sha }}
         run: |
-          LABELS=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))] | join(",")')
-          if [ -z "$LABELS" ]; then
-            echo "ticket=" >> "$GITHUB_OUTPUT"
-            echo "scopes=" >> "$GITHUB_OUTPUT"
-            echo "No approved-escalation:<TICKET> label present; skipping."
-            exit 0
-          fi
-          HEAD_SHA=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json headRefOid --jq '.headRefOid')
-          APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq --arg head "$HEAD_SHA" '[.reviews[] | select(.state == "APPROVED" and .commit.oid == $head and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
-          if [ "$APPROVED" -lt 1 ]; then
-            echo "Error: approved-escalation label requires >= 1 APPROVED review matching HEAD ($HEAD_SHA) from OWNER/MEMBER/COLLABORATOR."
-            exit 1
-          fi
-          IFS=',' read -r -a LABEL_ARR <<< "$LABELS"
-          TICKET="\${LABEL_ARR[0]#approved-escalation:}"
-          SCOPES=""
-          for L in "\${LABEL_ARR[@]}"; do
-            RAW="\${L#approved-escalation:}"
-            if [[ "$RAW" == *:* ]]; then
-              SC="\${RAW%%:*}"
-              if [ -z "$SCOPES" ]; then SCOPES="$SC"; else SCOPES="$SCOPES,$SC"; fi
-            fi
-          done
-          echo "ticket=$TICKET" >> "$GITHUB_OUTPUT"
-          echo "scopes=$SCOPES" >> "$GITHUB_OUTPUT"
-
-      - name: Run verify-diff with verified human-approved ticket
-        if: steps.ticket.outputs.ticket != ''
-        env:
-          CI: "true"
-          HARNESS_HUMAN_APPROVED_TICKET: \${{ steps.ticket.outputs.ticket }}
-          HARNESS_SCOPES: \${{ steps.ticket.outputs.scopes }}
-        run: |
-          if [ -f package.json ]; then bun install --frozen-lockfile; fi
-          if [ -n "$HARNESS_SCOPES" ]; then
-            bunx --no-install dev-harness verify-diff --pr-gate --base "origin/\${{ github.event.pull_request.base.ref }}" --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --escalation-scope "$HARNESS_SCOPES" --reason "Approved via PR label and HEAD-pinned maintainer review"
-          else
-            bunx --no-install dev-harness verify-diff --pr-gate --base "origin/\${{ github.event.pull_request.base.ref }}" --approved-escalation "$HARNESS_HUMAN_APPROVED_TICKET" --reason "Approved via PR label and HEAD-pinned maintainer review"
-          fi
+          echo "Maintainer APPROVED review recorded on PR #$PR_NUMBER ($HEAD_SHA)."
+          RUN_ID=$(gh run list --repo "$REPO" --workflow "Governance & Quality CI" --commit "$HEAD_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$RUN_ID" ]; then gh run rerun "$RUN_ID" --repo "$REPO" --failed || true; fi
 `;
 }
 
@@ -213,6 +168,68 @@ function buildChecks(): Array<{ id: string; cmd: string[] }> {
   ];
 }
 
+function redactOutput(raw: string): string {
+  return raw
+    .replace(/Bearer\\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}/g, "[REDACTED_JWT]")
+    .replace(/sk-(?:ant-[A-Za-z0-9_-]{12,}|[A-Za-z0-9_-]{16,})/g, "[REDACTED_KEY]")
+    .replace(/(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis(?:s)?|valkey(?:s)?):\\/\\/[^:\\s"']+:[^@\\s"']+@/gi, "scheme://[REDACTED]@")
+    .trim()
+    .slice(0, 240);
+}
+
+function validateJsonPosture(id: string, stdout: string): { ok: boolean; reason: string } {
+  let data: Record<string, unknown> | unknown[];
+  try {
+    data = JSON.parse(stdout) as Record<string, unknown> | unknown[];
+  } catch {
+    return { ok: false, reason: "unable to parse cloud CLI JSON output" };
+  }
+  if (provider === "aws" && !Array.isArray(data)) {
+    if (id === "wormObjectLock") {
+      const cfg = data.ObjectLockConfiguration as Record<string, unknown> | undefined;
+      return cfg?.ObjectLockEnabled === "Enabled"
+        ? { ok: true, reason: "S3 Object Lock Enabled" }
+        : { ok: false, reason: "S3 Object Lock not Enabled" };
+    }
+    if (id === "pitrContinuousArchiving") {
+      const dbs = data.DBInstances as Array<Record<string, unknown>> | undefined;
+      const db = dbs?.[0];
+      const ret = typeof db?.BackupRetentionPeriod === "number" ? db.BackupRetentionPeriod : 0;
+      return ret > 0 && db?.StorageEncrypted === true
+        ? { ok: true, reason: \`RDS BackupRetentionPeriod=\${ret}, encrypted=true\` }
+        : { ok: false, reason: "RDS backup retention <= 0 or encryption disabled" };
+    }
+    if (id === "backupFailureAlerts") {
+      const budgets = data.Budgets;
+      return Array.isArray(budgets) && budgets.length > 0
+        ? { ok: true, reason: \`\${budgets.length} AWS budget(s) configured\` }
+        : { ok: false, reason: "No AWS budgets configured" };
+    }
+  }
+  if (provider === "gcp") {
+    if (id === "backupFailureAlerts") {
+      return Array.isArray(data) && data.length > 0
+        ? { ok: true, reason: \`\${data.length} GCP billing budget(s) configured\` }
+        : { ok: false, reason: "No GCP billing budgets configured" };
+    }
+    if (!Array.isArray(data) && id === "wormObjectLock") {
+      const ret = data.retentionPolicy as Record<string, unknown> | undefined;
+      return ret?.isLocked === true || Boolean(data.softDeletePolicy)
+        ? { ok: true, reason: "GCS retention/lock policy present" }
+        : { ok: false, reason: "GCS bucket lacks locked retentionPolicy or softDeletePolicy" };
+    }
+    if (!Array.isArray(data) && id === "pitrContinuousArchiving") {
+      const settings = data.settings as Record<string, unknown> | undefined;
+      const backup = settings?.backupConfiguration as Record<string, unknown> | undefined;
+      return backup?.enabled === true && backup?.pointInTimeRecoveryEnabled === true
+        ? { ok: true, reason: "Cloud SQL PITR enabled" }
+        : { ok: false, reason: "Cloud SQL backups/PITR not enabled" };
+    }
+  }
+  return { ok: false, reason: "unrecognized cloud posture payload" };
+}
+
 function executeCheck(entry: { id: string; cmd: string[] }): CloudCheckResult {
   const command = entry.cmd.join(" ");
   if (dryRun || provider === "generic") {
@@ -224,12 +241,17 @@ function executeCheck(entry: { id: string; cmd: string[] }): CloudCheckResult {
     };
   }
   const res = Bun.spawnSync(entry.cmd, { stdout: "pipe", stderr: "pipe" });
-  const detail = new TextDecoder().decode(res.exitCode === 0 ? res.stdout : res.stderr).trim().slice(0, 240);
+  const stdout = new TextDecoder().decode(res.stdout);
+  const stderr = new TextDecoder().decode(res.stderr);
+  if (res.exitCode !== 0) {
+    return { id: entry.id, command, status: "failed", detail: redactOutput(stderr) || "command failed" };
+  }
+  const posture = validateJsonPosture(entry.id, stdout);
   return {
     id: entry.id,
     command,
-    status: res.exitCode === 0 ? "verified" : "failed",
-    detail: detail || (res.exitCode === 0 ? "ok" : "command failed"),
+    status: posture.ok ? "verified" : "failed",
+    detail: posture.reason,
   };
 }
 

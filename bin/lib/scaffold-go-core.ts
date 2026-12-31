@@ -308,10 +308,10 @@ var (
 		"refresh_token":  true,
 		"encryption_key": true,
 	}
-	uriCredRe  = regexp.MustCompile("(?i)(?:postgres(?:ql)?|mysql|mongodb(?:\\\\+srv)?)://[^:\\\\s]+:[^@\\\\s]+@")
-	bearerRe   = regexp.MustCompile("(?i)Bearer\\\\s+[A-Za-z0-9._~+/-]+=*")
+	uriCredRe  = regexp.MustCompile("(?i)(?:postgres(?:ql)?|mysql|mongodb(?:\\\\+srv)?|redis(?:s)?|valkey(?:s)?|https?)://[^:\\\\s]+:[^@\\\\s]+@")
+	bearerRe   = regexp.MustCompile("(?i)(?:Bearer|Basic)\\\\s+[A-Za-z0-9._~+/=-]+")
 	jwtRe      = regexp.MustCompile("eyJ[A-Za-z0-9_-]{8,}\\\\.[A-Za-z0-9_-]{8,}\\\\.[A-Za-z0-9_-]{8,}")
-	apiKeyRe   = regexp.MustCompile("(?:sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16})")
+	apiKeyRe   = regexp.MustCompile("(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,}|(?:whsec|rk_live|sk_live)_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)")
 	ctrlCharRe = regexp.MustCompile("[\\\\r\\\\n\\\\x00-\\\\x1f\\\\x7f]+")
 )
 

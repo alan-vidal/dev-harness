@@ -3,23 +3,110 @@ import type { AstGrepResult } from "./ast-grep.ts";
 import { lineAtOffset } from "./line-utils.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
 
+export function reportSection(
+  label: string,
+  passMsg: string,
+  issues: string[],
+  failures: string[],
+): void {
+  if (issues.length === 0) {
+    console.log(`  [PASS] ${label} (${passMsg})`);
+    return;
+  }
+  console.log(`  [FAIL] ${label} (${issues.length} issue(s))`);
+  for (const issue of issues.slice(0, 25)) console.log(`         - ${issue}`);
+  if (issues.length > 25)
+    console.log(`         - (... ${issues.length - 25} more issue(s) omitted)`);
+  failures.push(...issues);
+}
+
+export function printWarnings(label: string, warnings: string[]): void {
+  if (warnings.length === 0) return;
+  console.log(`  [WARN] ${label} (${warnings.length} item(s))`);
+  for (const w of warnings) console.log(`         - ${w}`);
+}
+
+function reportAstGrepFailure(
+  sgResult: AstGrepResult,
+  ratchetActive: boolean,
+  failures: string[],
+): void {
+  const secIssues = sgResult.securityIssues ?? [];
+  if (secIssues.length > 0) {
+    reportSection(
+      "ast-grep security blockers (never ratcheted)",
+      "0 critical AST blockers",
+      secIssues,
+      failures,
+    );
+  }
+  const debtCount = sgResult.debtIssueCount ?? 0;
+  if (ratchetActive && !sgResult.missingBinary) {
+    if (debtCount > 0) {
+      console.log(
+        `  [WARN] ast-grep YAML rules (${debtCount} non-security baseline finding(s) tracked by debt-budget.json)`,
+      );
+    }
+    return;
+  }
+  const nonSec = sgResult.issues.filter(
+    (line) => !secIssues.includes(line) && !line.startsWith("(... "),
+  );
+  if (nonSec.length > 0) {
+    reportSection("ast-grep YAML rules", "", nonSec, failures);
+    const omittedHint = sgResult.issues.find((line) => line.startsWith("(... "));
+    if (omittedHint && nonSec.length <= 25) console.log(`         - ${omittedHint}`);
+  }
+}
+
+export function reportAstGrepResult(
+  sgResult: AstGrepResult,
+  ratchetActive: boolean,
+  failures: string[],
+): void {
+  if (sgResult.status === "pass") {
+    console.log("  [PASS] ast-grep YAML rules (.harness/sgconfig.yml)");
+  } else if (sgResult.status === "fail") {
+    reportAstGrepFailure(sgResult, ratchetActive, failures);
+  } else {
+    console.log(`  [WARN] ast-grep YAML rules skipped (${sgResult.reason})`);
+  }
+}
+
 const EXTERNAL_ACTION_RE = /^\s*(?:-\s*)?uses:\s*["']?([^"'\s#]+)["']?/gm;
 const SHA40_PIN_RE = /@[0-9a-f]{40}$/i;
+const DOCKER_SHA256_RE = /@sha256:[0-9a-f]{64}$/i;
 const INCIDENT_SLA_MS = 72 * 3_600_000;
+
+function checkSingleActionRef(
+  relPath: string,
+  content: string,
+  match: RegExpMatchArray,
+): string | null {
+  const ref = match[1] ?? "";
+  if (!ref || ref.startsWith("./")) return null;
+  const line = lineAtOffset(content, match.index ?? 0);
+  if (ref.startsWith("docker://")) {
+    return DOCKER_SHA256_RE.test(ref)
+      ? null
+      : `${relPath}:${line}: unpinned docker action '${ref}' (pin to an immutable @sha256:<digest>)`;
+  }
+  return SHA40_PIN_RE.test(ref)
+    ? null
+    : `${relPath}:${line}: unpinned GitHub Action '${ref}' (pin to an immutable 40-char commit SHA)`;
+}
 
 export async function checkPinnedWorkflowActions(targetRoot: string): Promise<string[]> {
   const issues: string[] = [];
-  for (const relPath of await listSortedGlob(".github/workflows/*.{yml,yaml}", targetRoot)) {
+  const files = [
+    ...(await listSortedGlob(".github/workflows/*.{yml,yaml}", targetRoot)),
+    ...(await listSortedGlob(".github/actions/**/action.{yml,yaml}", targetRoot)),
+  ];
+  for (const relPath of files) {
     const content = await Bun.file(join(targetRoot, relPath)).text();
     for (const match of content.matchAll(EXTERNAL_ACTION_RE)) {
-      const ref = match[1] ?? "";
-      if (!ref || ref.startsWith("./") || ref.startsWith("docker://")) continue;
-      if (!SHA40_PIN_RE.test(ref)) {
-        const line = lineAtOffset(content, match.index ?? 0);
-        issues.push(
-          `${relPath}:${line}: unpinned GitHub Action '${ref}' (pin to an immutable 40-char commit SHA)`,
-        );
-      }
+      const issue = checkSingleActionRef(relPath, content, match);
+      if (issue) issues.push(issue);
     }
   }
   return issues;
@@ -192,25 +279,6 @@ export async function checkIncidentPostMortemSla(
     }
   }
   return issues;
-}
-
-const AST_DUP_RE: ReadonlyArray<[string, RegExp]> = [
-  ["no-empty-catch", /empty catch block detected/i],
-  ["no-console-prod", /direct console\.\* call/i],
-  ["no-hardcoded-role-check", /hardcoded role check detected/i],
-  ["no-unsafe-html", /unsanitized \{@html\}/i],
-  ["no-unsafe-astro-html", /unsanitized set:html/i],
-  ["no-sql-string-interp", /interpolated template inside sql\.raw/i],
-  ["no-cache-keys-wildcard", /wildcard cache KEYS/i],
-  ["no-unstrict-zod-input", /input Zod schema uses z\.object\(\)/i],
-];
-
-export function deduplicateArchAgainstAst(archIssues: string[], sgResult: AstGrepResult): string[] {
-  if (sgResult.status !== "fail") return archIssues;
-  const sgText = [...sgResult.issues, ...(sgResult.securityIssues ?? [])].join("\n");
-  return archIssues.filter(
-    (issue) => !AST_DUP_RE.some(([rule, re]) => re.test(issue) && sgText.includes(`[${rule}]`)),
-  );
 }
 
 export async function runHygieneChecks(params: {

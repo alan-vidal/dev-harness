@@ -18,6 +18,7 @@ export interface TsFileContext {
   isClientFile: boolean;
   multitenancy: boolean;
   i18nEnabled: boolean;
+  hasAstGrep?: boolean;
   graph: Map<string, Set<string>>;
   issues: string[];
   warnings: string[];
@@ -40,25 +41,27 @@ export function hasUnsanitizedAstroHtml(content: string): boolean {
 }
 
 export function checkWebAndCache(ctx: TsFileContext): void {
-  const { relPath, content, issues, warnings } = ctx;
-  if (relPath.endsWith(".svelte") && hasUnsanitizedSvelteHtml(content)) {
-    issues.push(`${relPath}: unsanitized {@html} detected (potential XSS; sanitize explicitly)`);
-  }
-  if (relPath.endsWith(".astro") && hasUnsanitizedAstroHtml(content)) {
-    issues.push(`${relPath}: unsanitized set:html detected (potential XSS; sanitize explicitly)`);
-  }
-  const hasSqlInterp =
-    /(?:sql\.raw|Bun\.sql\.unsafe)\s*\(\s*`[^`]*\$\{/.test(content) ||
-    /\b(?:sql\.raw|db\.execute)\s*\(\s*["'][^"']*SELECT[^"']*["']\s*\+/i.test(content);
-  if (hasSqlInterp) {
-    issues.push(
-      `${relPath}: interpolated template inside sql.raw() detected (use parameterized SQL)`,
-    );
-  }
-  if (/\.keys\s*\(\s*["'][^"']*\*[^"']*["']\s*\)|\bKEYS\s+\*/.test(content)) {
-    issues.push(
-      `${relPath}: wildcard cache KEYS * / .keys('*') detected (blocks Valkey; use namespace versioning)`,
-    );
+  const { relPath, content, issues, warnings, hasAstGrep } = ctx;
+  if (!hasAstGrep) {
+    if (relPath.endsWith(".svelte") && hasUnsanitizedSvelteHtml(content)) {
+      issues.push(`${relPath}: unsanitized {@html} detected (potential XSS; sanitize explicitly)`);
+    }
+    if (relPath.endsWith(".astro") && hasUnsanitizedAstroHtml(content)) {
+      issues.push(`${relPath}: unsanitized set:html detected (potential XSS; sanitize explicitly)`);
+    }
+    const hasSqlInterp =
+      /(?:sql\.raw|Bun\.sql\.unsafe)\s*\(\s*`[^`]*\$\{/.test(content) ||
+      /\b(?:sql\.raw|db\.execute)\s*\(\s*["'][^"']*SELECT[^"']*["']\s*\+/i.test(content);
+    if (hasSqlInterp) {
+      issues.push(
+        `${relPath}: interpolated template inside sql.raw() detected (use parameterized SQL)`,
+      );
+    }
+    if (/\.keys\s*\(\s*["'][^"']*\*[^"']*["']\s*\)|\bKEYS\s+\*/.test(content)) {
+      issues.push(
+        `${relPath}: wildcard cache KEYS * / .keys('*') detected (blocks Valkey; use namespace versioning)`,
+      );
+    }
   }
   if (
     /\b(?:requirePermission|ActorContext)\b/.test(content) &&
@@ -73,29 +76,44 @@ export function checkWebAndCache(ctx: TsFileContext): void {
 const HIGH_RISK_BIOME_RULES_RE = /\b(?:noExplicitAny|noFloatingPromises|noNonNullAssertion)\b/;
 const TICKET_REF_RE = /\((?:#\d+|[A-Z]{2,10}-\d+)\)/;
 
+function checkBiomeIgnoreLine(
+  relPath: string,
+  line: string,
+  lineNo: number,
+  issues: string[],
+  hasAstGrep?: boolean,
+): void {
+  const biomeMatch = line.match(/\/\/\s*biome-ignore\s+([^:\n]+)(?::\s*(.*))?/);
+  if (!biomeMatch) return;
+  const rule = biomeMatch[1]?.trim() ?? "";
+  const reason = biomeMatch[2]?.trim() ?? "";
+  if (!hasAstGrep && reason.length < 12) {
+    issues.push(
+      `${relPath}:${lineNo}: unjustified biome-ignore without ': <reason >= 12 chars>' explanation`,
+    );
+  } else if (
+    reason.length >= 12 &&
+    HIGH_RISK_BIOME_RULES_RE.test(rule) &&
+    !TICKET_REF_RE.test(reason)
+  ) {
+    issues.push(
+      `${relPath}:${lineNo}: biome-ignore on high-risk rule '${rule}' requires ticket reference e.g. (#123)`,
+    );
+  }
+}
+
 function pushSuppressionIssues(
   relPath: string,
   line: string,
   lineNo: number,
   issues: string[],
+  hasAstGrep?: boolean,
 ): void {
-  if (/\/\/\s*(?:@ts-ignore|@ts-nocheck)\b/.test(line)) {
+  if (!hasAstGrep && /\/\/\s*(?:@ts-ignore|@ts-nocheck)\b/.test(line)) {
     issues.push(`${relPath}:${lineNo}: forbidden @ts-ignore/@ts-nocheck suppression detected`);
   }
-  const biomeMatch = line.match(/\/\/\s*biome-ignore\s+([^:\n]+)(?::\s*(.*))?/);
-  if (biomeMatch) {
-    const rule = biomeMatch[1]?.trim() ?? "";
-    const reason = biomeMatch[2]?.trim() ?? "";
-    if (reason.length < 12) {
-      issues.push(
-        `${relPath}:${lineNo}: unjustified biome-ignore without ': <reason >= 12 chars>' explanation`,
-      );
-    } else if (HIGH_RISK_BIOME_RULES_RE.test(rule) && !TICKET_REF_RE.test(reason)) {
-      issues.push(
-        `${relPath}:${lineNo}: biome-ignore on high-risk rule '${rule}' requires ticket reference e.g. (#123)`,
-      );
-    }
-  }
+  checkBiomeIgnoreLine(relPath, line, lineNo, issues, hasAstGrep);
+  if (hasAstGrep) return;
   const disableMatch = line.match(
     /\/\/\s*(?:oxlint|eslint)-disable(?:-next-line|-line)?\s+([^:\n-]+)(?:(?:--|:)\s*(.*))?/,
   );
@@ -116,11 +134,11 @@ function pushSuppressionIssues(
 }
 
 export function checkDebtRules(ctx: TsFileContext): void {
-  const { relPath, content, issues } = ctx;
+  const { relPath, content, issues, hasAstGrep } = ctx;
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    pushSuppressionIssues(relPath, line, i + 1, issues);
+    pushSuppressionIssues(relPath, line, i + 1, issues, hasAstGrep);
   }
   if (
     relPath.startsWith("shared/events/") &&
@@ -362,7 +380,8 @@ export function checkEndpointAuthzAndInput(ctx: TsFileContext): void {
 }
 
 export function checkStrictSchemaValidation(ctx: TsFileContext): void {
-  const { relPath, content, issues } = ctx;
+  const { relPath, content, issues, hasAstGrep } = ctx;
+  if (hasAstGrep) return;
   if (!/^modules\/[^/]+\/(?:contracts\/.+\.ts|schema\.ts)$/.test(relPath)) return;
   const rawLines = content.replace(/\r\n/g, "\n").split("\n");
   const stripped = stripTsComments(content);
