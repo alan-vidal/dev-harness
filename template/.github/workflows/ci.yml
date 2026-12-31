@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
@@ -59,9 +60,10 @@ jobs:
           LABELS=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '[.labels[].name | select(startswith("approved-escalation:"))] | join(",")')
           if [ -n "$LABELS" ]; then
             HEAD_SHA=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json headRefOid --jq '.headRefOid')
-            APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq --arg head "$HEAD_SHA" '[.reviews[] | select(.state == "APPROVED" and .commit.oid == $head and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR"))] | length')
+            LAST_LABELED=$(gh api "repos/$REPO/issues/$PR_NUMBER/events" --jq '[.[] | select(.event == "labeled" and (.label.name | startswith("approved-escalation:"))) | .created_at] | max // ""')
+            APPROVED=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json reviews --jq --arg head "$HEAD_SHA" --arg since "$LAST_LABELED" '[.reviews[] | select(.state == "APPROVED" and .commit.oid == $head and (.authorAssociation == "OWNER" or .authorAssociation == "MEMBER" or .authorAssociation == "COLLABORATOR") and ($since == "" or .submittedAt >= $since))] | length')
             if [ "$APPROVED" -lt 1 ]; then
-              echo "Error: approved-escalation label requires >= 1 APPROVED review matching HEAD ($HEAD_SHA) from OWNER/MEMBER/COLLABORATOR."
+              echo "Error: approved-escalation label requires >= 1 APPROVED review matching HEAD ($HEAD_SHA) submitted after the label from OWNER/MEMBER/COLLABORATOR."
               exit 1
             fi
             IFS=',' read -r -a LABEL_ARR <<< "$LABELS"
@@ -89,13 +91,13 @@ jobs:
             CI=true $CMD verify-diff --pr-gate --base "origin/$BASE_REF"
           fi
 
-      - name: Run environment doctor (strict when toolchain configs present)
+      - name: Run environment doctor (strict offline when toolchain configs present)
         run: |
-          if [ -f tsconfig.json ] || [ -f biome.json ] || [ -f vite.config.ts ]; then
+          if [ -f tsconfig.json ] || [ -f biome.json ] || [ -f vite.config.ts ] || [ -f frontend/tsconfig.json ] || [ -f frontend/biome.json ] || [ -f frontend/vite.config.ts ]; then
             if [ -x node_modules/.bin/dev-harness ]; then
-              node_modules/.bin/dev-harness doctor --strict
+              node_modules/.bin/dev-harness doctor --strict --offline
             else
-              bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} doctor --strict
+              bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} doctor --strict --offline
             fi
           fi
 
@@ -159,12 +161,21 @@ jobs:
           process.exit(sbom.exitCode);
           '
 
-      - name: Run unit test suite with coverage
+      - name: Run unit test suite with coverage (root & L3 frontend)
         run: |
           if [ -f package.json ] && grep -q '"test:unit"' package.json; then
             bun run test:unit
+          elif [ -f package.json ] && grep -q '"vite-plus"' package.json; then
+            bunx --no-install vp test run
           elif [ -f package.json ] && grep -q '"test"' package.json; then
             bun test --coverage
+          fi
+          if [ -f frontend/package.json ] && grep -q '"test:unit"' frontend/package.json; then
+            (cd frontend && bun run test:unit)
+          elif [ -f frontend/package.json ] && grep -q '"vite-plus"' frontend/package.json; then
+            (cd frontend && bunx --no-install vp test run)
+          elif [ -f frontend/package.json ] && grep -q '"test"' frontend/package.json; then
+            (cd frontend && bun test --coverage)
           fi
 
       - name: Detect unused files, exports & dependencies (knip)
@@ -211,19 +222,16 @@ jobs:
           if (over.length > 0) { console.error(over.join("\n")); process.exit(1); }
           '
 
-      - name: Audit dependencies (Bun & Go L3)
+      - name: Audit dependencies (Go L3 govulncheck; npm/Bun covered by OSV-Scanner)
+        if: hashFiles('go.mod') != ''
         run: |
-          if [ -f package.json ]; then bun audit --audit-level=high; fi
-          if [ -f frontend/package.json ]; then (cd frontend && bun audit --audit-level=high); fi
-          if [ -f go.mod ]; then
-            if command -v golangci-lint >/dev/null 2>&1; then
-              golangci-lint run
-            else
-              go vet ./...
-            fi
-            go test -race ./...
-            go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+          if command -v golangci-lint >/dev/null 2>&1; then
+            golangci-lint run
+          else
+            go vet ./...
           fi
+          go test -race ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
       - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
         uses: google/osv-scanner-action/osv-scanner-action@1653c48550134f5be70d950e0e74e19853be06e4 # v2.0.0
@@ -231,7 +239,16 @@ jobs:
           scan-args: |-
             --sbom=.agents/sbom.cdx.json
 
-      - name: Run blocking SAST taint analysis (Semgrep OWASP)
+      - name: Run blocking SAST taint analysis (Semgrep OWASP TS/JS)
+        if: hashFiles('go.mod') == ''
+        uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
+        with:
+          config: >-
+            p/owasp-top-ten
+            p/typescript
+
+      - name: Run blocking SAST taint analysis (Semgrep OWASP TS/JS + Go)
+        if: hashFiles('go.mod') != ''
         uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
         with:
           config: >-

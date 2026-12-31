@@ -302,7 +302,9 @@ async function handleSkillApproval(params: {
 }): Promise<number> {
   const match = params.summary.skills.find((s) => s.slug === params.approveSlug);
   if (!match) {
-    console.error(`Skill '${params.approveSlug}' not found under .agents/skills/`);
+    console.error(
+      `Skill '${params.approveSlug}' not found under .agents/skills/ (local staging) or .harness/skills/ (tracked approved)`,
+    );
     return 1;
   }
   if (params.status !== "quarantined" && match.blockers.length > 0) {

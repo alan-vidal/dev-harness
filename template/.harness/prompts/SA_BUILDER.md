@@ -42,7 +42,6 @@ write_permissions:
   - ./go.mod
   - ./go.sum
   - ./sqlc.yaml
-  - ./.golangci.yml
 forbidden_writes:
   - ./AGENTS.md
   - ./DESIGN.md
@@ -54,6 +53,7 @@ forbidden_writes:
   - ./tsconfig.json
   - ./biome.json
   - ./knip.json
+  - ./.golangci.yml
 escalation_tag: "[ESCALATION_REQUIRED]"
 ---
 
@@ -90,7 +90,7 @@ layer_impact_manifest:
 
 2. **Generate Tactical Tasks (`docs/specs/{{MODULE}}.tasks.md`):** Using `./.harness/contracts/PRD_TASKS.md`, break the module into layer-ordered micro-tasks (`Persistence -> Contracts/Domain -> Application/Barrels -> Delivery/Integration -> Convergence`). Check off each `T-XX` as you complete it and report `last_task_completed` back to the Orchestrator (which records session checkpoints in local gitignored `./.agents/handoff.md`).
 
-If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with `ARCHITECTURE.md`, adds `preinstall`/`postinstall` lifecycle scripts in `package.json`, or requires destructive SQL (`DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `TRUNCATE`, `DISABLE ROW LEVEL SECURITY`) or edits to sensitive foundations (`shared/auth/**`, `modules/core/**`, `src/hooks.server.ts`, `Dockerfile`, `docker-compose.prod.yml`, `postgresql.conf`, `pg_hba.conf`, `my.cnf`, `mongod.conf`, `scripts/db-backup*`, `.github/workflows/db-restore-drill.yml`), HALT and emit `[ESCALATION_REQUIRED]` (authorized only via `--approved-escalation <TICKET-ID> --reason "<why>"`).
+If any requirement in `./docs/specs/{{MODULE}}.md` is ambiguous, conflicts with `ARCHITECTURE.md`, adds `preinstall`/`postinstall` lifecycle scripts in `package.json`, or requires destructive SQL (`DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `TRUNCATE`, `DISABLE ROW LEVEL SECURITY`) or edits to sensitive foundations (`shared/auth/**`, `modules/core/**`, `src/hooks.server.ts`, `Dockerfile`, `docker-compose.prod.yml`, `postgresql.conf`, `pg_hba.conf`, `my.cnf`, `mongod.conf`, `scripts/db-backup*`, `.github/workflows/db-restore-drill.yml`), HALT and emit `[ESCALATION_REQUIRED]` (authorized only via `--approved-escalation <scope>:<TICKET-ID> --reason "<why>"`, scopes: `sensitive`, `sql`, `deps`, `hooks`, `harness`, `public-route`, `all`).
 
 ---
 
@@ -125,7 +125,6 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
 ## 4. Module Definition of Done (Mandatory Before Handoff)
 
 - [ ] **Tasks Converged:** `./docs/specs/{{MODULE}}.tasks.md` has all checkboxes complete and `status: "converged"`.
-- [ ] **Errors & Audit:** `AppError` hierarchy used, new DB constraints mapped in `shared/errors/pg-error.ts`, mutations wrapped in `guarded()` + logged to `schema_core.audit_logs`, Form Actions in `runAction()`, APIs in `runApiHandler()`, zero `console.*`.
-- [ ] **Security & Validation:** `requirePermission` enforced in `application/` and handlers (zero hardcoded `roles.includes`); Zod `z.strictObject()` / `.strict()` (`.trim()` before format checks); server-only pricing/paywalls; zero `PUBLIC_*` secrets, client `localStorage` tokens, base64 DB blobs, or unclosed WebSockets.
-- [ ] **Tests Included:** Deterministic unit tests for `domain/` (>= 90% coverage) + `application/` (fake repo, zero DB) + integration test for new DB constraints in `db-test`.
-- [ ] **Inner Loop Green:** Active `toolchain_profile` checks, typecheck, `dev-harness check --arch`, `test:unit`, and (if DB changed) `db:migrate` on clean `db-test`.
+- [ ] **Errors & Audit:** `AppError` hierarchy used, new DB constraints mapped in `shared/errors/pg-error.ts`, mutations wrapped in `guarded()` + logged to `schema_core.audit_logs`, Form Actions in `runAction()`, APIs in `runApiHandler()`.
+- [ ] **Semantic Security:** `requirePermission` enforces ownership/IDOR rules in `application/`; server-only pricing/paywalls (mechanical syntax checks enforced by `ast-grep` + `check --arch --strict`).
+- [ ] **Tests & Inner Loop Green:** Unit tests for `domain/` (>= 90%) + `application/` (fake repo, zero DB) + integration test for new DB constraints in `db-test`; linter, typecheck, `check --arch --strict`, `verify-diff`, and `test:unit` pass.

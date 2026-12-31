@@ -1,4 +1,5 @@
 import { join, resolve } from "node:path";
+import templateManifest from "../../template/manifest.json";
 
 export type InstallLevel = "l1" | "full";
 
@@ -9,158 +10,13 @@ export interface TemplateFileSet {
   deprecated: readonly string[];
 }
 
-const GOVERNANCE_FILES = [
-  "AGENTS.md",
-  ".harness/AGENT.md",
-  ".harness/ecosystem.json",
-  ".harness/sgconfig.yml",
-  ".harness/contracts/STACK.md",
-  ".harness/contracts/ARCHITECTURE.md",
-  ".harness/contracts/DATABASE_BACKUP.md",
-  ".harness/contracts/DESIGN_CURATOR.md",
-  ".harness/contracts/PRD_MODULO.md",
-  ".harness/contracts/PRD_TASKS.md",
-  ".harness/contracts/WIKI_MEMORY.md",
-  ".harness/prompts/SA1_DESIGN.md",
-  ".harness/prompts/SA2_DESIGN.md",
-  ".harness/prompts/SA3_DESIGN.md",
-  ".harness/prompts/SA_BUILDER.md",
-  ".harness/prompts/SA_QA.md",
-  ".harness/prompts/SA_AUDITOR.md",
-  ".harness/prompts/SA_SKILL_AUDITOR.md",
-  ".harness/rules/no-empty-catch.yml",
-  ".harness/rules/no-raw-env.yml",
-  ".harness/rules/no-deep-module-import.yml",
-  ".harness/rules/no-console-prod.yml",
-  ".harness/rules/no-hardcoded-role-check.yml",
-  ".harness/rules/no-svelte-server-barrel.yml",
-  ".harness/rules/no-unsafe-html.yml",
-  ".harness/rules/no-sql-string-interp.yml",
-  ".harness/rules/no-cache-keys-wildcard.yml",
-  ".harness/rules/no-layout-thrash-animation.yml",
-  ".harness/rules/no-unjustified-suppression.yml",
-  ".harness/rules/no-unticketed-todo.yml",
-  ".harness/rules/no-unsafe-double-cast.yml",
-  ".harness/rules/no-fetch-without-signal.yml",
-  ".harness/rules/no-io-in-db-transaction.yml",
-  ".harness/rules/no-n-plus-one-loop-await.yml",
-  ".harness/rules/no-server-global-mutable-cache.yml",
-  ".harness/rules/no-unbounded-promise-all-map.yml",
-  ".harness/rules/no-dynamic-code-exec.yml",
-  ".harness/rules/no-global-process-escape.yml",
-  ".harness/rules/no-ai-sdk-outside-layer10.yml",
-  ".harness/rules/no-command-injection.yml",
-  ".harness/rules/no-skipped-tests.yml",
-  ".harness/rules/no-unstrict-zod-input.yml",
-  ".harness/rules/go-no-fmt-print.yml",
-  ".harness/rules/go-no-default-http-client.yml",
-  ".harness/rules/go-no-naked-listen-and-serve.yml",
-  ".harness/rules/go-no-unscoped-goroutine.yml",
-  ".harness/rules/go-no-sql-concat.yml",
-  ".harness/rules/go-no-unjustified-nolint.yml",
-  ".harness/rules/go-no-shell-exec.yml",
-] as const;
-
-const L1_GOVERNANCE_FILES = [
-  "AGENTS.md",
-  ".harness/AGENT.md",
-  ".harness/ecosystem.json",
-  ".harness/sgconfig.yml",
-  ".harness/contracts/STACK.md",
-  ".harness/contracts/DESIGN_CURATOR.md",
-  ".harness/prompts/SA1_DESIGN.md",
-  ".harness/prompts/SA2_DESIGN.md",
-  ".harness/prompts/SA3_DESIGN.md",
-  ".harness/prompts/SA_QA.md",
-  ".harness/prompts/SA_SKILL_AUDITOR.md",
-  ".harness/rules/no-empty-catch.yml",
-  ".harness/rules/no-raw-env.yml",
-  ".harness/rules/no-console-prod.yml",
-  ".harness/rules/no-unsafe-html.yml",
-  ".harness/rules/no-sql-string-interp.yml",
-  ".harness/rules/no-layout-thrash-animation.yml",
-  ".harness/rules/no-unjustified-suppression.yml",
-  ".harness/rules/no-unticketed-todo.yml",
-  ".harness/rules/no-unsafe-double-cast.yml",
-  ".harness/rules/no-fetch-without-signal.yml",
-  ".harness/rules/no-dynamic-code-exec.yml",
-  ".harness/rules/no-global-process-escape.yml",
-  ".harness/rules/no-command-injection.yml",
-  ".harness/rules/no-skipped-tests.yml",
-] as const;
-
-const PROJECT_FILES = [
-  ".gitignore",
-  "bunfig.toml",
-  "lefthook.yml",
-  ".github/workflows/ci.yml",
-  ".github/CODEOWNERS",
-  ".github/dependabot.yml",
-  "DESIGN.md",
-  "docs/PRD.md",
-  "docs/wiki/index.md",
-  "docs/wiki/glossary/security-and-motion.md",
-  ".harness/AGENT_STATE.md",
-  ".harness/memory/DECISIONS.md",
-  ".harness/memory/EXEMPLARS.md",
-  ".harness/memory/lessons.jsonl",
-  ".harness/memory/rules/domain.md",
-  ".harness/memory/rules/persistence.md",
-  ".harness/memory/rules/ui.md",
-  ".harness/memory/rules/iam.md",
-] as const;
-
-const L1_PROJECT_FILES = [
-  ".gitignore",
-  "bunfig.toml",
-  "lefthook.yml",
-  ".github/workflows/ci.yml",
-  ".github/CODEOWNERS",
-  ".github/dependabot.yml",
-  "DESIGN.md",
-  "docs/PRD.md",
-  ".harness/AGENT_STATE.md",
-  ".harness/memory/lessons.jsonl",
-  ".harness/memory/rules/ui.md",
-] as const;
-
-const DEPRECATED_GOVERNANCE_FILES = [".harness/rules/sgconfig.yml"] as const;
-
-const OPERATIONAL_DIRS = [
-  "docs/specs",
-  "docs/wiki",
-  "docs/wiki/glossary",
-  "docs/raw/public",
-  "docs/raw/private",
-  ".harness/memory/rules",
-  ".harness/memory/decisions",
-  ".harness/memory/exemplars",
-  ".harness/memory/lessons",
-  ".harness/memory/escalations",
-  ".harness/memory/skills",
-  ".harness/skills",
-  ".harness/rules",
-  ".agents/design",
-  ".agents/design-reports",
-  ".agents/screenshots",
-  ".agents/qa-reports",
-] as const;
-
-const L1_OPERATIONAL_DIRS = [
-  "docs/raw/private",
-  ".harness/memory/rules",
-  ".harness/memory/decisions",
-  ".harness/memory/exemplars",
-  ".harness/memory/lessons",
-  ".harness/memory/escalations",
-  ".harness/memory/skills",
-  ".harness/skills",
-  ".harness/rules",
-  ".agents/design",
-  ".agents/design-reports",
-  ".agents/screenshots",
-  ".agents/qa-reports",
-] as const;
+const GOVERNANCE_FILES: readonly string[] = templateManifest.governance;
+const L1_GOVERNANCE_FILES: readonly string[] = templateManifest.l1Governance;
+const PROJECT_FILES: readonly string[] = templateManifest.project;
+const L1_PROJECT_FILES: readonly string[] = templateManifest.l1Project;
+const DEPRECATED_GOVERNANCE_FILES: readonly string[] = templateManifest.deprecated;
+const OPERATIONAL_DIRS: readonly string[] = templateManifest.dirs;
+const L1_OPERATIONAL_DIRS: readonly string[] = templateManifest.l1Dirs;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

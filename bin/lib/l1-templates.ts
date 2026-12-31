@@ -55,3 +55,29 @@ gates:
 - **Scoped UI Rules:** \`./.harness/memory/rules/ui.md\`
 - **Decisions / Lessons (append-by-file):** \`./.harness/memory/decisions/\`, \`./.harness/memory/lessons/\`
 `;
+
+export const L1_SLIM_AGENT_MD = `---
+name: master-agent-orchestrator-l1
+version: 3.1.0
+role: Lightweight Level 1 (Astro / static site) orchestrator
+---
+
+# Master Agent Orchestrator — Level 1 Minimal (\`AGENT.md\`)
+
+Level 1 projects skip backend/DB/Go contracts and \`SA_BUILDER\`/\`SA_AUDITOR\`. Use the 2 active lanes below:
+
+1. **\`FAST_PATH\`:** Single-file copy, CSS, layout, or component tweak. Edit -> \`bunx biome check .\` (or \`vp\`) + \`bunx astro check\` + \`dev-harness check --arch --changed\` -> local commit (HITL before push).
+2. **\`BOOTSTRAP_PATH\`:** Initial site build, design lock, or upgrade to L2.
+   - **Kickoff:** Run \`.harness/kickoff/KICKOFF.md\` (3-round interview + Mermaid diagram + \`docs/IMPLEMENTATION_PLAN.md\`).
+   - **Gate 1 (PRD):** Confirm \`./docs/PRD.md\`.
+   - **Gate 2 (Stack):** Confirm hosting + \`toolchain_profile\` (\`bun-biome\` XOR \`vite-plus\`) in \`./.harness/AGENT_STATE.md\`.
+   - **Gate 3 (Design):** Run 3x \`SA1_DESIGN.md\`, lock \`./DESIGN.md\`, and scaffold \`dev-harness scaffold --visual-audit --level l1\`.
+   - **Closed Visual Loop (max 2 cycles):** \`SA2_DESIGN.md\` (\`bun scripts/visual-audit.ts\`) -> \`SA3_DESIGN.md\` (if needed) -> re-verify \`SA2_DESIGN.md\`.
+   - **QA:** Run \`SA_QA.md\` for critical user flows & A11y checks before push.
+
+## Handoff Checkpoint (\`.agents/handoff.md\`, gitignored)
+Before context compaction or after a failed retry, write: \`lane\`, \`branch\`, \`scope\`, \`iteration: N/3\`, \`last_green_check\`, \`active_blocker\`, \`next_step\`.
+
+## Sub-Agents (L1 Subset)
+- \`SA1_DESIGN.md\` (3x proposal), \`SA2_DESIGN.md\` (render/CWV inspector), \`SA3_DESIGN.md\` (UI pruner), \`SA_QA.md\` (E2E black-box), \`SA_SKILL_AUDITOR.md\` (on-demand skill audit).
+`;

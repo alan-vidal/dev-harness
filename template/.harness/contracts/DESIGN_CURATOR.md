@@ -46,7 +46,7 @@ Governs aesthetic direction, Bun-exclusive design skills, anti-slop quotas, and 
 
 ## 2. Design Skills Allowlist (Bun-Exclusive & Strictly Pinned)
 
-Verify in `.agents/skills/` during Phase 2; install exclusively via `bunx skills add` pinned to an **immutable release tag or 40-char commit SHA** (`@<TAG_OR_COMMIT_SHA>`) under `no-unverified-exec` (never install from unpinned floating branches or unverified third-party domains):
+Verify in gitignored `.agents/skills/` (staging) during Phase 2, audit via `dev-harness skill-audit`, then promote approved skills to PR/CI-tracked `.harness/skills/`; install exclusively via `bunx skills add` pinned to an **immutable release tag or 40-char commit SHA** (`@<TAG_OR_COMMIT_SHA>`) under `no-unverified-exec` (never install from unpinned floating branches or unverified third-party domains):
 
 | Skill ID | Authorized Repository | Pinned Install Command (`bunx`) |
 | :--- | :--- | :--- |

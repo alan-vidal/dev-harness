@@ -112,8 +112,11 @@ Load ONLY the contracts required by the active lane and affected layers:
 Use ONLY for active P0 outages or critical security vulnerabilities where `MODULE_PATH` latency is unacceptable:
 1. Skip `SA1`–`SA3` design ceremony and full spec authoring; confirm exact blast radius and rollback command first.
 2. Write a minimal failing reproduction test, apply the surgical fix, and run `dev-harness check --arch --changed`.
-3. If sensitive auth/infra/SQL files are touched, authorize explicitly via `dev-harness verify-diff --agent SA_BUILDER --approved-escalation INC-<NUM> --reason "<short justification>"` (automatically audited in `.harness/memory/escalations/`).
+3. If sensitive auth/infra/SQL files are touched, authorize explicitly via `dev-harness verify-diff --agent SA_BUILDER --approved-escalation <scope>:<TICKET-ID> --reason "<short justification>"` (e.g. `INC-<NUM>` with scopes `sensitive,sql,deps,hooks,harness,public-route,all`; automatically audited in `.harness/memory/escalations/`).
 4. **Mandatory 72h Post-Mortem Closure:** Create an ADR in `.harness/memory/decisions/ADR-YYYYMMDD-inc-<num>.md` with a `sunset_date` <= 72h tracking the permanent regression test and root-cause lesson in `.harness/memory/lessons/`.
+
+### Session Handoff Checkpoint (`.agents/handoff.md`, gitignored)
+Before context compaction or after a failed retry in any lane (`FAST_PATH`, `MODULE_PATH`, `REFACTOR_PATH`, `INCIDENT_PATH`), write a compact checkpoint (`<= 60` lines) with: `lane`, `branch`, `scope`, `iteration: N/3`, `last_green_check`, `active_blocker`, `rollback_cmd`, and `next_step`.
 
 ### `REFACTOR_PATH` (Behavior-Preserving Debt Paydown & Module Splits)
 Use when splitting a module (>500 LOC service or >250 LOC compact service), removing expired feature flags, or paying down `.harness/debt-budget.json`:
@@ -123,16 +126,10 @@ Use when splitting a module (>500 LOC service or >250 LOC compact service), remo
 4. Quarterly hygiene: run `dev-harness learn --prune`, archive old ADRs when `DECISIONS.md > 400` lines, and refresh wiki articles older than 180 days.
 
 ### Pre-Production Hardening Gate (On-Demand — Before First Production Cutover)
-Run once before initial production release (L2–L3):
-- **Infra & DB:** Confirm `docker-compose.prod.yml` uses a non-`SUPERUSER` DB role, private network, verified TLS (`sslmode=verify-full` for PG / engine equivalent per `DATABASE_BACKUP.md`), explicit `NODE_ENV=production`, `.dockerignore` (excluding `.git`, `.env`, `*.sql`, `*.bak`, `*.dump`), and injected secrets (zero defaults).
-- **HTTPS, Supply Chain & Security Audits:** Confirm forced HTTPS + HSTS (`Strict-Transport-Security`), run `dev-harness check --arch --strict --licenses --db-policy --prod`, generate CycloneDX SBOM via `dev-harness sbom --out .agents/sbom.cdx.json`, run `bun audit` (zero critical/high vulnerabilities), prune unused packages, scan full Git history with `gitleaks`, and verify compromised-key rotation runbook (revoke secret -> invalidate sessions -> redeploy -> inspect `audit_logs`).
-- **Backups, Rollback & Observability:** Scaffold/configure `dev-harness scaffold --backup` + `dev-harness scaffold --cutover` (GitHub branch protection, escalation workflow, read-only `scripts/cloud-verify.ts`, `docs/PRODUCTION_CUTOVER.md`), attest live production controls in `.harness/memory/prod-readiness.json`, surface every `[NEXT]` operator action before cutover, verify rollback runbook, and enable OTLP metrics/traces/alerts plus DB timeouts.
-- **Deployed & Production Security Verification (Staging -> Prod Cutover):** Before promoting to production, execute and attest in `.harness/memory/prod-readiness.json` (`dev-harness check --arch --strict --licenses --db-policy --prod`):
-  1. **Deep SAST / Taint Analysis (`deepSastTaint`):** Run CodeQL or Semgrep in CI for inter-procedural taint tracking (SQLi, SSRF, CmdI, XSS across modules/functions).
-  2. **Staging DAST (`stagingDastZap`):** Run OWASP ZAP (`zap-baseline.py` or full active scan) against the live staging deployment.
-  3. **Live RLS & IDOR Endpoint Suite (`liveRlsIdorTests`):** Run negative cross-tenant and cross-user integration tests per endpoint against the real DB verifying `403` and zero cross-tenant leakage under active RLS/ACLs.
-  4. **Periodic Isolated Restore Drills (`periodicRestoreDrill`):** Run scheduled `.github/workflows/db-restore-drill.yml` (or equivalent isolated restore) validating schema, data, roles/RLS, and measured RTO.
-- **UI & E2E:** Run full WCAG 2.2 AA (`@axe-core/playwright`) visual/keyboard/`prefers-reduced-motion` audit and critical E2E Playwright flows.
+Run once before initial production release (L2–L3; details in `./.harness/contracts/DATABASE_BACKUP.md`):
+1. Run `dev-harness scaffold --backup` + `dev-harness scaffold --cutover`, then run `dev-harness check --arch --strict --licenses --db-policy --prod` and `dev-harness sbom --out .agents/sbom.cdx.json`.
+2. Verify CI green for Semgrep taint (`deepSastTaint`), staging OWASP ZAP (`stagingDastZap`), live RLS/IDOR negative tests (`liveRlsIdorTests`), and isolated restore drill (`periodicRestoreDrill`).
+3. Confirm non-superuser DB role, TLS, HSTS, OTLP alerts, rollback/key-rotation runbook, and full WCAG 2.2 AA (`@axe-core/playwright`) + critical E2E Playwright flows.
 
 ---
 

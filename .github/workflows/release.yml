@@ -34,8 +34,8 @@ jobs:
           bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
           bun audit --audit-level=high
 
-      - name: Enforce CLI file LOC ceiling (<= 500 LOC)
-        run: bun run check:loc
+      - name: Enforce root governance (LOC <= 500, SHA-40 Actions, ASCII-only comments)
+        run: bun run check:governance
 
       - name: Run blocking SAST taint analysis (Semgrep)
         uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1

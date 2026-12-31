@@ -2,6 +2,7 @@
 /.github/ @alan-vidal
 /AGENTS.md @alan-vidal
 /bin/ @alan-vidal
+/scripts/ @alan-vidal
 /template/ @alan-vidal
 /package.json @alan-vidal
 /bun.lock @alan-vidal

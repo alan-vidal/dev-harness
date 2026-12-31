@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type DatabaseEngine, readAgentStateMeta } from "./frontmatter.ts";
 import { resolveUpdateTemplateDir } from "./git-ref.ts";
 import { KICKOFF_REL_PATH, writeKickoffPrompt } from "./kickoff.ts";
-import { L1_SLIM_AGENT_STATE_MD, L1_SLIM_AGENTS_MD } from "./l1-templates.ts";
+import { L1_SLIM_AGENT_MD, L1_SLIM_AGENT_STATE_MD, L1_SLIM_AGENTS_MD } from "./l1-templates.ts";
 import {
   type IdeTarget,
   parseIdeList,
@@ -96,6 +96,7 @@ async function applyInstallStateMeta(
   const statePath = join(targetRoot, ".harness/AGENT_STATE.md");
   if (level === "l1") {
     await Bun.write(join(targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
+    await Bun.write(join(targetRoot, ".harness/AGENT.md"), L1_SLIM_AGENT_MD);
     const existingState = await Bun.file(statePath).text();
     if (existingState.includes('stack_level: "[uninitialized | L1 | L2 | L3]"')) {
       const nextState = options.databaseEngine
@@ -272,6 +273,7 @@ async function finalizeUpdate(params: {
   if (!params.dryRun) {
     if (params.level === "l1") {
       await Bun.write(join(params.targetRoot, "AGENTS.md"), L1_SLIM_AGENTS_MD);
+      await Bun.write(join(params.targetRoot, ".harness/AGENT.md"), L1_SLIM_AGENT_MD);
     }
     for (const dir of params.dirs) await mkdir(join(params.targetRoot, dir), { recursive: true });
     for (const note of await runVersionMigrations(params.targetRoot)) console.log(`  [M] ${note}`);
