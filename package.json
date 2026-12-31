@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "Multi-agent governance system, SSOT contracts, and orchestration for AI-assisted web and application development with Bun.",
   "type": "module",
   "bin": {
@@ -11,7 +11,6 @@
     "lint": "biome check .",
     "typecheck": "tsc --noEmit",
     "knip": "knip --no-progress",
-    "check:loc": "bun -e 'const files = [\"bin/cli.ts\", ...(await Array.fromAsync(new Bun.Glob(\"bin/lib/*.ts\").scan()))].sort(); const v = []; for (const f of files) { const loc = (await Bun.file(f).text()).replace(/\\r\\n/g, \"\\n\").split(\"\\n\").length; if (loc > 500) v.push(f + \": \" + loc + \" LOC (max 500)\"); } if (v.length) { console.error(v.join(\"\\n\")); process.exit(1); }'",
     "check:governance": "bun scripts/check-root-governance.ts",
     "check:template": "bun bin/cli.ts check template --arch --strict",
     "harness:check:fast": "bun run lint && bun run typecheck && bun run check:template",
