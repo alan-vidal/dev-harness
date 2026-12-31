@@ -1,9 +1,13 @@
 # Protect CI workflows, CLI runtime, bundled templates, and toolchain configs
 /.github/ @alan-vidal
+/AGENTS.md @alan-vidal
 /bin/ @alan-vidal
 /template/ @alan-vidal
 /package.json @alan-vidal
 /bun.lock @alan-vidal
+/bunfig.toml @alan-vidal
+/.gitleaks.toml @alan-vidal
+/knip.json @alan-vidal
 /lefthook.yml @alan-vidal
 /biome.json @alan-vidal
 /tsconfig.json @alan-vidal

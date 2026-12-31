@@ -322,12 +322,18 @@ jobs:
         if: steps.check-url.outputs.skip != 'true'
         run: |
           mkdir -p .agents
+          ZAP_EXIT=0
+          # ZAP exit codes: 0=pass, 2=warnings, 1=fail alerts, >=3=error.
           docker run --rm -v "$PWD/.agents:/zap/wrk/:rw" ghcr.io/zaproxy/zaproxy:stable \\
-            zap-baseline.py -t "$STAGING_URL" -r zap-report.html -J zap-report.json || true
+            zap-baseline.py -t "$STAGING_URL" -r zap-report.html -J zap-report.json || ZAP_EXIT=$?
           SHA=$(sha256sum .agents/zap-report.json 2>/dev/null | awk '{print $1}' || echo "none")
-          printf '{"target":"%s","generatedAt":"%s","zapReportSha256":"%s"}\\n' \\
-            "$STAGING_URL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SHA" > .agents/staging-verify-evidence.json
+          printf '{"target":"%s","generatedAt":"%s","zapExitCode":%d,"zapReportSha256":"%s"}\\n' \\
+            "$STAGING_URL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ZAP_EXIT" "$SHA" > .agents/staging-verify-evidence.json
           cat .agents/staging-verify-evidence.json
+          if [ "$ZAP_EXIT" -eq 1 ] || [ "$ZAP_EXIT" -ge 3 ]; then
+            echo "Error: OWASP ZAP baseline scan failed with exit code $ZAP_EXIT."
+            exit "$ZAP_EXIT"
+          fi
 
       - name: Write structured CI diagnostics summary
         if: always() && steps.check-url.outputs.skip != 'true'

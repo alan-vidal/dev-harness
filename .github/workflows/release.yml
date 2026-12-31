@@ -34,6 +34,14 @@ jobs:
           bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
           bun audit --audit-level=high
 
+      - name: Enforce CLI file LOC ceiling (<= 500 LOC)
+        run: bun run check:loc
+
+      - name: Run blocking SAST taint analysis (Semgrep)
+        uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
+        with:
+          config: p/typescript
+
       - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
         uses: google/osv-scanner-action/osv-scanner-action@1653c48550134f5be70d950e0e74e19853be06e4 # v2.0.0
         with:
@@ -48,6 +56,7 @@ jobs:
   github-release:
     name: Publish GitHub Release
     needs: verify
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write

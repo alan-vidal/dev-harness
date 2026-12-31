@@ -78,7 +78,11 @@ jobs:
       - name: Run environment doctor (strict when toolchain configs present)
         run: |
           if [ -f tsconfig.json ] || [ -f biome.json ] || [ -f vite.config.ts ]; then
-            bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} doctor --strict
+            if [ -x node_modules/.bin/dev-harness ]; then
+              node_modules/.bin/dev-harness doctor --strict
+            else
+              bunx github:alan-vidal/dev-harness#v{{HARNESS_VERSION}} doctor --strict
+            fi
           fi
 
       - name: Lint, format & strict typecheck (TS/Svelte/Astro)
@@ -114,12 +118,16 @@ jobs:
           for spec in openapi.yaml openapi.yml openapi.json; do
             if [ -f "$spec" ]; then
               bun -e 'const p = process.argv[1]; const t = await Bun.file(p).text(); if (!t.trim()) process.exit(1); if (p.endsWith(".json")) { const d = JSON.parse(t); if (!/^3\./.test(String(d.openapi ?? "")) || !d.info || !d.paths) { console.error("Invalid OpenAPI 3.x contract in " + p); process.exit(1); } } else if (!/openapi\s*:\s*["'\'']?3\./i.test(t) || !/^info\s*:/m.test(t) || !/^paths\s*:/m.test(t)) { console.error("Invalid OpenAPI 3.x contract (requires openapi 3.x, info, paths) in " + p); process.exit(1); }' "$spec"
-              if [ "${{ github.event_name }}" = "pull_request" ] && command -v oasdiff >/dev/null 2>&1; then
-                BASE_SPEC="$(mktemp)"
-                if git show "origin/${{ github.base_ref }}:$spec" > "$BASE_SPEC" 2>/dev/null; then
-                  oasdiff breaking "$BASE_SPEC" "$spec" --fail-on ERR
+              if [ "${{ github.event_name }}" = "pull_request" ]; then
+                if command -v oasdiff >/dev/null 2>&1; then
+                  BASE_SPEC="$(mktemp)"
+                  if git show "origin/${{ github.base_ref }}:$spec" > "$BASE_SPEC" 2>/dev/null; then
+                    oasdiff breaking "$BASE_SPEC" "$spec" --fail-on ERR
+                  fi
+                  rm -f "$BASE_SPEC"
+                else
+                  echo "::warning::oasdiff not installed; skipping OpenAPI breaking-change check for $spec (install pinned oasdiff release in CI image)."
                 fi
-                rm -f "$BASE_SPEC"
               fi
             fi
           done
@@ -137,12 +145,12 @@ jobs:
           process.exit(sbom.exitCode);
           '
 
-      - name: Run unit test suite
+      - name: Run unit test suite with coverage
         run: |
           if [ -f package.json ] && grep -q '"test:unit"' package.json; then
             bun run test:unit
           elif [ -f package.json ] && grep -q '"test"' package.json; then
-            bun test
+            bun test --coverage
           fi
 
       - name: Detect unused files, exports & dependencies (knip)
@@ -162,6 +170,15 @@ jobs:
             else
               bunx jscpd@4.0.5 $DIRS --threshold 5 --silent --ignore "**/*.test.ts,**/*.spec.ts,**/*_test.go,**/paraglide/**"
             fi
+          fi
+
+      - name: Build production client bundle (for bundle budget check)
+        run: |
+          if [ -f package.json ] && grep -q '"build"' package.json; then
+            bun run build
+          fi
+          if [ -f frontend/package.json ] && grep -q '"build"' frontend/package.json; then
+            (cd frontend && bun run build)
           fi
 
       - name: Verify client bundle budget (<= 512KB per JS chunk)
@@ -185,7 +202,11 @@ jobs:
           if [ -f package.json ]; then bun audit --audit-level=high; fi
           if [ -f frontend/package.json ]; then (cd frontend && bun audit --audit-level=high); fi
           if [ -f go.mod ]; then
-            golangci-lint run || go vet ./...
+            if command -v golangci-lint >/dev/null 2>&1; then
+              golangci-lint run
+            else
+              go vet ./...
+            fi
             go test -race ./...
             go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
           fi
@@ -208,6 +229,21 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Emit high-risk layer review summary (SA_AUDITOR reminder)
+        if: github.event_name == 'pull_request'
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}..HEAD)
+          RISK=$(printf '%s\n' "$CHANGED" | grep -E '(^|/)(shared/auth/|migrations/|payments/|checkout/|subscriptions/|webhooks/|\.harness/|AGENTS\.md$|\.github/workflows/)' || true)
+          if [ -n "$RISK" ]; then
+            {
+              echo "### High-Risk Layers Touched (Semantic Review Recommended)"
+              echo "Run \`SA_AUDITOR\` on the PR diff and verify ownership/IDOR, RLS, and rollback semantics:"
+              echo '```text'
+              printf '%s\n' "$RISK" | head -n 25
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Write structured CI diagnostics summary
         if: always()

@@ -53,20 +53,8 @@ jobs:
       - name: Verify bundled template integrity, AST rules & OSS licenses
         run: bun bin/cli.ts check template --arch --strict --licenses
 
-      - name: Enforce CLI file LOC ceiling (<= 500 LOC)
-        run: |
-          bun -e '
-          const files = ["bin/cli.ts", ...(await Array.fromAsync(new Bun.Glob("bin/lib/*.ts").scan()))].sort();
-          const violations = [];
-          for (const f of files) {
-            const loc = (await Bun.file(f).text()).replace(/\r\n/g, "\n").split("\n").length;
-            if (loc > 500) violations.push(`${f}: ${loc} LOC (max 500)`);
-          }
-          if (violations.length > 0) {
-            console.error(violations.join("\n"));
-            process.exit(1);
-          }
-          '
+      - name: Enforce root governance (LOC <= 500, SHA-40 Actions, ASCII-only comments)
+        run: bun run check:governance
 
       - name: Generate CycloneDX SBOM
         run: bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
