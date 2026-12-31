@@ -33,7 +33,7 @@ describe("ISO Remediation Phase 2 — CI consolidation & structural hardening", 
     expect(rootCi).toContain("Verify Conventional Commits on PR");
     expect(rootCi).toContain("osv-scanner-action@");
     expect(rootCi).toContain("semgrep-action@");
-    expect(rootCi).toContain("Enforce CLI file LOC ceiling");
+    expect(rootCi).toContain("Enforce root governance");
 
     const relCi = await Bun.file(join(ROOT, ".github/workflows/release.yml")).text();
     expect(relCi).toContain("osv-scanner-action@");

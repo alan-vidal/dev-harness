@@ -237,10 +237,10 @@ describe("ISO Remediation Phase 1 — Critical blockers & quick wins", () => {
 
     const arch = await checkArchitectureBoundaries(dir);
     const out = arch.issues.join("\n");
-    expect(out).toContain("modules/orders/infrastructure/repository.ts: wildcard 'SELECT *'");
-    expect(out).toContain("internal/modules/orders/infrastructure/repo.go: wildcard 'SELECT *'");
+    expect(out).toContain("modules/orders/infrastructure/repository.ts:1: wildcard 'SELECT *'");
+    expect(out).toContain("internal/modules/orders/infrastructure/repo.go:2: wildcard 'SELECT *'");
     expect(out).toContain(
-      "internal/modules/orders/infrastructure/queries.sql: wildcard 'SELECT *'",
+      "internal/modules/orders/infrastructure/queries.sql:1: wildcard 'SELECT *'",
     );
   });
 });
