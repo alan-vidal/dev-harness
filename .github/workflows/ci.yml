@@ -57,13 +57,14 @@ jobs:
         run: bun run check:governance
 
       - name: Generate CycloneDX SBOM
-        run: bun bin/cli.ts sbom --out /tmp/dev-harness.sbom.cdx.json
+        run: bun bin/cli.ts sbom --out .agents/sbom.cdx.json
 
       - name: Scan SBOM for known vulnerabilities (OSV-Scanner SCA)
         uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
           scan-args: |-
-            --sbom=/tmp/dev-harness.sbom.cdx.json
+            -L
+            .agents/sbom.cdx.json
 
       - name: Run blocking SAST taint analysis (Semgrep)
         uses: semgrep/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
