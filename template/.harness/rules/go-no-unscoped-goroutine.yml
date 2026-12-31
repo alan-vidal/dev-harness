@@ -2,6 +2,7 @@ id: go-no-unscoped-goroutine
 language: go
 severity: error
 message: "Unscoped goroutine without context.Context risks goroutine leaks on shutdown. Propagate ctx/context.Context and respect Done()."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L118. Example: go func(ctx context.Context) { ... }(runCtx)"
 files:
   - "internal/modules/**/*.go"
   - "internal/workers/**/*.go"

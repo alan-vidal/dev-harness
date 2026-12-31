@@ -2,6 +2,7 @@ id: no-cache-keys-wildcard
 language: typescript
 severity: error
 message: "Never call KEYS * or .keys('*') on Valkey/Redis (blocks the event loop). Use namespace versioning or SCAN."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L115. Use versioned namespace keys: v1:t:<tenantId>:m:<mod>:<id>."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -17,6 +18,7 @@ id: no-cache-set-without-ttl
 language: typescript
 severity: error
 message: "Cache .set(key, value) without explicit TTL/options is forbidden. Pass { ttlSeconds } or EX/PX expiry."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L115. Pass explicit TTL with jitter: cache.set(key, val, ttlSeconds)."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -33,6 +35,7 @@ id: go-no-cache-keys-wildcard
 language: go
 severity: error
 message: "Never call wildcard Keys('*', ...) on Valkey/Redis in Go (blocks event loop). Use namespace versioning or SCAN."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L115. Avoid KEYS *; track versions in key namespace."
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"

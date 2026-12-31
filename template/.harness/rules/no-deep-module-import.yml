@@ -2,6 +2,7 @@ id: no-deep-module-import
 language: typescript
 severity: error
 message: "Forbidden deep import into module internals. Import only from modules/<domain>/index.ts or modules/<domain>/client.ts."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L64. Import from $modules/<domain> (server) or $modules/<domain>/client (UI)."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"

@@ -2,6 +2,7 @@ id: no-layout-thrash-animation
 language: css
 severity: error
 message: "Avoid animating layout properties (top/left/width/height) or 'transition: all'. Animate GPU-composited transform and opacity only."
+note: "Ref: DESIGN.md#L108. Animate GPU-composited transform and opacity only."
 files:
   - "src/**/*.css"
   - "modules/**/*.css"
@@ -14,6 +15,7 @@ id: no-layout-thrash-animation-svelte
 language: html
 severity: error
 message: "Avoid animating layout properties (top/left/width/height) or 'transition: all' inside Svelte/Astro <style>. Animate transform and opacity only."
+note: "Ref: DESIGN.md#L108. Use transform/opacity and respect prefers-reduced-motion."
 files:
   - "src/**/*.svelte"
   - "modules/**/*.svelte"

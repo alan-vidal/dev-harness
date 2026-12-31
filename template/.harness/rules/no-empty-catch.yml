@@ -2,6 +2,7 @@ id: no-empty-catch
 language: typescript
 severity: error
 message: "Empty catch block detected. Log with structured logger or rethrow a typed error from shared/errors/."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L39. Log via shared/logger/ or rethrow a typed AppError."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -20,6 +21,7 @@ id: no-response-stack-leak
 language: typescript
 severity: error
 message: "Never leak error stack traces in HTTP JSON responses. Log internally via shared/logger/ and return a generic AppError code."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L39. Return sanitized AppError code/message; log stacks server-side."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -40,6 +42,7 @@ id: no-raw-error-in-domain
 language: typescript
 severity: error
 message: "Domain layer must throw typed DomainError/AppError from shared/errors/, not raw Error."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L103. Throw DomainError/ValidationError from shared/errors/app-error.ts."
 files:
   - "modules/*/domain/**/*.ts"
 ignores:

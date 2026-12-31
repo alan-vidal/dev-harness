@@ -2,11 +2,13 @@ id: no-command-injection
 language: typescript
 severity: error
 message: "Potential command injection: avoid invoking sh -c/bash -c or template-interpolated commands via Bun.spawn or child_process.exec. Pass fixed binary and explicit argv array."
+note: "Ref: .harness/contracts/STACK.md#L46. Example: Bun.spawn([\"git\", \"status\", \"--short\"])"
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
   - "shared/**/*.ts"
   - "frontend/src/**/*.ts"
+  - "scripts/**/*.ts"
 ignores:
   - "**/*.test.ts"
   - "**/*.spec.ts"

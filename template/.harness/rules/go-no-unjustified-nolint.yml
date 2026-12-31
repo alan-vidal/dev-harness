@@ -2,6 +2,7 @@ id: go-no-unjustified-nolint
 language: go
 severity: error
 message: "Avoid bare or unjustified //nolint directives. Specify the linter and a concrete reason: //nolint:<linter> // <reason>."
+note: "Ref: .harness/contracts/STACK.md#L44. Example: //nolint:errcheck // best-effort metrics flush on shutdown"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"

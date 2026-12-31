@@ -2,6 +2,7 @@ id: no-fetch-without-signal
 language: typescript
 severity: error
 message: "Outbound fetch() without AbortSignal/timeout detected. Pass { signal: AbortSignal.timeout(ms) } to prevent hung requests."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L118. Example: fetch(url, { signal: AbortSignal.timeout(5000) })"
 files:
   - "src/**/*.ts"
   - "frontend/src/**/*.ts"
@@ -21,6 +22,7 @@ id: no-unbounded-ai-call
 language: typescript
 severity: error
 message: "LLM calls inside Layer 10 must specify maxTokens/maxOutputTokens/max_tokens to cap runaway API costs."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L118. Set maxOutputTokens/maxTokens on every LLM request."
 files:
   - "modules/ai/**/*.ts"
   - "shared/ai/**/*.ts"
@@ -38,6 +40,7 @@ id: no-websocket-without-close
 language: typescript
 severity: error
 message: "WebSocket instantiation without explicit .close() teardown risks socket leaks."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L118. Close sockets in cleanup/abort handler: ws.close()."
 files:
   - "src/**/*.ts"
   - "frontend/src/**/*.ts"

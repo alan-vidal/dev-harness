@@ -2,6 +2,7 @@ id: no-hardcoded-role-check
 language: typescript
 severity: error
 message: "Hardcoded role name check detected. Use requirePermission(actor, '<mod>:<action>') or hasPermission()."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L97. Example: requirePermission(actor, \"billing:refund\")"
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"

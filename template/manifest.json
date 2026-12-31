@@ -42,6 +42,8 @@
     ".harness/rules/no-global-process-escape.yml",
     ".harness/rules/no-ai-sdk-outside-layer10.yml",
     ".harness/rules/no-command-injection.yml",
+    ".harness/rules/no-skipped-tests.yml",
+    ".harness/rules/no-unstrict-zod-input.yml",
     ".harness/rules/go-no-fmt-print.yml",
     ".harness/rules/go-no-default-http-client.yml",
     ".harness/rules/go-no-naked-listen-and-serve.yml",
@@ -74,7 +76,8 @@
     ".harness/rules/no-fetch-without-signal.yml",
     ".harness/rules/no-dynamic-code-exec.yml",
     ".harness/rules/no-global-process-escape.yml",
-    ".harness/rules/no-command-injection.yml"
+    ".harness/rules/no-command-injection.yml",
+    ".harness/rules/no-skipped-tests.yml"
   ],
   "project": [
     ".gitignore",

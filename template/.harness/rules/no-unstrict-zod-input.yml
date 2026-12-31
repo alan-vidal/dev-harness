@@ -1,0 +1,17 @@
+id: no-unstrict-zod-input
+language: typescript
+severity: error
+message: "Input Zod schema uses z.object() without .strict() (mass-assignment risk). Use z.strictObject({...}) or append .strict()."
+note: "Ref: .harness/contracts/STACK.md#L46 and .harness/contracts/ARCHITECTURE.md#L99. Example: export const createOrderInputSchema = z.strictObject({ sku: z.string().trim().min(1) });"
+files:
+  - "modules/*/contracts/**/*.ts"
+  - "modules/*/schema.ts"
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+rule:
+  kind: lexical_declaration
+  all:
+    - regex: "const\\s+(?:create|update|[A-Za-z0-9_]*(?:Input|Payload|Body))Schema\\s*=\\s*z\\.object\\s*\\("
+    - not:
+        regex: "\\.strict\\s*\\("

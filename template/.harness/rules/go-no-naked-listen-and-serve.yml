@@ -2,6 +2,7 @@ id: go-no-naked-listen-and-serve
 language: go
 severity: error
 message: "Avoid naked http.ListenAndServe without timeouts or graceful shutdown. Use &http.Server{ReadHeaderTimeout: ...} with signal.NotifyContext."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L118. Example: srv := &http.Server{ReadHeaderTimeout: 5 * time.Second}"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"

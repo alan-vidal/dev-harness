@@ -2,6 +2,7 @@ id: no-svelte-server-barrel
 language: typescript
 severity: error
 message: "Client/UI TypeScript must import runtime values from $modules/<domain>/client, never from the server barrel $modules/<domain>."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L64. Import from $modules/<domain>/client in client/UI code."
 files:
   - "modules/**/client.ts"
   - "modules/**/ui/**/*.ts"
@@ -16,6 +17,7 @@ id: no-svelte-server-barrel-markup
 language: html
 severity: error
 message: "Svelte UI files must import runtime values from $modules/<domain>/client, never from the server barrel $modules/<domain>."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L64. Import from $modules/<domain>/client inside .svelte files."
 files:
   - "src/**/*.svelte"
   - "modules/**/*.svelte"

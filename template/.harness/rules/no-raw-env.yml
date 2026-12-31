@@ -2,6 +2,7 @@ id: no-raw-process-env
 language: typescript
 severity: error
 message: "Do not read process.env or Bun.env directly outside shared/config/env.ts. Use validated Zod env config."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L42. Import validated env from shared/config/env.ts."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -20,6 +21,7 @@ id: no-import-meta-env-secret
 language: typescript
 severity: error
 message: "Do not read sensitive secrets from import.meta.env outside shared/config/env.ts."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L42. Keep secrets server-side in shared/config/env.ts."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -37,6 +39,7 @@ id: no-bracket-process-env
 language: typescript
 severity: error
 message: "Do not access process.env[...] or Bun.env[...] dynamically outside shared/config/env.ts."
+note: "Ref: .harness/contracts/ARCHITECTURE.md#L42. Use explicit Zod-validated fields in shared/config/env.ts."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
@@ -54,6 +57,7 @@ id: no-public-env-secret-name
 language: typescript
 severity: error
 message: "Never expose secrets via PUBLIC_* or VITE_* client environment variables."
+note: "Ref: .harness/contracts/STACK.md#L46. Never prefix secrets with PUBLIC_ or VITE_."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"

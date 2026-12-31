@@ -2,6 +2,7 @@ id: no-unticketed-todo
 language: typescript
 severity: error
 message: "Unticketed TODO/FIXME detected. Link an issue ID, e.g. TODO(#123): or FIXME(PROJ-42):."
+note: "Ref: .harness/contracts/STACK.md#L44. Example: // TODO(#123): remove after migration completes"
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"

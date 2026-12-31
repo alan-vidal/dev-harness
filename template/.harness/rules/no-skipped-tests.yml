@@ -1,0 +1,22 @@
+id: no-skipped-tests
+language: typescript
+severity: error
+message: "Forbidden .skip() or .only() in test suites (silences failing tests or skips suite coverage). Fix the test or use conditional test.skipIf(envFlag)."
+note: "Ref: .harness/prompts/SA_QA.md (Anti-False-Positive Protocol). Example: test.skipIf(!process.env.DATABASE_URL)('...', ...)."
+files:
+  - "tests/**/*.{ts,js}"
+  - "modules/*/tests/**/*.{ts,js}"
+rule:
+  kind: call_expression
+  regex: "^(?:test|it|describe)\\.(?:skip|only)\\s*\\("
+---
+id: no-playwright-wait-for-timeout
+language: typescript
+severity: error
+message: "Forbidden page.waitForTimeout() in E2E tests (causes flaky non-deterministic tests). Await explicit Playwright web-first assertions instead."
+note: "Ref: .harness/prompts/SA_QA.md. Example: await expect(page.getByRole('dialog')).toBeVisible();"
+files:
+  - "tests/**/*.{ts,js}"
+  - "modules/*/tests/**/*.{ts,js}"
+rule:
+  pattern: page.waitForTimeout($$$ARGS)

@@ -1,28 +1,45 @@
-id: no-unjustified-suppression
+id: no-ts-ignore-everywhere
 language: typescript
 severity: error
-message: "Avoid @ts-ignore/@ts-nocheck or unjustified biome-ignore/oxlint-disable/eslint-disable. Fix the root cause or include a concrete reason."
+message: "Forbidden @ts-ignore or @ts-nocheck directive (including in tests). Fix the type error or use @ts-expect-error: <12+ char reason>."
+note: "Ref: .harness/contracts/STACK.md#L44. Never silence the TypeScript compiler blindly."
 files:
   - "src/**/*.ts"
   - "modules/**/*.ts"
   - "shared/**/*.ts"
   - "frontend/src/**/*.ts"
+  - "scripts/**/*.ts"
+  - "tests/**/*.{ts,js}"
+rule:
+  kind: comment
+  regex: "@ts-ignore\\b|@ts-nocheck\\b"
+---
+id: no-unjustified-suppression
+language: typescript
+severity: error
+message: "Avoid unjustified @ts-expect-error, biome-ignore, oxlint-disable, or eslint-disable. Provide a concrete reason (>= 12 chars)."
+note: "Ref: .harness/contracts/STACK.md#L44. Example: // biome-ignore lint/rule: external SDK lacks typed field"
+files:
+  - "src/**/*.ts"
+  - "modules/**/*.ts"
+  - "shared/**/*.ts"
+  - "frontend/src/**/*.ts"
+  - "scripts/**/*.ts"
 ignores:
   - "**/*.test.ts"
   - "**/*.spec.ts"
 rule:
   kind: comment
   any:
-    - regex: "@ts-ignore\\b|@ts-nocheck\\b"
     - all:
         - regex: "@ts-expect-error\\b"
         - not:
-            regex: "@ts-expect-error\\s*:\\s*\\S+"
+            regex: "@ts-expect-error\\s*:\\s*.{12,}"
     - all:
         - regex: "biome-ignore\\s+"
         - not:
-            regex: "biome-ignore\\s+[^:\\n]+:\\s*\\S+"
+            regex: "biome-ignore\\s+[^:\\n]+:\\s*.{12,}"
     - all:
         - regex: "(?:oxlint|eslint)-disable(?:-next-line|-line)?\\b"
         - not:
-            regex: "(?:oxlint|eslint)-disable(?:-next-line|-line)?\\s+[^:\\n]+(?:--|:)\\s*\\S+"
+            regex: "(?:oxlint|eslint)-disable(?:-next-line|-line)?\\s+[^:\\n]+(?:--|:)\\s*.{12,}"

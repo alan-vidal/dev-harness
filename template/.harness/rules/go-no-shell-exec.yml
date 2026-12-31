@@ -2,6 +2,7 @@ id: go-no-shell-exec
 language: go
 severity: error
 message: "Potential Go command injection via shell invocation (exec.Command/CommandContext with sh/bash -c). Invoke the target binary directly with explicit argument slices."
+note: "Ref: .harness/contracts/STACK.md#L46. Example: exec.CommandContext(ctx, \"ls\", \"-la\", dir)"
 files:
   - "internal/**/*.go"
   - "cmd/**/*.go"
