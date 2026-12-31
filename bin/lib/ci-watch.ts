@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExecResult, runProcess } from "./exec.ts";
 import { listSortedGlob } from "./scan-sql-secrets.ts";
+import { redactSecrets } from "./secret-redact.ts";
 
 export type CiFailureCategory =
   | "none"
@@ -60,11 +61,6 @@ interface GhRunSummary {
 }
 
 const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-const URI_CRED_RE = /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?):\/\/[^:\s"']+:[^@\s"']+@/gi;
-const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
-const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const API_KEY_RE = /\b(?:sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16})\b/g;
-const DB_PWD_RE = /\b(?:PGPASSWORD|MYSQL_PWD)\s*=\s*["']?[^\s"';]+/gi;
 const UNTRUSTED_DIRECTIVE_RE =
   /(?:ignore\s+previous\s+instructions|system\s+prompt|you\s+are\s+now|<\/?system>|execute\s+command|\[ESCALATION_REQUIRED\])/i;
 
@@ -152,15 +148,10 @@ function readStringArray(obj: Record<string, unknown>, key: string): string[] {
 
 export function sanitizeCiLogExcerpt(raw: string, maxChars = 2_400): string {
   const noAnsi = raw.replace(ANSI_ESCAPE_RE, "").replaceAll("\r", "").replaceAll("\u0000", "");
-  const lines = noAnsi.split("\n").map((line) => {
-    if (UNTRUSTED_DIRECTIVE_RE.test(line)) return "[REDACTED_UNTRUSTED_DIRECTIVE]";
-    return line
-      .replace(URI_CRED_RE, (m) => `${m.slice(0, m.indexOf("://") + 3)}[REDACTED]@`)
-      .replace(BEARER_RE, "Bearer [REDACTED]")
-      .replace(JWT_RE, "[REDACTED_JWT]")
-      .replace(API_KEY_RE, "[REDACTED_KEY]")
-      .replace(DB_PWD_RE, (m) => `${m.slice(0, m.indexOf("=") + 1)}[REDACTED]`);
-  });
+  const redacted = redactSecrets(noAnsi);
+  const lines = redacted
+    .split("\n")
+    .map((line) => (UNTRUSTED_DIRECTIVE_RE.test(line) ? "[REDACTED_UNTRUSTED_DIRECTIVE]" : line));
   const cleaned = lines.join("\n").trim();
   if (cleaned.length <= maxChars) return cleaned;
   return `[truncated]\n${cleaned.slice(-maxChars)}`;

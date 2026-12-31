@@ -121,8 +121,13 @@ export async function checkArchitectureBoundaries(
     changedFiles: options.changedFiles,
   });
   securityIssues.push(...(await checkPackageScriptsSafety(targetRoot)));
-  issues.push(...securityIssues);
-  issues.push(...detectModuleCycles(graph));
+  const cycles = detectModuleCycles(graph);
+  const domainBoundaryViolations = issues.filter((i) =>
+    /(?:Go )?domain layer must not import/i.test(i),
+  );
+  // Prevent net-zero swaps in debt-budget.json from hiding new cycles or domain leaks.
+  securityIssues.push(...cycles, ...domainBoundaryViolations);
+  issues.push(...securityIssues.filter((i) => !domainBoundaryViolations.includes(i)));
   for (const [mod, deps] of [...graph.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (deps.size >= 6) {
       warnings.push(

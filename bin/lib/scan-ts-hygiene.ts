@@ -8,6 +8,7 @@ import {
   SERVICE_MAX_LOC,
   SVELTE_MAX_LOC,
 } from "./manifest.ts";
+import { checkEndpointAuthzAndInputImpl } from "./scan-ts-authz.ts";
 
 export interface TsFileContext {
   relPath: string;
@@ -272,8 +273,9 @@ function checkCrossSchemaSqlAccess(
     const targetTable = match[2]?.toLowerCase();
     if (!targetSchema || !targetTable || targetSchema === ownerModule.toLowerCase()) continue;
     if (targetSchema === "core" && targetTable === "audit_logs") continue;
+    const lineTag = match.index !== undefined ? `:${lineAtOffset(content, match.index)}` : "";
     issues.push(
-      `${relPath}: forbidden cross-module SQL access to 'schema_${targetSchema}.${targetTable}' from module '${ownerModule}' (use module facade or approved read-only view)`,
+      `${relPath}${lineTag}: forbidden cross-module SQL access to 'schema_${targetSchema}.${targetTable}' from module '${ownerModule}' (use module facade or approved read-only view)`,
     );
   }
 }
@@ -282,8 +284,9 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
   const { relPath, content, ownerModule, multitenancy, issues } = ctx;
   const isRepo =
     ownerModule !== null &&
-    (relPath.startsWith(`modules/${ownerModule}/infrastructure/repository`) ||
+    (relPath.startsWith(`modules/${ownerModule}/infrastructure/repo`) ||
       relPath === `modules/${ownerModule}/repository.ts` ||
+      relPath === `modules/${ownerModule}/repo.ts` ||
       relPath === `modules/${ownerModule}/service.ts`);
   if (!isRepo) return;
 
@@ -312,18 +315,22 @@ export function checkRepositoryHygiene(ctx: TsFileContext): void {
       `${relPath}: multi-tenant repository query missing tenant_id/tenantId isolation predicate`,
     );
   }
-  const hasRawSelect = /\bSELECT\b[\s\S]{0,200}\bFROM\b/i.test(content);
+  const hasRawSelect = /\bSELECT\b[\s\S]{0,200}\bFROM\b/i.exec(content);
   const hasBound = /\b(?:LIMIT|COUNT\s*\(|WHERE\s+[\w.]*id\s*=)\b/i.test(content);
   if (hasRawSelect && !hasBound) {
-    issues.push(`${relPath}: unbounded SQL SELECT without LIMIT or primary-key WHERE predicate`);
+    const lineTag = `:${lineAtOffset(content, hasRawSelect.index)}`;
+    issues.push(
+      `${relPath}${lineTag}: unbounded SQL SELECT without LIMIT or primary-key WHERE predicate`,
+    );
   }
-  const hasDrizzleSelect = /\.select\s*\([\s\S]{0,200}\.from\s*\(/.test(content);
+  const hasDrizzleSelect = /\.select\s*\([\s\S]{0,200}\.from\s*\(/.exec(content);
   const hasDrizzleBound = /\.limit\s*\(|\bcount\s*\(|\.where\s*\(\s*eq\s*\([^)]*\.id\b/i.test(
     content,
   );
   if (hasDrizzleSelect && !hasDrizzleBound) {
+    const lineTag = `:${lineAtOffset(content, hasDrizzleSelect.index)}`;
     issues.push(
-      `${relPath}: unbounded Drizzle .select().from() query without .limit(), count(), or primary-key WHERE`,
+      `${relPath}${lineTag}: unbounded Drizzle .select().from() query without .limit(), count(), or primary-key WHERE`,
     );
   }
 }
@@ -344,89 +351,34 @@ export function checkWebhookSecurity(ctx: TsFileContext): void {
 }
 
 function stripTsComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\r\n]*/g, "");
-}
-
-function checkPerMethodEndpointAuthz(
-  relPath: string,
-  rawContent: string,
-  stripped: string,
-  issues: string[],
-): boolean {
-  const handlerRe = /\bexport\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|PATCH|DELETE)\b/g;
-  const matches = [...stripped.matchAll(handlerRe)];
-  if (matches.length <= 1) return false;
-  const authCallRe = /\b(?:requirePermission|guarded|verifySession|requireAuth)\s*\(/;
-  for (let i = 0; i < matches.length; i += 1) {
-    const curr = matches[i];
-    if (!curr || curr.index === undefined) continue;
-    const end = matches[i + 1]?.index ?? stripped.length;
-    const body = stripped.slice(curr.index, end);
-    const method = curr[1] ?? "HANDLER";
-    if (authCallRe.test(body)) continue;
-    const rawPos = rawContent.search(
-      new RegExp(`export\\s+(?:async\\s+)?(?:function|const)\\s+${method}\\b`),
-    );
-    const lineTag = rawPos >= 0 ? `:${lineAtOffset(rawContent, rawPos)}` : "";
-    issues.push(
-      `${relPath}${lineTag}: HTTP handler '${method}' missing authorization call (requirePermission/guarded/verifySession) or '// @public-route: <reason>'`,
-    );
-  }
-  return true;
+  // Preserve newline counts so lineAtOffset matches original source line numbers.
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/\/\/[^\r\n]*/g, "");
 }
 
 export function checkEndpointAuthzAndInput(ctx: TsFileContext): void {
-  const { relPath, content, issues } = ctx;
-  const isServerEndpoint = /^(?:frontend\/)?src\/routes\/.+\/\+server\.ts$/.test(relPath);
-  const isPageAction =
-    /^(?:frontend\/)?src\/routes\/.+\/\+page\.server\.ts$/.test(relPath) &&
-    /\bexport\s+const\s+actions\b/.test(content);
-  if (!isServerEndpoint && !isPageAction) return;
-  if (/\/(?:healthz|api\/webhooks)\//.test(relPath)) return;
-
-  const isPublic = /\/\/\s*@public-route\s*:\s*\S+/.test(content);
-  const stripped = stripTsComments(content);
-  if (!isPublic) {
-    const checkedMulti =
-      isServerEndpoint && checkPerMethodEndpointAuthz(relPath, content, stripped, issues);
-    if (
-      !checkedMulti &&
-      !/\b(?:requirePermission|guarded|verifySession|requireAuth)\s*\(/.test(stripped)
-    ) {
-      issues.push(
-        `${relPath}: endpoint/action missing authorization call (requirePermission/guarded/verifySession) or '// @public-route: <reason>'`,
-      );
-    }
-  }
-  if (
-    /\brequest\.(?:json|formData)\s*\(/.test(stripped) &&
-    !/\.(?:safeParse|parse)\s*\(|\bparseStrictObject\s*\(|\bparseStrict\s*\(/.test(stripped)
-  ) {
-    const rawIdx = content.search(/\brequest\.(?:json|formData)\s*\(/);
-    const lineTag = rawIdx >= 0 ? `:${lineAtOffset(content, rawIdx)}` : "";
-    issues.push(
-      `${relPath}${lineTag}: request.json()/formData() parsed without strict runtime validator (.safeParse/.parse/parseStrictObject)`,
-    );
-  }
+  checkEndpointAuthzAndInputImpl(ctx.relPath, ctx.content, ctx.issues);
 }
 
 export function checkStrictSchemaValidation(ctx: TsFileContext): void {
   const { relPath, content, issues } = ctx;
-  if (!/^modules\/[^/]+\/contracts\/schemas\.ts$/.test(relPath)) return;
+  if (!/^modules\/[^/]+\/(?:contracts\/.+\.ts|schema\.ts)$/.test(relPath)) return;
+  const rawLines = content.replace(/\r\n/g, "\n").split("\n");
   const stripped = stripTsComments(content);
-  const inputSchemaRe =
-    /export\s+const\s+(?:create|update|[a-zA-Z0-9_]*(?:Input|Payload|Body))Schema\s*=\s*z\.object\s*\(/g;
-  for (const match of stripped.matchAll(inputSchemaRe)) {
+  const zodObjectRe = /\b(?:export\s+)?const\s+([A-Za-z0-9_]+)\s*=\s*\(?z\.object\)?\s*\(/g;
+  for (const match of stripped.matchAll(zodObjectRe)) {
     const start = match.index ?? 0;
     const stmtEnd = stripped.indexOf(";", start);
     const window = stripped.slice(start, stmtEnd === -1 ? stripped.length : stmtEnd + 1);
-    if (!/\.strict\s*\(/.test(window)) {
-      const lineTag = `:${lineAtOffset(stripped, start)}`;
-      issues.push(
-        `${relPath}${lineTag}: input Zod schema uses z.object() without .strict() (use z.strictObject() to prevent mass assignment)`,
-      );
-      return;
-    }
+    if (/\.strict\s*\(/.test(window)) continue;
+    const lineNo = lineAtOffset(stripped, start);
+    const prevLine = rawLines[lineNo - 2] ?? "";
+    const currLine = rawLines[lineNo - 1] ?? "";
+    if (/@output-dto/.test(prevLine) || /@output-dto/.test(currLine)) continue;
+    issues.push(
+      `${relPath}:${lineNo}: input Zod schema uses z.object() without .strict() (use z.strictObject() or '// @output-dto')`,
+    );
   }
 }
 

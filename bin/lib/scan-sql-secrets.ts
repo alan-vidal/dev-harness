@@ -3,7 +3,14 @@ import type { DatabaseEngine } from "./frontmatter.ts";
 import { detectUnsafeSqlInText } from "./verify-diff.ts";
 
 const SECRET_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  { label: "OpenAI/API key", regex: /\bsk-[A-Za-z0-9]{20,}\b/ },
+  {
+    label: "OpenAI/API key",
+    regex: /\bsk-(?:ant-[A-Za-z0-9_-]{12,}|[A-Za-z0-9_-]{20,})\b/,
+  },
+  { label: "Google API key", regex: /\bAIza[0-9A-Za-z_-]{30,}\b/ },
+  { label: "Stripe live/webhook secret", regex: /\b(?:whsec|rk_live|sk_live)_[A-Za-z0-9]{16,}\b/ },
+  { label: "Slack token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
+  { label: "npm token", regex: /\bnpm_[A-Za-z0-9]{20,}\b/ },
   { label: "GitHub token", regex: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
   { label: "AWS access key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
   { label: "Postgres credential URI", regex: /\bpostgres(?:ql)?:\/\/[^:\s]+:[^@\s]+@[^\s]+/ },

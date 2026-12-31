@@ -18,7 +18,7 @@ export const TRUSTED_DEPENDENCY_ALLOWLIST: ReadonlySet<string> = new Set([
 ]);
 
 const FORBIDDEN_PROJECT_HOOKS = new Set(["preinstall", "install", "postinstall"]);
-const DANGEROUS_SCRIPT_RE =
+export const DANGEROUS_SCRIPT_RE =
   /(?:\b(?:curl|wget|powershell|pwsh|iwr|invoke-webrequest|nc|ncat|base64|child_process)\b|\b(?:bun|node|deno|python3?)\s+-[ec]\b|\b(?:sh|bash|zsh)\s+-c\b|\|\s*(?:sh|bash|zsh)\b|\b(?:eval|fetch)\s*\()/i;
 const DISALLOWED_LICENSE_RE =
   /\b(?:A?GPL(?:-[0-9.]+)?|SSPL(?:-[0-9.]+)?|BSL(?:-[0-9.]+)?|BUSL(?:-[0-9.]+)?|RSAL(?:v[0-9.]+)?)\b/i;
@@ -52,7 +52,8 @@ function auditPackageScripts(
 
 export function detectNewDependenciesInDiff(addedBody: string): string[] {
   const found: string[] = [];
-  const pkgDepsRe = /"(@?[a-z0-9][a-z0-9._/-]*)"\s*:\s*"[\^~>=<*0-9A-Za-z.+-]+"/g;
+  const pkgDepsRe =
+    /"(@?[a-z0-9][a-z0-9._/-]*)"\s*:\s*"(?:[\^~>=<*0-9A-Za-z.+-]+|(?:github|git\+https?|https?|npm|file|workspace):[^"]+)"/g;
   for (const match of addedBody.matchAll(pkgDepsRe)) {
     const name = match[1];
     if (!name) continue;

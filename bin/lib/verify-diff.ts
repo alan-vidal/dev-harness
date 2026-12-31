@@ -2,7 +2,11 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "./exec.ts";
 import { type DatabaseEngine, extractPromptWriteLists, readAgentStateMeta } from "./frontmatter.ts";
-import { detectNewDependenciesInDiff, TRUSTED_DEPENDENCY_ALLOWLIST } from "./supply-chain.ts";
+import {
+  DANGEROUS_SCRIPT_RE,
+  detectNewDependenciesInDiff,
+  TRUSTED_DEPENDENCY_ALLOWLIST,
+} from "./supply-chain.ts";
 import {
   type AddedDiffLine,
   type CategorizedViolation,
@@ -157,8 +161,65 @@ function findUnlistedTrustedDepsInDiff(addedBody: string): string[] {
 
 function formatDiffLocation(addedLines: readonly AddedDiffLine[], snippet?: string): string {
   if (!snippet) return "";
-  const hit = addedLines.find((l) => l.file && l.text.includes(snippet));
-  return hit ? `${hit.file}:+${hit.line}: ` : "";
+  const exact = addedLines.find((l) => l.file && l.text.includes(snippet));
+  if (exact) return `${exact.file}:+${exact.line}: `;
+  const firstToken = snippet.trim().split(/\s+/)[0];
+  if (!firstToken) return "";
+  const fallback = addedLines.find(
+    (l) => l.file && l.text.toUpperCase().includes(firstToken.toUpperCase()),
+  );
+  return fallback ? `${fallback.file}:+${fallback.line}: ` : "";
+}
+
+const LIFECYCLE_HOOK_KEY_RE =
+  /"(preinstall|install|postinstall|prepare|prepack|prepublishOnly)"\s*:/;
+
+function collectPackageJsonDiffViolations(
+  addedLines: readonly AddedDiffLine[],
+  addedBody: string,
+  violations: CategorizedViolation[],
+): void {
+  const hookLine = addedLines.find(
+    (l) =>
+      (l.file === "package.json" || l.file.endsWith("/package.json")) &&
+      LIFECYCLE_HOOK_KEY_RE.test(l.text),
+  );
+  const hookMatch = (hookLine?.text ?? addedBody).match(LIFECYCLE_HOOK_KEY_RE);
+  if (hookMatch?.[1]) {
+    const loc = hookLine ? `${hookLine.file}:+${hookLine.line}` : "package.json";
+    violations.push({
+      category: "hooks",
+      message: `${loc}: lifecycle install/publish hook '${hookMatch[1]}' added without --approved-escalation hooks:<TICKET-ID>`,
+    });
+  }
+  for (const line of addedLines) {
+    if (
+      (line.file === "package.json" || line.file.endsWith("/package.json")) &&
+      DANGEROUS_SCRIPT_RE.test(line.text)
+    ) {
+      violations.push({
+        category: "hooks",
+        message: `${line.file}:+${line.line}: dangerous shell/network command in package.json script without --approved-escalation hooks:<TICKET-ID>`,
+      });
+    }
+  }
+  for (const pkg of findUnlistedTrustedDepsInDiff(addedBody)) {
+    violations.push({
+      category: "hooks",
+      message: `package.json: unlisted trustedDependencies '${pkg}' added without --approved-escalation hooks:<TICKET-ID>`,
+    });
+  }
+  if (
+    /"(?:dependencies|devDependencies)"\s*:/.test(addedBody) ||
+    !/trustedDependencies/.test(addedBody)
+  ) {
+    for (const dep of detectNewDependenciesInDiff(addedBody)) {
+      violations.push({
+        category: "deps",
+        message: `${formatDiffLocation(addedLines, dep)}package.json: new dependency '${dep}' added without --approved-escalation deps:<TICKET-ID>`,
+      });
+    }
+  }
 }
 
 function collectAddedDiffViolations(
@@ -194,30 +255,8 @@ function collectAddedDiffViolations(
       });
     }
   }
-  if (!changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"))) return;
-  if (/"(?:preinstall|install|postinstall)"\s*:/.test(addedBody)) {
-    violations.push({
-      category: "hooks",
-      message:
-        "package.json: lifecycle install hook added without --approved-escalation hooks:<TICKET-ID>",
-    });
-  }
-  for (const pkg of findUnlistedTrustedDepsInDiff(addedBody)) {
-    violations.push({
-      category: "hooks",
-      message: `package.json: unlisted trustedDependencies '${pkg}' added without --approved-escalation hooks:<TICKET-ID>`,
-    });
-  }
-  if (
-    /"(?:dependencies|devDependencies)"\s*:/.test(addedBody) ||
-    !/trustedDependencies/.test(addedBody)
-  ) {
-    for (const dep of detectNewDependenciesInDiff(addedBody)) {
-      violations.push({
-        category: "deps",
-        message: `${formatDiffLocation(addedLines, dep)}package.json: new dependency '${dep}' added without --approved-escalation deps:<TICKET-ID>`,
-      });
-    }
+  if (changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"))) {
+    collectPackageJsonDiffViolations(addedLines, addedBody, violations);
   }
 }
 
@@ -290,13 +329,13 @@ async function collectDiffViolations(params: {
   const { changedFiles, diffText, databaseEngine, options } = params;
   const rawViolations: CategorizedViolation[] = [];
   let scopeMessages: string[] = [];
+  await collectControlPlaneViolations(
+    params.targetRoot,
+    changedFiles,
+    options.baseRef,
+    rawViolations,
+  );
   if (options.prGate) {
-    await collectControlPlaneViolations(
-      params.targetRoot,
-      changedFiles,
-      options.baseRef,
-      rawViolations,
-    );
     for (const file of changedFiles) {
       if (SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file))) {
         rawViolations.push({
