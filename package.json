@@ -11,7 +11,12 @@
     "lint": "biome check .",
     "typecheck": "tsc --noEmit",
     "knip": "knip --no-progress",
-    "check:template": "bun bin/cli.ts check template --arch --strict"
+    "check:loc": "bun -e 'const files = [\"bin/cli.ts\", ...(await Array.fromAsync(new Bun.Glob(\"bin/lib/*.ts\").scan()))].sort(); const v = []; for (const f of files) { const loc = (await Bun.file(f).text()).replace(/\\r\\n/g, \"\\n\").split(\"\\n\").length; if (loc > 500) v.push(f + \": \" + loc + \" LOC (max 500)\"); } if (v.length) { console.error(v.join(\"\\n\")); process.exit(1); }'",
+    "check:governance": "bun scripts/check-root-governance.ts",
+    "check:template": "bun bin/cli.ts check template --arch --strict",
+    "harness:check:fast": "bun run lint && bun run typecheck && bun run check:template",
+    "harness:check": "bun run lint && bun run typecheck && bun run knip && bun run check:governance && bun test --coverage && bun bin/cli.ts check template --arch --strict --licenses",
+    "hooks:install": "bunx lefthook install"
   },
   "files": [
     "bin/",

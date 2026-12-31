@@ -7,14 +7,13 @@
 
 ## Local Verification Gate
 
-Run all deterministic checks before opening a Pull Request:
+Use the single unified command before opening a Pull Request:
 
 ```bash
 bun install --frozen-lockfile
-bun run lint
-bun run typecheck
-bun test --coverage
-bun bin/cli.ts check template --arch --strict
+bun run hooks:install       # activates lefthook pre-commit & commit-msg hooks
+bun run harness:check:fast  # fast inner loop (lint + typecheck + template check)
+bun run harness:check       # full Definition of Done (lint, typecheck, knip, LOC, tests+coverage, template+licenses)
 gitleaks git --redact --exit-code 1
 ```
 

@@ -26,7 +26,7 @@ Classify by **highest-risk architectural layer touched** (never downgrade IAM, P
 
 | Lane | Trigger Criteria | Mandatory Context (Lazy-Loaded) | Execution |
 | :--- | :--- | :--- | :--- |
-| **`FAST_PATH`** | Single-layer bounded fix (UI copy/CSS, or isolated logic fix with **zero** schema, facade, IAM, or event changes). | `AGENT_STATE.md` + single affected contract + matching `.harness/memory/rules/<layer>.md`. | Surgical edit -> linter + typecheck + `dev-harness check --arch --changed` + affected test -> atomic commit gate. |
+| **`FAST_PATH`** | Single-layer bounded fix (UI copy/CSS, or isolated logic fix with **zero** schema, facade, IAM, or event changes). | `AGENT_STATE.md` + single affected contract + matching `.harness/memory/rules/<layer>.md`. | Surgical edit -> linter + typecheck + `check --arch --changed` + test -> local branch commit (HITL before push/PR). |
 | **`INCIDENT_PATH`** | **P0 production outage / active security hotfix** needing immediate mitigation & verified rollback. | `AGENT_STATE.md` + affected module + rollback plan (skip `SA1`–`SA3` & full spec ceremony). | Repro test -> minimal fix -> `check --arch --changed` + `verify-diff --approved-escalation INC-XXX --reason "..."` -> deploy -> **72h post-mortem ADR + regression test**. |
 | **`REFACTOR_PATH`** | Behavior-preserving refactor, module split, dead-code/flag removal, or debt paydown (**zero** new behavior). | `AGENT_STATE.md` + `ARCHITECTURE.md` + `.agents/repo_map.md`. | Characterization tests -> refactor -> `check --arch --strict` + `verify-diff --modules <a,b>` -> commit. |
 | **`MODULE_PATH`** | New module, view, endpoint, migration, IAM rule, async event, or integration in an **initialized project**. | Load `./.harness/AGENT.md` (`MODULE_PATH`). Skip Phase 2 & `SA1` 3x. | Spec -> `SA_BUILDER` -> delta `SA2` (`scripts/visual-audit.ts`)/`SA3` -> parallel `SA_QA` + `SA_AUDITOR` -> commit. |
@@ -45,7 +45,7 @@ Classify by **highest-risk architectural layer touched** (never downgrade IAM, P
 ## 3. Governance Index
 
 - **Orchestrator & Loops:** `./.harness/AGENT.md`
-- **Contracts:** `./.harness/contracts/{STACK.md, ARCHITECTURE.md, DESIGN_CURATOR.md, PRD_MODULO.md, PRD_TASKS.md, WIKI_MEMORY.md}`
+- **Contracts:** `./.harness/contracts/{STACK.md, ARCHITECTURE.md, DATABASE_BACKUP.md, DESIGN_CURATOR.md, PRD_MODULO.md, PRD_TASKS.md, WIKI_MEMORY.md}`
 - **Sub-Agent Prompts:** `./.harness/prompts/{SA1_DESIGN.md, SA2_DESIGN.md, SA3_DESIGN.md, SA_BUILDER.md, SA_QA.md, SA_AUDITOR.md, SA_SKILL_AUDITOR.md}`
 - **Memory & Rules:** `./.harness/AGENT_STATE.md`, `./.agents/handoff.md` (local), `./.harness/memory/{decisions/, exemplars/, lessons/, escalations/, skills/, rules/}`, `./docs/wiki/index.md`, `./.harness/rules/`
 - **L3 On-Demand Maps (`dev-harness map`, never cold-start):** `./.agents/repo_map.md` (modules/routes DAG); `./.agents/harness_map.md` (**USE** in `FAST_PATH`/`MODULE_PATH` for targeted line-range rule lookups, pre-edit sensor/permission triage, or harness maintenance; **SKIP** in cold-start, `BOOTSTRAP_PATH` Gates 1–3, module discovery, or when file+lines are already known).

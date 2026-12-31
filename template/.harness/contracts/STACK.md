@@ -48,7 +48,7 @@ Single Source of Truth (SSOT) for **software engineering, runtime, security, qua
 5. **Atomic Commits, Hooks & Releases:**
    - Scope every commit to a single responsibility/layer (never mix UI with DB migrations). Enforce local `pre-commit` (`check --arch`, linter, `gitleaks protect --staged`) and `commit-msg` hooks via `lefthook.yml`.
    - Configure `semantic-release` in GitHub Actions for deployed web applications (`fix:` -> patch, `feat:` -> minor, `feat!:` / `BREAKING CHANGE:` -> major), or a verified pre-release CI gate on SemVer tags (`v*`) for standalone CLI packages.
-   - Present the exact Conventional Commit message, SemVer impact, and file list, and **wait for explicit human approval** before running `git commit`.
+   - On `FAST_PATH` in a non-protected local branch, agents may create the local atomic commit once all deterministic checks (`lint`, `typecheck`, `check --arch --changed`, `verify-diff`, tests) pass and display a post-commit summary. Require **explicit human approval** before `git push`, PR merge, sensitive/escalation changes, `MODULE_PATH` / `BOOTSTRAP_PATH` Gates 1–3, and releases (prevents approval fatigue on trivial verified work).
 6. **`.gitignore` (English, 7 blocks in order):** (1) OS, (2) IDEs, (3) AI Agents excluding `.agents/` and `docs/raw/private/` (**never** ignore `.harness/`), (4) Runtimes/Languages, (5) Frameworks, (6) Testing, (7) Secrets/Logs.
 
 ---
