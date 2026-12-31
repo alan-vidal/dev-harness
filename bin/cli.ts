@@ -150,6 +150,7 @@ function resolveTargetDir(args: string[], command: string): string {
     "--out",
     "--scope",
     "--approved-escalation",
+    "--escalation-scope",
     "--reason",
   ]);
   for (let i = 0; i < args.length; i += 1) {
@@ -177,6 +178,7 @@ async function dispatchVerifyDiff(args: string[]): Promise<number> {
   const escalationTicket = hasEscalationFlag
     ? (getFlagValue(args, "--approved-escalation") ?? "")
     : undefined;
+  const scopesRaw = getFlagValue(args, "--escalation-scope");
   const filesRaw = getFlagValue(args, "--files");
   return runVerifyDiff(resolveTargetDir(args, "verify-diff"), {
     agent,
@@ -185,6 +187,12 @@ async function dispatchVerifyDiff(args: string[]): Promise<number> {
     modules: parseModulesFlag(args),
     files: filesRaw ? filesRaw.split(",").filter((f) => f.length > 0) : undefined,
     approvedEscalation: escalationTicket,
+    escalationScopes: scopesRaw
+      ? scopesRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      : undefined,
     reason: getFlagValue(args, "--reason"),
   });
 }

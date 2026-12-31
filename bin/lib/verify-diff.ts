@@ -3,6 +3,20 @@ import { join } from "node:path";
 import { runProcess } from "./exec.ts";
 import { type DatabaseEngine, extractPromptWriteLists, readAgentStateMeta } from "./frontmatter.ts";
 import { detectNewDependenciesInDiff, TRUSTED_DEPENDENCY_ALLOWLIST } from "./supply-chain.ts";
+import {
+  type AddedDiffLine,
+  type CategorizedViolation,
+  checkDebtBudgetMonotonic,
+  detectAddedPublicRoutes,
+  detectUnsafeSqlInText,
+  HARNESS_CONTROL_PLANE_PATTERNS,
+  isViolationAllowedByEscalation,
+  parseAddedDiffLines,
+  parseScopedEscalation,
+  type ViolationCategory,
+} from "./verify-diff-policy.ts";
+
+export { detectUnsafeSqlInText };
 
 export interface VerifyDiffOptions {
   agent?: string;
@@ -12,10 +26,10 @@ export interface VerifyDiffOptions {
   files?: string[];
   diffText?: string;
   approvedEscalation?: string;
+  escalationScopes?: string[];
   reason?: string;
 }
 
-const ESCALATION_TICKET_RE = /^(?:#\d+|[A-Z]{2,10}-\d+|INC-\d+)$/;
 const SENSITIVE_FOUNDATION_PATTERNS = [
   "shared/auth/**",
   "shared/database/migrations/**",
@@ -43,69 +57,6 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   ".harness/mcp-allowlist.json",
 ] as const;
 
-const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  {
-    label: "DROP TABLE/COLUMN or TRUNCATE",
-    regex: /\b(?:DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE(?:\s+TABLE)?)\b/i,
-  },
-  {
-    label: "DROP SCHEMA/DATABASE",
-    regex: /\bDROP\s+(?:SCHEMA|DATABASE)\b/i,
-  },
-  {
-    label: "DROP POLICY or DISABLE ROW LEVEL SECURITY",
-    regex: /\b(?:DROP\s+POLICY|DISABLE\s+ROW\s+LEVEL\s+SECURITY)\b/i,
-  },
-  {
-    label: "DISABLE TRIGGER (bypasses audit/integrity trigger)",
-    regex: /\bALTER\s+TABLE\s+[\w."]+\s+DISABLE\s+TRIGGER\b/i,
-  },
-  {
-    label: "GRANT/ALTER/CREATE SUPERUSER role",
-    regex: /\b(?:ALTER|CREATE)\s+(?:ROLE|USER)\b[^;]*\bSUPERUSER\b|\bGRANT\s+SUPERUSER\b/i,
-  },
-  { label: "RENAME COLUMN/TABLE (breaks zero-downtime)", regex: /\bRENAME\s+(?:COLUMN|TO)\b/i },
-  {
-    label: "ALTER COLUMN ... TYPE (locks table)",
-    regex: /\bALTER\s+COLUMN\s+[\w."]+\s+(?:SET\s+DATA\s+)?TYPE\b/i,
-  },
-  {
-    label: "ADD COLUMN ... NOT NULL without DEFAULT",
-    regex: /\bADD\s+(?:COLUMN\s+)?[\w."]+\s+[^;]*\bNOT\s+NULL\b(?![^;]*\bDEFAULT\b)/i,
-  },
-];
-
-const NON_CONCURRENT_INDEX_RE =
-  /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)(?:IF\s+NOT\s+EXISTS\s+)?(?:[\w."'`]+\s+)?ON\s+(?:ONLY\s+)?([\w."'`]+)/gi;
-const CREATE_TABLE_RE =
-  /\bCREATE\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w."'`]+)/gi;
-
-function normalizeSqlIdent(raw: string): string {
-  return raw.replace(/["'`]/g, "").trim().toLowerCase();
-}
-
-function extractCreatedTables(sqlText: string): Set<string> {
-  const tables = new Set<string>();
-  for (const match of sqlText.matchAll(CREATE_TABLE_RE)) {
-    if (match[1]) tables.add(normalizeSqlIdent(match[1]));
-  }
-  return tables;
-}
-
-const MYSQL_UNSAFE_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  {
-    label: "MySQL DROP DATABASE or GRANT ALL PRIVILEGES ON *.*",
-    regex: /\bGRANT\s+ALL\s+PRIVILEGES\s+ON\s+\*\.\*/i,
-  },
-];
-
-const MONGO_UNSAFE_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  {
-    label: "MongoDB dropDatabase()/dropCollection()",
-    regex: /\.\s*(?:dropDatabase|dropCollection)\s*\(/,
-  },
-];
-
 function normalizeRelPath(input: string): string {
   return input.replace(/\\/g, "/").replace(/^\.\//, "");
 }
@@ -128,20 +79,17 @@ function globMatches(pattern: string, relPath: string, modules?: string[]): bool
 async function runStrictGit(args: string[], cwd: string): Promise<string> {
   const res = await runProcess(["git", ...args], { cwd });
   if (res.exitCode !== 0) {
-    const detail = res.stderr.trim() || `exit code ${res.exitCode}`;
-    throw new Error(`git ${args.join(" ")} failed: ${detail}`);
+    throw new Error(`git ${args.join(" ")} failed: ${res.stderr.trim() || `exit ${res.exitCode}`}`);
   }
   return res.stdout;
 }
 
 async function hasGitHead(cwd: string): Promise<boolean> {
-  const workTree = await runProcess(["git", "rev-parse", "--is-inside-work-tree"], { cwd });
-  if (workTree.exitCode !== 0) {
-    const detail = workTree.stderr.trim() || "not a valid Git work tree";
-    throw new Error(`Git repository unavailable in ${cwd}: ${detail}`);
+  const wt = await runProcess(["git", "rev-parse", "--is-inside-work-tree"], { cwd });
+  if (wt.exitCode !== 0) {
+    throw new Error(`Git repository unavailable in ${cwd}: ${wt.stderr.trim() || "invalid repo"}`);
   }
-  const headCheck = await runProcess(["git", "rev-parse", "--verify", "HEAD"], { cwd });
-  return headCheck.exitCode === 0;
+  return (await runProcess(["git", "rev-parse", "--verify", "HEAD"], { cwd })).exitCode === 0;
 }
 
 function splitNonEmptyLines(text: string): string[] {
@@ -175,103 +123,25 @@ async function readGitCombinedDiffText(
   files: string[],
   baseRef?: string,
 ): Promise<string> {
-  if (baseRef) {
-    return runStrictGit(["diff", `${baseRef}...HEAD`], targetRoot);
-  }
+  if (baseRef) return runStrictGit(["diff", `${baseRef}...HEAD`], targetRoot);
   const hasHead = await hasGitHead(targetRoot);
-  const diffArgs = hasHead ? ["diff", "HEAD"] : ["diff", "--cached"];
-  const parts = [await runStrictGit(diffArgs, targetRoot)];
-  const untrackedOut = await runStrictGit(
-    ["ls-files", "--others", "--exclude-standard"],
-    targetRoot,
+  const parts = [await runStrictGit(hasHead ? ["diff", "HEAD"] : ["diff", "--cached"], targetRoot)];
+  const untracked = new Set(
+    splitNonEmptyLines(
+      await runStrictGit(["ls-files", "--others", "--exclude-standard"], targetRoot),
+    ),
   );
-  const untracked = new Set(splitNonEmptyLines(untrackedOut));
-
   for (const relPath of files) {
     if (!untracked.has(relPath) || !relPath.endsWith(".sql")) continue;
     const file = Bun.file(join(targetRoot, relPath));
     if (await file.exists()) {
       const sqlLines = (await file.text()).replace(/\r\n/g, "\n").split("\n");
-      parts.push(sqlLines.map((line) => `+${line}`).join("\n"));
+      parts.push(
+        `diff --git a/${relPath} b/${relPath}\n+++ b/${relPath}\n@@ -0,0 +1,${sqlLines.length} @@\n${sqlLines.map((l) => `+${l}`).join("\n")}`,
+      );
     }
   }
   return parts.join("\n");
-}
-
-function hasUnpairedDropTrigger(sqlText: string): boolean {
-  for (const match of sqlText.matchAll(/\bDROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?([\w."]+)/gi)) {
-    const rawName = (match[1] ?? "").split(".").pop() ?? "";
-    if (!rawName) continue;
-    const escaped = rawName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const recreated = new RegExp(`\\bCREATE\\s+TRIGGER\\s+${escaped}\\b`, "i").test(sqlText);
-    if (!recreated) return true;
-  }
-  return false;
-}
-
-function hasUnsafeSecurityDefiner(sqlText: string): boolean {
-  const fnRe = /\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b[\s\S]*?(?:\$\$[\s\S]*?\$\$|;)/gi;
-  for (const match of sqlText.matchAll(fnRe)) {
-    const block = match[0] ?? "";
-    if (/\bSECURITY\s+DEFINER\b/i.test(block) && !/\bSET\s+search_path\s*=/i.test(block)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function findNonConcurrentIndexViolation(sqlText: string): string | null {
-  const createdTables = extractCreatedTables(sqlText);
-  for (const match of sqlText.matchAll(NON_CONCURRENT_INDEX_RE)) {
-    const tableName = match[1] ? normalizeSqlIdent(match[1]) : "";
-    if (tableName && createdTables.has(tableName)) continue;
-    const snippet = match[0].replace(/\s+/g, " ").trim();
-    return `CREATE INDEX without CONCURRENTLY on existing table ('${snippet}')`;
-  }
-  return null;
-}
-
-function collectRelationalPatternMatches(
-  sqlText: string,
-  databaseEngine: DatabaseEngine,
-): string[] {
-  const findings: string[] = [];
-  for (const rule of UNSAFE_SQL_MIGRATION_PATTERNS) {
-    if (databaseEngine !== "postgresql" && rule.label.includes("CONCURRENTLY")) continue;
-    const match = sqlText.match(rule.regex);
-    if (match?.[0]) {
-      const snippet = match[0].replace(/\s+/g, " ").trim();
-      findings.push(`${rule.label} ('${snippet}')`);
-    }
-  }
-  if (databaseEngine === "postgresql") {
-    const indexIssue = findNonConcurrentIndexViolation(sqlText);
-    if (indexIssue) findings.push(indexIssue);
-  }
-  return findings;
-}
-
-export function detectUnsafeSqlInText(
-  sqlText: string,
-  databaseEngine: DatabaseEngine = "postgresql",
-): string[] {
-  if (databaseEngine === "none") return [];
-  if (databaseEngine === "mongodb") {
-    return MONGO_UNSAFE_PATTERNS.filter((r) => r.regex.test(sqlText)).map((r) => r.label);
-  }
-  const findings = collectRelationalPatternMatches(sqlText, databaseEngine);
-  if (databaseEngine === "mysql") {
-    findings.push(
-      ...MYSQL_UNSAFE_PATTERNS.filter((r) => r.regex.test(sqlText)).map((r) => r.label),
-    );
-  }
-  if (hasUnpairedDropTrigger(sqlText)) {
-    findings.push("DROP TRIGGER without matching CREATE TRIGGER in same migration");
-  }
-  if (databaseEngine === "postgresql" && hasUnsafeSecurityDefiner(sqlText)) {
-    findings.push("SECURITY DEFINER function without fixed SET search_path");
-  }
-  return findings;
 }
 
 function findUnlistedTrustedDepsInDiff(addedBody: string): string[] {
@@ -285,146 +155,196 @@ function findUnlistedTrustedDepsInDiff(addedBody: string): string[] {
   return unlisted;
 }
 
+function formatDiffLocation(addedLines: readonly AddedDiffLine[], snippet?: string): string {
+  if (!snippet) return "";
+  const hit = addedLines.find((l) => l.file && l.text.includes(snippet));
+  return hit ? `${hit.file}:+${hit.line}: ` : "";
+}
+
 function collectAddedDiffViolations(
   changedFiles: string[],
   diffText: string,
   databaseEngine: DatabaseEngine,
-  violations: string[],
+  violations: CategorizedViolation[],
 ): void {
-  const addedBody = diffText
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
-    .map((line) => line.slice(1))
-    .join("\n");
+  const addedLines = parseAddedDiffLines(diffText);
+  const addedBody =
+    addedLines.length > 0
+      ? addedLines.map((l) => l.text).join("\n")
+      : diffText
+          .replace(/\r\n/g, "\n")
+          .split("\n")
+          .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
+          .map((l) => l.slice(1))
+          .join("\n");
   for (const finding of detectUnsafeSqlInText(addedBody, databaseEngine)) {
-    violations.push(
-      `Unsafe/destructive SQL detected in diff: ${finding} without --approved-escalation <TICKET-ID>`,
-    );
+    const snippet = finding.match(/'([^']+)'/)?.[1];
+    violations.push({
+      category: "sql",
+      message: `${formatDiffLocation(addedLines, snippet)}Unsafe/destructive SQL detected: ${finding} without --approved-escalation sql:<TICKET-ID>`,
+    });
   }
-  const touchedPkg = changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"));
+  violations.push(...detectAddedPublicRoutes(addedLines));
   const touchedGoMod = changedFiles.some((f) => f === "go.mod" || f.endsWith("/go.mod"));
   if (touchedGoMod) {
     for (const mod of detectNewDependenciesInDiff(addedBody)) {
-      violations.push(
-        `go.mod: new dependency '${mod}' added without --approved-escalation <TICKET-ID> (anti-slopsquatting gate)`,
-      );
+      violations.push({
+        category: "deps",
+        message: `${formatDiffLocation(addedLines, mod)}go.mod: new dependency '${mod}' added without --approved-escalation deps:<TICKET-ID>`,
+      });
     }
   }
-  if (!touchedPkg) return;
+  if (!changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"))) return;
   if (/"(?:preinstall|install|postinstall)"\s*:/.test(addedBody)) {
-    violations.push(
-      "package.json: lifecycle install hook added without --approved-escalation <TICKET-ID>",
-    );
+    violations.push({
+      category: "hooks",
+      message:
+        "package.json: lifecycle install hook added without --approved-escalation hooks:<TICKET-ID>",
+    });
   }
   for (const pkg of findUnlistedTrustedDepsInDiff(addedBody)) {
-    violations.push(
-      `package.json: unlisted trustedDependencies '${pkg}' added without --approved-escalation <TICKET-ID>`,
-    );
+    violations.push({
+      category: "hooks",
+      message: `package.json: unlisted trustedDependencies '${pkg}' added without --approved-escalation hooks:<TICKET-ID>`,
+    });
   }
   if (
     /"(?:dependencies|devDependencies)"\s*:/.test(addedBody) ||
     !/trustedDependencies/.test(addedBody)
   ) {
     for (const dep of detectNewDependenciesInDiff(addedBody)) {
-      violations.push(
-        `package.json: new dependency '${dep}' added without --approved-escalation <TICKET-ID> (anti-slopsquatting gate)`,
-      );
+      violations.push({
+        category: "deps",
+        message: `${formatDiffLocation(addedLines, dep)}package.json: new dependency '${dep}' added without --approved-escalation deps:<TICKET-ID>`,
+      });
     }
   }
 }
 
-function collectPrGateViolations(
+async function collectControlPlaneViolations(
+  targetRoot: string,
   changedFiles: string[],
-  diffText: string,
-  databaseEngine: DatabaseEngine,
-  hasEscalation: boolean,
-): string[] {
-  if (hasEscalation) return [];
-  const violations: string[] = [];
+  baseRef: string | undefined,
+  violations: CategorizedViolation[],
+): Promise<void> {
   for (const file of changedFiles) {
-    if (SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file))) {
-      violations.push(
-        `${file}: sensitive auth/infra foundation modified without --approved-escalation <TICKET-ID> ([ESCALATION_REQUIRED])`,
+    if (file === ".harness/debt-budget.json") {
+      const check = await checkDebtBudgetMonotonic(targetRoot, baseRef);
+      if (check.violation) violations.push(check.violation);
+      continue;
+    }
+    if (HARNESS_CONTROL_PLANE_PATTERNS.some((pat) => globMatches(pat, file))) {
+      violations.push({
+        category: "harness",
+        message: `${file}: harness control-plane file modified without --approved-escalation harness:<TICKET-ID> ([ESCALATION_REQUIRED])`,
+      });
+    }
+  }
+}
+
+function collectAgentScopeMessages(params: {
+  changedFiles: string[];
+  writePermissions: string[];
+  forbiddenWrites: string[];
+  options: VerifyDiffOptions;
+  hasEscalation: boolean;
+  escalationScopes: Set<ViolationCategory | "all"> | null;
+}): string[] {
+  const { changedFiles, writePermissions, forbiddenWrites, options } = params;
+  const agentLabel = options.agent ?? "unknown";
+  const sensitiveAllowed = isViolationAllowedByEscalation(
+    "sensitive",
+    params.hasEscalation,
+    params.escalationScopes,
+  );
+  const messages: string[] = [];
+  for (const file of changedFiles) {
+    const isSensitive = SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file));
+    const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.modules));
+    const isAllowed = writePermissions.some((pat) => globMatches(pat, file, options.modules));
+    if (isForbidden || (!isAllowed && !(isSensitive && sensitiveAllowed))) {
+      messages.push(
+        `${file}: outside write_permissions or inside forbidden_writes for ${agentLabel}`,
+      );
+    }
+    if (isSensitive && !sensitiveAllowed) {
+      messages.push(
+        `${file}: sensitive auth/infra foundation modified without --approved-escalation <TICKET-ID>`,
       );
     }
   }
-  collectAddedDiffViolations(changedFiles, diffText, databaseEngine, violations);
-  return violations;
+  return messages;
 }
 
-function collectDiffViolations(params: {
+async function collectDiffViolations(params: {
+  targetRoot: string;
   changedFiles: string[];
   diffText: string;
   writePermissions: string[];
   forbiddenWrites: string[];
   databaseEngine: DatabaseEngine;
   options: VerifyDiffOptions;
-}): string[] {
-  const { changedFiles, diffText, writePermissions, forbiddenWrites, databaseEngine, options } =
-    params;
-  const hasEscalation = Boolean(options.approvedEscalation);
+  hasEscalation: boolean;
+  escalationScopes: Set<ViolationCategory | "all"> | null;
+}): Promise<string[]> {
+  const { changedFiles, diffText, databaseEngine, options } = params;
+  const rawViolations: CategorizedViolation[] = [];
+  let scopeMessages: string[] = [];
   if (options.prGate) {
-    return collectPrGateViolations(changedFiles, diffText, databaseEngine, hasEscalation);
-  }
-  const agentLabel = options.agent ?? "unknown";
-  const violations: string[] = [];
-  for (const file of changedFiles) {
-    const isSensitive = SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file));
-    const isForbidden = forbiddenWrites.some((pat) => globMatches(pat, file, options.modules));
-    const isAllowed = writePermissions.some((pat) => globMatches(pat, file, options.modules));
-    const allowedByEscalation = hasEscalation && isSensitive && !isForbidden;
-    if (isForbidden || (!isAllowed && !allowedByEscalation)) {
-      violations.push(
-        `${file}: outside write_permissions or inside forbidden_writes for ${agentLabel}`,
-      );
+    await collectControlPlaneViolations(
+      params.targetRoot,
+      changedFiles,
+      options.baseRef,
+      rawViolations,
+    );
+    for (const file of changedFiles) {
+      if (SENSITIVE_FOUNDATION_PATTERNS.some((pat) => globMatches(pat, file))) {
+        rawViolations.push({
+          category: "sensitive",
+          message: `${file}: sensitive auth/infra foundation modified without --approved-escalation <TICKET-ID>`,
+        });
+      }
     }
-    if (!hasEscalation && isSensitive) {
-      violations.push(
-        `${file}: sensitive auth/infra foundation modified without --approved-escalation <TICKET-ID> ([ESCALATION_REQUIRED])`,
-      );
-    }
+  } else {
+    scopeMessages = collectAgentScopeMessages(params);
   }
-  if (!hasEscalation) {
-    collectAddedDiffViolations(changedFiles, diffText, databaseEngine, violations);
-  }
-  return violations;
+  collectAddedDiffViolations(changedFiles, diffText, databaseEngine, rawViolations);
+  const filtered = rawViolations
+    .filter(
+      (v) =>
+        !isViolationAllowedByEscalation(v.category, params.hasEscalation, params.escalationScopes),
+    )
+    .map((v) => v.message);
+  return [...scopeMessages, ...filtered];
 }
 
 async function recordEscalationAudit(
   targetRoot: string,
   options: VerifyDiffOptions,
+  ticket: string | undefined,
+  scopes: Set<ViolationCategory | "all"> | null,
   changedFiles: string[],
 ): Promise<void> {
-  if (!options.approvedEscalation) return;
+  if (!ticket) return;
   const dir = join(targetRoot, ".harness/memory/escalations");
   await mkdir(dir, { recursive: true });
-  const slug = options.approvedEscalation.replace(/[^A-Za-z0-9_-]/g, "");
+  const slug = ticket.replace(/[^A-Za-z0-9_-]/g, "");
+  const isCiVerified = process.env.CI === "true";
   const record = {
-    ticket: options.approvedEscalation,
+    ticket,
+    scopes: scopes ? [...scopes] : ["sensitive", "deps", "sql"],
+    approvalStatus: isCiVerified ? "ci_human_verified" : "local_unverified_pending_ci",
     agent: options.agent ?? "PR_GATE",
     reason: options.reason ?? "explicit human escalation",
     files: changedFiles,
     recordedAt: new Date().toISOString(),
   };
   await Bun.write(join(dir, `${slug}.json`), `${JSON.stringify(record, null, 2)}\n`);
-}
-
-function validateEscalationAuth(options: VerifyDiffOptions): string | null {
-  if (
-    options.approvedEscalation !== undefined &&
-    !ESCALATION_TICKET_RE.test(options.approvedEscalation)
-  ) {
-    return `verify-diff FAIL: --approved-escalation requires a valid ticket ID (e.g. INC-123, #42, SEC-9); got '${options.approvedEscalation}'`;
+  if (!isCiVerified) {
+    console.warn(
+      `  [WARN] Local escalation '${ticket}' recorded as 'local_unverified_pending_ci'. CI --pr-gate requires maintainer APPROVED review + PR label.`,
+    );
   }
-  if (
-    options.approvedEscalation !== undefined &&
-    process.env.CI === "true" &&
-    process.env.HARNESS_HUMAN_APPROVED_TICKET !== options.approvedEscalation
-  ) {
-    return `verify-diff FAIL: escalation '${options.approvedEscalation}' is not human-approved in CI (requires matching HARNESS_HUMAN_APPROVED_TICKET env var)`;
-  }
-  return null;
 }
 
 async function loadAgentWriteLists(
@@ -435,9 +355,8 @@ async function loadAgentWriteLists(
   if (!options.agent) return "verify-diff FAIL: requires --agent <ID> or --pr-gate";
   const promptName = options.agent.endsWith(".md") ? options.agent : `${options.agent}.md`;
   const promptFile = Bun.file(join(targetRoot, ".harness/prompts", promptName));
-  if (!(await promptFile.exists())) {
+  if (!(await promptFile.exists()))
     return `Unknown sub-agent prompt: .harness/prompts/${promptName}`;
-  }
   return extractPromptWriteLists(await promptFile.text());
 }
 
@@ -445,9 +364,20 @@ export async function runVerifyDiff(
   targetRoot: string,
   options: VerifyDiffOptions,
 ): Promise<number> {
-  const escError = validateEscalationAuth(options);
-  if (escError) {
-    console.error(escError);
+  const parsedEsc = parseScopedEscalation(options.approvedEscalation, options.escalationScopes);
+  if (parsedEsc.error) {
+    console.error(parsedEsc.error);
+    return 1;
+  }
+  if (
+    parsedEsc.ticket !== undefined &&
+    process.env.CI === "true" &&
+    process.env.HARNESS_HUMAN_APPROVED_TICKET !== parsedEsc.ticket &&
+    process.env.HARNESS_HUMAN_APPROVED_TICKET !== options.approvedEscalation
+  ) {
+    console.error(
+      `verify-diff FAIL: escalation '${options.approvedEscalation}' is not human-approved in CI (requires matching HARNESS_HUMAN_APPROVED_TICKET env var)`,
+    );
     return 1;
   }
   const perms = await loadAgentWriteLists(targetRoot, options);
@@ -471,13 +401,16 @@ export async function runVerifyDiff(
     return 1;
   }
   const { databaseEngine } = await readAgentStateMeta(targetRoot);
-  const violations = collectDiffViolations({
+  const violations = await collectDiffViolations({
+    targetRoot,
     changedFiles,
     diffText,
     writePermissions: perms.writePermissions,
     forbiddenWrites: perms.forbiddenWrites,
     databaseEngine,
     options,
+    hasEscalation: Boolean(parsedEsc.ticket),
+    escalationScopes: parsedEsc.scopes,
   });
   const label = options.prGate ? "pr-gate" : (options.agent ?? "unknown");
   if (violations.length > 0) {
@@ -485,7 +418,13 @@ export async function runVerifyDiff(
     for (const v of violations) console.error(`  - ${v}`);
     return 1;
   }
-  await recordEscalationAudit(targetRoot, options, changedFiles);
+  await recordEscalationAudit(
+    targetRoot,
+    options,
+    parsedEsc.ticket,
+    parsedEsc.scopes,
+    changedFiles,
+  );
   console.log(
     options.prGate
       ? `verify-diff PASS (pr-gate, ${changedFiles.length} file(s) inspected).`

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { checkArchitectureBoundaries } from "./arch-scan.ts";
 import { type AstGrepResult, runAstGrepScan } from "./ast-grep.ts";
+import { runHygieneChecks } from "./check-hygiene.ts";
 import {
   checkDecisionsIntegrity,
   checkFrontmatterIntegrity,
@@ -467,6 +468,13 @@ export async function runCheck(
       failures,
     });
   }
+  await runHygieneChecks({
+    targetRoot,
+    strict: Boolean(options.strict),
+    changedSet,
+    report: reportSection,
+    failures,
+  });
   if (options.dbPolicy || options.prod) {
     await runDbPolicySection(targetRoot, meta.databaseEngine, options, failures);
   }
