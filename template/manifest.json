@@ -81,6 +81,7 @@
   ],
   "project": [
     ".gitignore",
+    "bunfig.toml",
     "lefthook.yml",
     ".github/workflows/ci.yml",
     ".github/CODEOWNERS",
@@ -100,6 +101,7 @@
   ],
   "l1Project": [
     ".gitignore",
+    "bunfig.toml",
     "lefthook.yml",
     ".github/workflows/ci.yml",
     ".github/CODEOWNERS",

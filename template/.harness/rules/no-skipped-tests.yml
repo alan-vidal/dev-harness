@@ -20,3 +20,19 @@ files:
   - "modules/*/tests/**/*.{ts,js}"
 rule:
   pattern: page.waitForTimeout($$$ARGS)
+---
+id: no-tautological-assertion
+language: typescript
+severity: error
+message: "Tautological assertion detected (always passes without exercising real behavior). Assert observable outputs, state changes, or errors."
+note: "Ref: .harness/prompts/SA_QA.md (Anti-False-Positive Protocol). Replace expect(true).toBe(true) with a concrete behavioral assertion."
+files:
+  - "tests/**/*.{ts,js}"
+  - "modules/*/tests/**/*.{ts,js}"
+rule:
+  any:
+    - pattern: expect(true).toBe(true)
+    - pattern: expect(false).toBe(false)
+    - pattern: expect(1).toBe(1)
+    - pattern: expect(true).toBeTruthy()
+

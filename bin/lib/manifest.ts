@@ -91,6 +91,7 @@ const L1_GOVERNANCE_FILES = [
 
 const PROJECT_FILES = [
   ".gitignore",
+  "bunfig.toml",
   "lefthook.yml",
   ".github/workflows/ci.yml",
   ".github/CODEOWNERS",
@@ -111,6 +112,7 @@ const PROJECT_FILES = [
 
 const L1_PROJECT_FILES = [
   ".gitignore",
+  "bunfig.toml",
   "lefthook.yml",
   ".github/workflows/ci.yml",
   ".github/CODEOWNERS",
@@ -271,7 +273,7 @@ export const OPTIONAL_RUNTIME_ARTIFACTS = new Set([
 export const LINE_BUDGETS: Readonly<Record<string, number>> = {
   "AGENTS.md": 60,
   ".harness/AGENT_STATE.md": 120,
-  ".harness/memory/CURRENT_HANDOFF.md": 60,
+  ".agents/handoff.md": 60,
 };
 
 export const SCOPED_RULE_MAX_LINES = 50;
