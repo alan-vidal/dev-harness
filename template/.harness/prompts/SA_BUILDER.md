@@ -29,9 +29,6 @@ write_permissions:
   - ./docs/specs/{{MODULE}}.tasks.md
   - ./package.json
   - ./bun.lock
-  - ./tsconfig.json
-  - ./biome.json
-  - ./knip.json
   - ./playwright.config.ts
   - ./drizzle.config.ts
   - ./vite.config.ts
@@ -54,6 +51,9 @@ forbidden_writes:
   - ./docs/specs/{{MODULE}}.md
   - ./docs/wiki/**
   - ./tests/e2e/**
+  - ./tsconfig.json
+  - ./biome.json
+  - ./knip.json
 escalation_tag: "[ESCALATION_REQUIRED]"
 ---
 
@@ -113,7 +113,7 @@ Run all applicable deterministic sensors matching `toolchain_profile` from `./.h
 2. **Typecheck:** `bunx tsc --noEmit` / `bunx svelte-check` / `bunx astro check` / `go vet ./...`
 3. **Architecture, AST & Diff Scope:**
    - **Fast iteration:** `dev-harness check --arch --changed` (scans only modified/untracked files; short-circuits `ast-grep` on non-code diffs).
-   - **Final handoff gate:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (full barrel isolation, DAG cycles, 31 `ast-grep` rule files / 54 rules covering TS/Astro/Go, module write scope, and destructive-change guardrails; in brownfield repos, commit `.harness/debt-budget.json` after `--snapshot-debt` before running `verify-diff`).
+   - **Final handoff gate:** `dev-harness check --arch --strict` and `dev-harness verify-diff --agent SA_BUILDER --module {{MODULE}}` (full barrel isolation, DAG cycles, 31 `ast-grep` rule files / 55 rules covering TS/Astro/Go, module write scope, and destructive-change guardrails; in brownfield repos, commit `.harness/debt-budget.json` after `--snapshot-debt` before running `verify-diff`).
 4. **Unit & Contract Tests:**
    - `bun-biome` profile: `bun run test:unit` (`bun test`) / `go test -race ./...`
    - `vite-plus` profile: `bunx vp test run`
