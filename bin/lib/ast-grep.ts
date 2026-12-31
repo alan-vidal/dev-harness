@@ -51,6 +51,9 @@ const SECURITY_AST_RULE_IDS: ReadonlySet<string> = new Set([
   "go-no-unjustified-nolint",
   "no-unsafe-double-cast",
   "no-explicit-any-cast",
+  "no-unstrict-zod-input",
+  "no-io-in-domain",
+  "no-server-global-mutable-cache",
   "no-skipped-tests",
   "no-playwright-wait-for-timeout",
   "no-tautological-assertion",
@@ -177,6 +180,17 @@ async function filterExistingScanTargets(targetRoot: string, targets: string[]):
   return existing;
 }
 
+async function resolveMissingSgConfig(targetRoot: string, strict: boolean): Promise<AstGrepResult> {
+  const isInitialized = await Bun.file(join(targetRoot, ".harness/AGENT.md")).exists();
+  if (isInitialized && (strict || process.env.CI === "true")) {
+    return {
+      status: "fail",
+      issues: [".harness/sgconfig.yml missing in initialized harness (fail-closed)"],
+    };
+  }
+  return { status: "skipped", issues: [], reason: "no .harness/sgconfig.yml" };
+}
+
 export async function runAstGrepScan(
   targetRoot: string,
   options: AstGrepScanOptions = {},
@@ -184,9 +198,8 @@ export async function runAstGrepScan(
   const sgConfigRel = (await Bun.file(join(targetRoot, ".harness/sgconfig.yml")).exists())
     ? ".harness/sgconfig.yml"
     : ".harness/rules/sgconfig.yml";
-
   if (!(await Bun.file(join(targetRoot, sgConfigRel)).exists())) {
-    return { status: "skipped", issues: [], reason: "no .harness/sgconfig.yml" };
+    return resolveMissingSgConfig(targetRoot, Boolean(options.strict));
   }
 
   const astGrepBin = await resolveAstGrepBinary(targetRoot);

@@ -15,7 +15,16 @@ export interface AddedDiffLine {
 }
 
 export const HARNESS_CONTROL_PLANE_PATTERNS = [
-  ".harness/**",
+  ".harness/AGENT.md",
+  ".harness/contracts/**",
+  ".harness/prompts/**",
+  ".harness/rules/**",
+  ".harness/sgconfig.yml",
+  ".harness/ecosystem.json",
+  ".harness/manifest.lock.json",
+  ".harness/mcp-allowlist.json",
+  ".harness/memory/prod-readiness.json",
+  ".harness/kickoff/**",
   "AGENTS.md",
   "CLAUDE.md",
   "GEMINI.md",
@@ -30,6 +39,13 @@ export const HARNESS_CONTROL_PLANE_PATTERNS = [
   "bunfig.toml",
   ".gitleaks.toml",
   "knip.json",
+  ".golangci.yml",
+  "vite.config.ts",
+  "frontend/biome.json",
+  "frontend/tsconfig.json",
+  "frontend/bunfig.toml",
+  "frontend/knip.json",
+  "frontend/vite.config.ts",
 ] as const;
 
 const KNOWN_SCOPES = new Set<string>([
@@ -45,7 +61,7 @@ const KNOWN_SCOPES = new Set<string>([
 const DEFAULT_UNSCOPED_ALLOW = new Set<ViolationCategory>(["sensitive", "deps", "sql"]);
 const ESCALATION_TICKET_RE = /^(?:#\d+|[A-Z]{2,10}-\d+|INC-\d+)$/;
 const PUBLIC_ROUTE_PATH_RE =
-  /^(?:(?:frontend\/)?src\/routes\/.+\/\+(?:server|page\.server)\.ts|internal\/transport\/http\/.+\.go)$/;
+  /^(?:(?:frontend\/)?src\/routes\/(?:.+\/)?\+(?:server|page\.server)\.ts|internal\/transport\/http\/.+\.go)$/;
 const PUBLIC_ROUTE_ANNOTATION_RE = /\/\/\s*@public-route\s*:/;
 
 const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
@@ -55,17 +71,19 @@ const UNSAFE_SQL_MIGRATION_PATTERNS: ReadonlyArray<{ label: string; regex: RegEx
   },
   { label: "DROP SCHEMA/DATABASE", regex: /\bDROP\s+(?:SCHEMA|DATABASE)\b/i },
   {
-    label: "DROP POLICY or DISABLE ROW LEVEL SECURITY",
-    regex: /\b(?:DROP\s+POLICY|DISABLE\s+ROW\s+LEVEL\s+SECURITY)\b/i,
+    label: "DROP/ALTER POLICY or DISABLE ROW LEVEL SECURITY",
+    regex: /\b(?:DROP\s+POLICY|ALTER\s+POLICY|DISABLE\s+ROW\s+LEVEL\s+SECURITY)\b/i,
   },
   {
     label: "DISABLE TRIGGER (bypasses audit/integrity trigger)",
     regex: /\bALTER\s+TABLE\s+[\w."]+\s+DISABLE\s+TRIGGER\b/i,
   },
   {
-    label: "GRANT/ALTER/CREATE SUPERUSER role",
-    regex: /\b(?:ALTER|CREATE)\s+(?:ROLE|USER)\b[^;]*\bSUPERUSER\b|\bGRANT\s+SUPERUSER\b/i,
+    label: "GRANT/ALTER/CREATE SUPERUSER or non-backup BYPASSRLS role",
+    regex:
+      /\b(?:ALTER|CREATE)\s+(?:ROLE|USER)\b[^;]*\bSUPERUSER\b|\bGRANT\s+SUPERUSER\b|\b(?:ALTER|CREATE)\s+(?:ROLE|USER)\s+(?!app_backup\b)[^;]*\bBYPASSRLS\b/i,
   },
+  { label: "GRANT privileges TO PUBLIC", regex: /\bGRANT\s+[^;]+\bTO\s+PUBLIC\b/i },
   { label: "RENAME COLUMN/TABLE (breaks zero-downtime)", regex: /\bRENAME\s+(?:COLUMN|TO)\b/i },
   {
     label: "ALTER COLUMN ... TYPE (locks table)",
@@ -119,6 +137,16 @@ function hasUnsafeSecurityDefiner(sqlText: string): boolean {
   return false;
 }
 
+function hasWeakenedAuditTriggerFunction(sqlText: string): boolean {
+  const fnRe =
+    /\bCREATE\s+OR\s+REPLACE\s+FUNCTION\s+[\w."]*prevent_audit_log_mutation\b[\s\S]*?(?:\$\$[\s\S]*?\$\$|;)/gi;
+  for (const match of sqlText.matchAll(fnRe)) {
+    const block = match[0] ?? "";
+    if (!/\bRAISE\s+EXCEPTION\b/i.test(block)) return true;
+  }
+  return false;
+}
+
 function findNonConcurrentIndexViolation(sqlText: string): string | null {
   const createdTables = new Set<string>();
   for (const match of sqlText.matchAll(CREATE_TABLE_RE)) {
@@ -158,6 +186,9 @@ export function detectUnsafeSqlInText(
   }
   if (hasUnpairedDropTrigger(sqlText)) {
     findings.push("DROP TRIGGER without matching CREATE TRIGGER in same migration");
+  }
+  if (hasWeakenedAuditTriggerFunction(sqlText)) {
+    findings.push("CREATE OR REPLACE audit trigger function without RAISE EXCEPTION");
   }
   return findings;
 }
@@ -359,4 +390,47 @@ export async function checkDebtBudgetMonotonic(
     };
   }
   return { allowWithoutEscalation: true, violation: null };
+}
+
+const PROTECTED_STATE_FIELDS = [
+  "stack_level",
+  "toolchain_profile",
+  "database_engine",
+  "multitenancy",
+  "i18n_enabled",
+] as const;
+
+function readStateField(text: string, field: string): string | null {
+  const m = text.match(new RegExp(`^\\s*${field}:\\s*["']?([^"'\\r\\n#]+)["']?`, "m"));
+  return m?.[1]?.trim() ?? null;
+}
+
+export async function checkAgentStateMonotonic(
+  targetRoot: string,
+  baseRef: string | undefined,
+): Promise<CategorizedViolation | null> {
+  const ref = baseRef ?? "HEAD";
+  const baseRes = await runProcess(["git", "show", `${ref}:.harness/AGENT_STATE.md`], {
+    cwd: targetRoot,
+  });
+  if (baseRes.exitCode !== 0) return null;
+  const currFile = Bun.file(`${targetRoot}/.harness/AGENT_STATE.md`);
+  if (!(await currFile.exists())) {
+    return {
+      category: "harness",
+      message: ".harness/AGENT_STATE.md: deleted without --approved-escalation harness:<TICKET-ID>",
+    };
+  }
+  const currText = await currFile.text();
+  const changed: string[] = [];
+  for (const field of PROTECTED_STATE_FIELDS) {
+    const prevVal = readStateField(baseRes.stdout, field);
+    const nextVal = readStateField(currText, field);
+    if (prevVal !== nextVal) changed.push(`${field}: '${prevVal ?? ""}'->'${nextVal ?? ""}'`);
+  }
+  if (changed.length === 0) return null;
+  return {
+    category: "harness",
+    message: `.harness/AGENT_STATE.md: protected posture field(s) changed (${changed.join(", ")}) without --approved-escalation harness:<TICKET-ID>`,
+  };
 }

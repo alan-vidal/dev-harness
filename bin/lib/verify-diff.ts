@@ -2,14 +2,11 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "./exec.ts";
 import { type DatabaseEngine, extractPromptWriteLists, readAgentStateMeta } from "./frontmatter.ts";
+import { detectNewDependenciesInDiff, diffPackageJsonObjects } from "./supply-chain.ts";
+import { collectPackageJsonDiffViolations, formatDiffLocation } from "./verify-diff-pkg.ts";
 import {
-  DANGEROUS_SCRIPT_RE,
-  detectNewDependenciesInDiff,
-  TRUSTED_DEPENDENCY_ALLOWLIST,
-} from "./supply-chain.ts";
-import {
-  type AddedDiffLine,
   type CategorizedViolation,
+  checkAgentStateMonotonic,
   checkDebtBudgetMonotonic,
   detectAddedPublicRoutes,
   detectUnsafeSqlInText,
@@ -37,9 +34,12 @@ export interface VerifyDiffOptions {
 const SENSITIVE_FOUNDATION_PATTERNS = [
   "shared/auth/**",
   "shared/database/migrations/**",
+  "migrations/**",
   "modules/core/**",
   "src/hooks.server.ts",
+  "frontend/src/hooks.server.ts",
   "src/routes/api/webhooks/**",
+  "frontend/src/routes/api/webhooks/**",
   "**/payments/**",
   "**/checkout/**",
   "**/subscriptions/**",
@@ -48,16 +48,20 @@ const SENSITIVE_FOUNDATION_PATTERNS = [
   "internal/shared/database/migrations/**",
   "internal/transport/middleware/**",
   "Dockerfile",
-  "docker-compose.prod.yml",
-  "postgresql.conf",
-  "pg_hba.conf",
-  "my.cnf",
-  "mongod.conf",
+  "**/docker-compose.prod.yml",
+  "**/postgresql.conf",
+  "**/pg_hba.conf",
+  "**/my.cnf",
+  "**/mongod.conf",
+  "**/*.tf",
   "scripts/db-backup*",
   ".github/workflows/db-restore-drill.yml",
   ".mcp.json",
+  "mcp.json",
   ".cursor/mcp.json",
   ".vscode/mcp.json",
+  ".gemini/settings.json",
+  "claude_desktop_config.json",
   ".harness/mcp-allowlist.json",
 ] as const;
 
@@ -122,6 +126,9 @@ export async function readGitChangedAndUntrackedFiles(
   ].sort();
 }
 
+const UNTRACKED_CONTENT_RE =
+  /(?:\.sql$|(^|\/)(?:package\.json|go\.mod|\+server\.ts|\+page\.server\.ts)$|^internal\/transport\/http\/.+\.go$|migrations\/.+\.[tj]s$)/;
+
 async function readGitCombinedDiffText(
   targetRoot: string,
   files: string[],
@@ -136,89 +143,32 @@ async function readGitCombinedDiffText(
     ),
   );
   for (const relPath of files) {
-    if (!untracked.has(relPath) || !relPath.endsWith(".sql")) continue;
+    if (!untracked.has(relPath) || !UNTRACKED_CONTENT_RE.test(relPath)) continue;
     const file = Bun.file(join(targetRoot, relPath));
     if (await file.exists()) {
-      const sqlLines = (await file.text()).replace(/\r\n/g, "\n").split("\n");
+      const textLines = (await file.text()).replace(/\r\n/g, "\n").split("\n");
       parts.push(
-        `diff --git a/${relPath} b/${relPath}\n+++ b/${relPath}\n@@ -0,0 +1,${sqlLines.length} @@\n${sqlLines.map((l) => `+${l}`).join("\n")}`,
+        `diff --git a/${relPath} b/${relPath}\n+++ b/${relPath}\n@@ -0,0 +1,${textLines.length} @@\n${textLines.map((l) => `+${l}`).join("\n")}`,
       );
     }
   }
   return parts.join("\n");
 }
 
-function findUnlistedTrustedDepsInDiff(addedBody: string): string[] {
-  const block = addedBody.match(/"trustedDependencies"\s*:\s*\[([\s\S]*?)\]/);
-  if (!block?.[1]) return [];
-  const unlisted: string[] = [];
-  for (const m of block[1].matchAll(/"([^"]+)"/g)) {
-    const pkg = m[1]?.trim();
-    if (pkg && !TRUSTED_DEPENDENCY_ALLOWLIST.has(pkg)) unlisted.push(pkg);
-  }
-  return unlisted;
-}
-
-function formatDiffLocation(addedLines: readonly AddedDiffLine[], snippet?: string): string {
-  if (!snippet) return "";
-  const exact = addedLines.find((l) => l.file && l.text.includes(snippet));
-  if (exact) return `${exact.file}:+${exact.line}: `;
-  const firstToken = snippet.trim().split(/\s+/)[0];
-  if (!firstToken) return "";
-  const fallback = addedLines.find(
-    (l) => l.file && l.text.toUpperCase().includes(firstToken.toUpperCase()),
-  );
-  return fallback ? `${fallback.file}:+${fallback.line}: ` : "";
-}
-
-const LIFECYCLE_HOOK_KEY_RE =
-  /"(preinstall|install|postinstall|prepare|prepack|prepublishOnly)"\s*:/;
-
-function collectPackageJsonDiffViolations(
-  addedLines: readonly AddedDiffLine[],
-  addedBody: string,
+async function collectSemanticPackageJsonViolations(
+  targetRoot: string,
+  changedFiles: string[],
+  baseRef: string | undefined,
   violations: CategorizedViolation[],
-): void {
-  const hookLine = addedLines.find(
-    (l) =>
-      (l.file === "package.json" || l.file.endsWith("/package.json")) &&
-      LIFECYCLE_HOOK_KEY_RE.test(l.text),
-  );
-  const hookMatch = (hookLine?.text ?? addedBody).match(LIFECYCLE_HOOK_KEY_RE);
-  if (hookMatch?.[1]) {
-    const loc = hookLine ? `${hookLine.file}:+${hookLine.line}` : "package.json";
-    violations.push({
-      category: "hooks",
-      message: `${loc}: lifecycle install/publish hook '${hookMatch[1]}' added without --approved-escalation hooks:<TICKET-ID>`,
-    });
-  }
-  for (const line of addedLines) {
-    if (
-      (line.file === "package.json" || line.file.endsWith("/package.json")) &&
-      DANGEROUS_SCRIPT_RE.test(line.text)
-    ) {
-      violations.push({
-        category: "hooks",
-        message: `${line.file}:+${line.line}: dangerous shell/network command in package.json script without --approved-escalation hooks:<TICKET-ID>`,
-      });
-    }
-  }
-  for (const pkg of findUnlistedTrustedDepsInDiff(addedBody)) {
-    violations.push({
-      category: "hooks",
-      message: `package.json: unlisted trustedDependencies '${pkg}' added without --approved-escalation hooks:<TICKET-ID>`,
-    });
-  }
-  if (
-    /"(?:dependencies|devDependencies)"\s*:/.test(addedBody) ||
-    !/trustedDependencies/.test(addedBody)
-  ) {
-    for (const dep of detectNewDependenciesInDiff(addedBody)) {
-      violations.push({
-        category: "deps",
-        message: `${formatDiffLocation(addedLines, dep)}package.json: new dependency '${dep}' added without --approved-escalation deps:<TICKET-ID>`,
-      });
-    }
+): Promise<void> {
+  const ref = baseRef ?? "HEAD";
+  for (const rel of changedFiles) {
+    if (rel !== "package.json" && !rel.endsWith("/package.json")) continue;
+    const currFile = Bun.file(join(targetRoot, rel));
+    if (!(await currFile.exists())) continue;
+    const baseRes = await runProcess(["git", "show", `${ref}:${rel}`], { cwd: targetRoot });
+    const baseRaw = baseRes.exitCode === 0 ? baseRes.stdout : null;
+    violations.push(...diffPackageJsonObjects(baseRaw, await currFile.text(), rel));
   }
 }
 
@@ -226,6 +176,7 @@ function collectAddedDiffViolations(
   changedFiles: string[],
   diffText: string,
   databaseEngine: DatabaseEngine,
+  useSemanticPkgDiff: boolean,
   violations: CategorizedViolation[],
 ): void {
   const addedLines = parseAddedDiffLines(diffText);
@@ -255,7 +206,10 @@ function collectAddedDiffViolations(
       });
     }
   }
-  if (changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"))) {
+  if (
+    !useSemanticPkgDiff &&
+    changedFiles.some((f) => f === "package.json" || f.endsWith("/package.json"))
+  ) {
     collectPackageJsonDiffViolations(addedLines, addedBody, violations);
   }
 }
@@ -270,6 +224,11 @@ async function collectControlPlaneViolations(
     if (file === ".harness/debt-budget.json") {
       const check = await checkDebtBudgetMonotonic(targetRoot, baseRef);
       if (check.violation) violations.push(check.violation);
+      continue;
+    }
+    if (file === ".harness/AGENT_STATE.md") {
+      const stateViolation = await checkAgentStateMonotonic(targetRoot, baseRef);
+      if (stateViolation) violations.push(stateViolation);
       continue;
     }
     if (HARNESS_CONTROL_PLANE_PATTERNS.some((pat) => globMatches(pat, file))) {
@@ -347,7 +306,22 @@ async function collectDiffViolations(params: {
   } else {
     scopeMessages = collectAgentScopeMessages(params);
   }
-  collectAddedDiffViolations(changedFiles, diffText, databaseEngine, rawViolations);
+  const useSemanticPkgDiff = options.diffText === undefined;
+  if (useSemanticPkgDiff) {
+    await collectSemanticPackageJsonViolations(
+      params.targetRoot,
+      changedFiles,
+      options.baseRef,
+      rawViolations,
+    );
+  }
+  collectAddedDiffViolations(
+    changedFiles,
+    diffText,
+    databaseEngine,
+    useSemanticPkgDiff,
+    rawViolations,
+  );
   const filtered = rawViolations
     .filter(
       (v) =>
@@ -399,24 +373,37 @@ async function loadAgentWriteLists(
   return extractPromptWriteLists(await promptFile.text());
 }
 
+function isCiEscalationAuthorized(
+  ticket: string | undefined,
+  rawEscalation: string | undefined,
+): boolean {
+  if (ticket === undefined || process.env.CI !== "true") return true;
+  const approved = process.env.HARNESS_HUMAN_APPROVED_TICKET;
+  return approved === ticket || approved === rawEscalation;
+}
+
+function validateVerifyDiffEscalation(
+  options: VerifyDiffOptions,
+):
+  | { error: string }
+  | { ticket: string | undefined; scopes: Set<ViolationCategory | "all"> | null } {
+  const parsedEsc = parseScopedEscalation(options.approvedEscalation, options.escalationScopes);
+  if (parsedEsc.error) return { error: parsedEsc.error };
+  if (!isCiEscalationAuthorized(parsedEsc.ticket, options.approvedEscalation)) {
+    return {
+      error: `verify-diff FAIL: escalation '${options.approvedEscalation}' is not human-approved in CI (requires matching HARNESS_HUMAN_APPROVED_TICKET env var)`,
+    };
+  }
+  return { ticket: parsedEsc.ticket, scopes: parsedEsc.scopes };
+}
+
 export async function runVerifyDiff(
   targetRoot: string,
   options: VerifyDiffOptions,
 ): Promise<number> {
-  const parsedEsc = parseScopedEscalation(options.approvedEscalation, options.escalationScopes);
-  if (parsedEsc.error) {
-    console.error(parsedEsc.error);
-    return 1;
-  }
-  if (
-    parsedEsc.ticket !== undefined &&
-    process.env.CI === "true" &&
-    process.env.HARNESS_HUMAN_APPROVED_TICKET !== parsedEsc.ticket &&
-    process.env.HARNESS_HUMAN_APPROVED_TICKET !== options.approvedEscalation
-  ) {
-    console.error(
-      `verify-diff FAIL: escalation '${options.approvedEscalation}' is not human-approved in CI (requires matching HARNESS_HUMAN_APPROVED_TICKET env var)`,
-    );
+  const esc = validateVerifyDiffEscalation(options);
+  if ("error" in esc) {
+    console.error(esc.error);
     return 1;
   }
   const perms = await loadAgentWriteLists(targetRoot, options);
@@ -448,8 +435,8 @@ export async function runVerifyDiff(
     forbiddenWrites: perms.forbiddenWrites,
     databaseEngine,
     options,
-    hasEscalation: Boolean(parsedEsc.ticket),
-    escalationScopes: parsedEsc.scopes,
+    hasEscalation: Boolean(esc.ticket),
+    escalationScopes: esc.scopes,
   });
   const label = options.prGate ? "pr-gate" : (options.agent ?? "unknown");
   if (violations.length > 0) {
@@ -457,13 +444,7 @@ export async function runVerifyDiff(
     for (const v of violations) console.error(`  - ${v}`);
     return 1;
   }
-  await recordEscalationAudit(
-    targetRoot,
-    options,
-    parsedEsc.ticket,
-    parsedEsc.scopes,
-    changedFiles,
-  );
+  await recordEscalationAudit(targetRoot, options, esc.ticket, esc.scopes, changedFiles);
   console.log(
     options.prGate
       ? `verify-diff PASS (pr-gate, ${changedFiles.length} file(s) inspected).`

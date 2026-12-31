@@ -1,6 +1,6 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { InstallLevel } from "./manifest.ts";
+import { getFilesForLevel, type InstallLevel } from "./manifest.ts";
 
 export type IdeTarget = "claude" | "gemini" | "cursor" | "copilot" | "windsurf";
 
@@ -132,14 +132,37 @@ export async function writeLockfile(targetRoot: string, lock: HarnessLockfile): 
   await Bun.write(dest, `${JSON.stringify(lock, null, 2)}\n`);
 }
 
+async function isHarnessTemplateRoot(targetRoot: string): Promise<boolean> {
+  const file = Bun.file(join(targetRoot, "manifest.json"));
+  if (!(await file.exists())) return false;
+  try {
+    const raw: unknown = await file.json();
+    return isRecord(raw) && typeof raw.harnessVersion === "string" && Array.isArray(raw.governance);
+  } catch {
+    return false;
+  }
+}
+
+function collectMissingLockEntries(lock: HarnessLockfile, changedFiles?: Set<string>): string[] {
+  if (changedFiles) return [];
+  const missing: string[] = [];
+  for (const rel of getFilesForLevel(lock.level).governance) {
+    if (!(rel in lock.files)) {
+      missing.push(
+        `${LOCKFILE_REL_PATH}: missing required governance entry '${rel}' (run 'dev-harness update')`,
+      );
+    }
+  }
+  return missing;
+}
+
 export async function verifyGovernanceIntegrity(
   targetRoot: string,
   changedFiles?: Set<string>,
 ): Promise<string[]> {
   const lockExists = await Bun.file(join(targetRoot, LOCKFILE_REL_PATH)).exists();
   if (!lockExists) {
-    const isRawTemplate = await Bun.file(join(targetRoot, "manifest.json")).exists();
-    if (isRawTemplate) return [];
+    if (await isHarnessTemplateRoot(targetRoot)) return [];
     return [
       `${LOCKFILE_REL_PATH}: missing governance lockfile (fail-closed; run 'dev-harness update' to restore)`,
     ];
@@ -150,12 +173,11 @@ export async function verifyGovernanceIntegrity(
       `${LOCKFILE_REL_PATH}: malformed governance lockfile (possible tampering; run 'dev-harness update')`,
     ];
   }
-  const issues: string[] = [];
-  for (const unsafe of lock.unsafePaths ?? []) {
-    issues.push(
+  const issues: string[] = (lock.unsafePaths ?? []).map(
+    (unsafe) =>
       `${LOCKFILE_REL_PATH}: unsafe path '${unsafe}' escapes project root (possible path traversal tampering)`,
-    );
-  }
+  );
+  issues.push(...collectMissingLockEntries(lock, changedFiles));
   for (const [relPath, expectedHash] of Object.entries(lock.files).sort(([a], [b]) =>
     a.localeCompare(b),
   )) {

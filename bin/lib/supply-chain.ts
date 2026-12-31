@@ -17,9 +17,17 @@ export const TRUSTED_DEPENDENCY_ALLOWLIST: ReadonlySet<string> = new Set([
   "lightningcss",
 ]);
 
-const FORBIDDEN_PROJECT_HOOKS = new Set(["preinstall", "install", "postinstall"]);
+const FORBIDDEN_PROJECT_HOOKS = new Set([
+  "preinstall",
+  "install",
+  "postinstall",
+  "postprepare",
+  "prepack",
+  "prepublishOnly",
+]);
+const CHECKED_SCRIPT_KEYS = new Set(["prepare", "build", "prebuild", "postbuild", "pretest"]);
 export const DANGEROUS_SCRIPT_RE =
-  /(?:\b(?:curl|wget|powershell|pwsh|iwr|invoke-webrequest|nc|ncat|base64|child_process)\b|\b(?:bun|node|deno|python3?)\s+-[ec]\b|\b(?:sh|bash|zsh)\s+-c\b|\|\s*(?:sh|bash|zsh)\b|\b(?:eval|fetch)\s*\()/i;
+  /(?:\b(?:curl|wget|powershell|pwsh|iwr|invoke-webrequest|nc|ncat|base64|child_process|bunx|npx)\b|\b(?:bun|node|deno|python3?)\s+(?:-[ec]|--eval)\b|\b(?:sh|bash|zsh)\s+-c\b|\|\s*(?:sh|bash|zsh)\b|\b(?:eval|fetch)\s*\()/i;
 const DISALLOWED_LICENSE_RE =
   /\b(?:A?GPL(?:-[0-9.]+)?|SSPL(?:-[0-9.]+)?|BSL(?:-[0-9.]+)?|BUSL(?:-[0-9.]+)?|RSAL(?:v[0-9.]+)?)\b/i;
 
@@ -38,9 +46,9 @@ function auditPackageScripts(
       issues.push(
         `${relLabel}: forbidden lifecycle hook '${name}' in package.json (use audited trustedDependencies for native binaries instead)`,
       );
-    } else if (name === "prepare" && DANGEROUS_SCRIPT_RE.test(scriptVal)) {
+    } else if (CHECKED_SCRIPT_KEYS.has(name) && DANGEROUS_SCRIPT_RE.test(scriptVal)) {
       issues.push(
-        `${relLabel}: dangerous lifecycle script 'prepare' detected (potential supply-chain RCE)`,
+        `${relLabel}: dangerous lifecycle/build script '${name}' detected (potential supply-chain RCE)`,
       );
     } else if (/\b(?:drizzle-kit\s+push|db:push)\b/i.test(scriptVal) || name === "db:push") {
       issues.push(
@@ -50,18 +58,36 @@ function auditPackageScripts(
   }
 }
 
+const NON_DEP_KEYS = new Set([
+  "name",
+  "version",
+  "type",
+  "description",
+  "license",
+  "main",
+  "module",
+  "bin",
+  "author",
+  "homepage",
+  "url",
+  "bun",
+  "node",
+  "deno",
+  "npm",
+  "pnpm",
+  "yarn",
+]);
+
 export function detectNewDependenciesInDiff(addedBody: string): string[] {
   const found: string[] = [];
   const pkgDepsRe =
-    /"(@?[a-z0-9][a-z0-9._/-]*)"\s*:\s*"(?:[\^~>=<*0-9A-Za-z.+-]+|(?:github|git\+https?|https?|npm|file|workspace):[^"]+)"/g;
+    /"(@?[a-z0-9][a-z0-9._/-]*)"\s*:\s*"((?:[\^~>=<*0-9A-Za-z.+-]+(?:\s*(?:\|\||\s)\s*[\^~>=<*0-9A-Za-z.+-]+)*)|(?:github|git|git\+https?|git\+ssh|https?|npm|file|link|workspace|catalog):[^"]+)"/g;
   for (const match of addedBody.matchAll(pkgDepsRe)) {
     const name = match[1];
-    if (!name) continue;
-    if (
-      /^(?:name|version|type|description|license|main|module|bin|author|homepage|url)$/.test(name)
-    ) {
-      continue;
-    }
+    const spec = match[2] ?? "";
+    if (!name || NON_DEP_KEYS.has(name)) continue;
+    // Ignore benign bare words (e.g. "dev": "vite"); require digit, wildcard, or URI scheme.
+    if (!/[\d*:]/.test(spec)) continue;
     found.push(name);
   }
   const goRequireRe = /^\s*(?:require\s+)?([A-Za-z0-9._/-]+\.[A-Za-z0-9._/-]+)\s+v\d+\.\d+\.\d+/gm;
@@ -69,6 +95,131 @@ export function detectNewDependenciesInDiff(addedBody: string): string[] {
     if (match[1]) found.push(match[1]);
   }
   return [...new Set(found)];
+}
+
+const NON_REGISTRY_SPEC_RE = /^(?:github|git|git\+https?|git\+ssh|https?|file|link):/i;
+
+function diffDepSection(
+  section: string,
+  baseSec: Record<string, unknown>,
+  currSec: Record<string, unknown>,
+  relPath: string,
+): Array<{ category: "deps"; message: string }> {
+  const out: Array<{ category: "deps"; message: string }> = [];
+  for (const [pkg, specRaw] of Object.entries(currSec)) {
+    if (typeof specRaw !== "string") continue;
+    if (!(pkg in baseSec)) {
+      out.push({
+        category: "deps",
+        message: `${relPath}: new dependency '${pkg}' added in ${section} without --approved-escalation deps:<TICKET-ID>`,
+      });
+    } else if (baseSec[pkg] !== specRaw && NON_REGISTRY_SPEC_RE.test(specRaw)) {
+      out.push({
+        category: "deps",
+        message: `${relPath}: dependency '${pkg}' switched to non-registry spec '${specRaw}' without --approved-escalation deps:<TICKET-ID>`,
+      });
+    }
+  }
+  return out;
+}
+
+function comparePackageJsonDeps(
+  baseObj: Record<string, unknown>,
+  currObj: Record<string, unknown>,
+  relPath: string,
+): Array<{ category: "deps"; message: string }> {
+  const sections = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "overrides",
+  ];
+  return sections.flatMap((s) =>
+    diffDepSection(
+      s,
+      isRecord(baseObj[s]) ? baseObj[s] : {},
+      isRecord(currObj[s]) ? currObj[s] : {},
+      relPath,
+    ),
+  );
+}
+
+function diffTrustedDeps(
+  baseObj: Record<string, unknown>,
+  currObj: Record<string, unknown>,
+  relPath: string,
+): Array<{ category: "hooks"; message: string }> {
+  const baseTrusted = new Set(
+    Array.isArray(baseObj.trustedDependencies)
+      ? baseObj.trustedDependencies.filter((x): x is string => typeof x === "string")
+      : [],
+  );
+  if (!Array.isArray(currObj.trustedDependencies)) return [];
+  return currObj.trustedDependencies
+    .filter(
+      (entry): entry is string =>
+        typeof entry === "string" &&
+        !baseTrusted.has(entry) &&
+        !TRUSTED_DEPENDENCY_ALLOWLIST.has(entry.trim()),
+    )
+    .map((entry) => ({
+      category: "hooks" as const,
+      message: `${relPath}: unlisted trustedDependencies '${entry}' added without --approved-escalation hooks:<TICKET-ID>`,
+    }));
+}
+
+function comparePackageJsonHooks(
+  baseObj: Record<string, unknown>,
+  currObj: Record<string, unknown>,
+  relPath: string,
+): Array<{ category: "hooks"; message: string }> {
+  const out = diffTrustedDeps(baseObj, currObj, relPath);
+  const baseScripts = isRecord(baseObj.scripts) ? baseObj.scripts : {};
+  const currScripts = isRecord(currObj.scripts) ? currObj.scripts : {};
+  for (const [name, val] of Object.entries(currScripts)) {
+    if (typeof val !== "string" || baseScripts[name] === val) continue;
+    if (FORBIDDEN_PROJECT_HOOKS.has(name) || name === "prepare") {
+      out.push({
+        category: "hooks",
+        message: `${relPath}: lifecycle install/publish hook '${name}' modified without --approved-escalation hooks:<TICKET-ID>`,
+      });
+    } else if (DANGEROUS_SCRIPT_RE.test(val)) {
+      out.push({
+        category: "hooks",
+        message: `${relPath}: dangerous shell/network command in script '${name}' without --approved-escalation hooks:<TICKET-ID>`,
+      });
+    }
+  }
+  return out;
+}
+
+export function diffPackageJsonObjects(
+  baseRaw: string | null,
+  currRaw: string,
+  relPath: string,
+): Array<{ category: "deps" | "hooks"; message: string }> {
+  let baseObj: Record<string, unknown> = {};
+  if (baseRaw && baseRaw.trim().length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(baseRaw);
+      if (isRecord(parsed)) baseObj = parsed;
+    } catch {
+      baseObj = {};
+    }
+  }
+  let currObj: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(currRaw);
+    if (!isRecord(parsed)) return [];
+    currObj = parsed;
+  } catch {
+    return [{ category: "hooks", message: `${relPath}: malformed JSON in package.json` }];
+  }
+  return [
+    ...comparePackageJsonDeps(baseObj, currObj, relPath),
+    ...comparePackageJsonHooks(baseObj, currObj, relPath),
+  ];
 }
 
 function auditTrustedDeps(entries: unknown[], relLabel: string, issues: string[]): void {
@@ -102,12 +253,13 @@ async function auditSinglePackageJsonSafety(
 
 export async function checkPackageScriptsSafety(targetRoot: string): Promise<string[]> {
   const issues: string[] = [];
-  await auditSinglePackageJsonSafety(join(targetRoot, "package.json"), "package.json", issues);
-  await auditSinglePackageJsonSafety(
-    join(targetRoot, "frontend/package.json"),
-    "frontend/package.json",
-    issues,
-  );
+  const candidates = ["package.json", "frontend/package.json"];
+  for await (const rel of new Bun.Glob("packages/*/package.json").scan({ cwd: targetRoot })) {
+    candidates.push(rel.replace(/\\/g, "/"));
+  }
+  for (const rel of [...new Set(candidates)].sort()) {
+    await auditSinglePackageJsonSafety(join(targetRoot, rel), rel, issues);
+  }
   return issues;
 }
 
@@ -257,19 +409,42 @@ async function scanInstalledDependencies(targetRoot: string): Promise<Dependency
   return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function checkTransitiveLicenses(
-  targetRoot: string,
-): Promise<{ issues: string[]; scanned: number }> {
+export async function checkTransitiveLicenses(targetRoot: string): Promise<{
+  issues: string[];
+  warnings: string[];
+  scanned: number;
+  unknownCount: number;
+  missingNodeModules: boolean;
+}> {
   const deps = await scanInstalledDependencies(targetRoot);
   const issues: string[] = [];
+  const warnings: string[] = [];
+  const unknownByEco = new Map<string, number>();
+  let npmKnownCount = 0;
   for (const dep of deps) {
+    if (dep.license === "UNKNOWN") {
+      unknownByEco.set(dep.ecosystem, (unknownByEco.get(dep.ecosystem) ?? 0) + 1);
+    } else if (dep.ecosystem === "npm") {
+      npmKnownCount += 1;
+    }
     if (DISALLOWED_LICENSE_RE.test(dep.license) && !/\bLGPL\b/i.test(dep.license)) {
       issues.push(
         `Incompatible OSS license '${dep.license}' in dependency ${dep.name}@${dep.version} (blocked: GPL/AGPL/SSPL/BSL/RSAL)`,
       );
     }
   }
-  return { issues, scanned: deps.length };
+  const unknownCount = [...unknownByEco.values()].reduce((acc, n) => acc + n, 0);
+  if (unknownCount > 0) {
+    const breakdown = [...unknownByEco.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([eco, count]) => `${eco}=${count}`)
+      .join(", ");
+    warnings.push(
+      `${unknownCount} dependency license(s) could not be resolved offline (${breakdown}); verify via go-licenses or install node_modules`,
+    );
+  }
+  const missingNodeModules = (unknownByEco.get("npm") ?? 0) > 0 && npmKnownCount === 0;
+  return { issues, warnings, scanned: deps.length, unknownCount, missingNodeModules };
 }
 
 function buildPurl(dep: DependencyEntry): string {

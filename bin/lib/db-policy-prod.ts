@@ -98,14 +98,13 @@ function validateProdCheckEntries(checks: Record<string, unknown>, prodIssues: s
       continue;
     }
     const evidence = String(entry.evidence ?? "").trim();
-    if (entry.status === "pending") {
-      prodIssues.push(`prod-readiness.json: production control '${key}' is still pending`);
-    } else if (entry.status === "verified" && !evidence) {
+    if (entry.status !== "verified") {
+      prodIssues.push(
+        `prod-readiness.json: production control '${key}' must be 'verified' (currently '${entry.status}')`,
+      );
+    } else if (!evidence) {
       prodIssues.push(`prod-readiness.json: control '${key}' marked verified without evidence`);
-    } else if (
-      entry.status === "verified" &&
-      (evidence.length < 8 || TRIVIAL_EVIDENCE_RE.test(evidence))
-    ) {
+    } else if (evidence.length < 8 || TRIVIAL_EVIDENCE_RE.test(evidence)) {
       prodIssues.push(
         `prod-readiness.json: control '${key}' evidence '${evidence}' is too trivial (provide concrete URI, run ID, or artifact ref)`,
       );
@@ -232,7 +231,11 @@ export async function validateProdAttestation(
     prodIssues.push(`${rel}: lastVerifiedAt must be a valid ISO date string`);
   } else {
     const ageDays = Math.floor((Date.parse(todayIso) - Date.parse(lastVerified)) / 86_400_000);
-    if (ageDays > MAX_ATTESTATION_AGE_DAYS) {
+    if (ageDays < 0) {
+      prodIssues.push(
+        `${rel}: lastVerifiedAt '${lastVerified}' is in the future (invalid attestation timestamp)`,
+      );
+    } else if (ageDays > MAX_ATTESTATION_AGE_DAYS) {
       prodIssues.push(
         `${rel}: attestation is stale (${ageDays} days old > ${MAX_ATTESTATION_AGE_DAYS} days)`,
       );
