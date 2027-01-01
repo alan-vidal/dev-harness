@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" fill="none" role="img" aria-label="dev-harness banner (dark theme)">
+  <defs>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1280" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="60%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#111C33" />
+    </linearGradient>
+    <linearGradient id="accent-line-dark" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#14B8A6" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <radialGradient id="glow-dark" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1030 160) rotate(90) scale(180 260)">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0" />
+    </radialGradient>
+    <pattern id="grid-dark" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#334155" fill-opacity="0.45" />
+    </pattern>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1279" height="319" rx="16" fill="url(#bg-dark)" stroke="#1E293B" />
+  <rect x="1" y="1" width="1278" height="318" rx="15.5" fill="url(#grid-dark)" />
+  <rect x="1" y="1" width="1278" height="318" rx="15.5" fill="url(#glow-dark)" />
+
+  <!-- Top accent bar -->
+  <rect x="64" y="48" width="44" height="3" rx="1.5" fill="url(#accent-line-dark)" />
+
+  <!-- Eyebrow tag -->
+  <text x="120" y="53" fill="#2DD4BF" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600" letter-spacing="1.8">
+    ENGINEERING GOVERNANCE · v1.6.0
+  </text>
+
+  <!-- Main Title -->
+  <text x="64" y="142" fill="#F8FAFC" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="68" font-weight="700" letter-spacing="-2">
+    dev-harness
+  </text>
+
+  <!-- Subtitle -->
+  <text x="66" y="190" fill="#94A3B8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="21" font-weight="400">
+    Deterministic guardrails, 5-lane AI orchestration &amp; zero-token verification on Bun.
+  </text>
+
+  <!-- Metadata pills -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="500">
+    <rect x="64" y="232" width="186" height="32" rx="6" fill="#0F172A" stroke="#1E293B" />
+    <circle cx="82" cy="248" r="3.5" fill="#14B8A6" />
+    <text x="94" y="252.5" fill="#CBD5E1">55 ast-grep rules</text>
+
+    <rect x="262" y="232" width="174" height="32" rx="6" fill="#0F172A" stroke="#1E293B" />
+    <circle cx="280" cy="248" r="3.5" fill="#38BDF8" />
+    <text x="292" y="252.5" fill="#CBD5E1">SHA-256 lockfile</text>
+
+    <rect x="448" y="232" width="194" height="32" rx="6" fill="#0F172A" stroke="#1E293B" />
+    <circle cx="466" cy="248" r="3.5" fill="#818CF8" />
+    <text x="478" y="252.5" fill="#CBD5E1">Zero-conflict memory</text>
+  </g>
+
+  <!-- Right-side architectural verification motif -->
+  <g transform="translate(868, 48)">
+    <!-- Outer frame -->
+    <rect x="0" y="0" width="348" height="224" rx="12" fill="#0B1120" fill-opacity="0.78" stroke="#1E293B" stroke-width="1.2" />
+
+    <!-- Header dots -->
+    <circle cx="22" cy="22" r="4" fill="#334155" />
+    <circle cx="38" cy="22" r="4" fill="#334155" />
+    <circle cx="54" cy="22" r="4" fill="#334155" />
+    <text x="74" y="26" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">
+      harness-loop.verify
+    </text>
+    <line x1="1" y1="40" x2="347" y2="40" stroke="#1E293B" />
+
+    <!-- Node 1: Guides -->
+    <rect x="24" y="58" width="128" height="44" rx="8" fill="#111C33" stroke="#334155" />
+    <rect x="36" y="72" width="4" height="16" rx="2" fill="#38BDF8" />
+    <text x="48" y="78" fill="#E2E8F0" font-family="ui-sans-serif, -apple-system, sans-serif" font-size="12" font-weight="600">Guides</text>
+    <text x="48" y="93" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">AGENTS · SSOT</text>
+
+    <!-- Connector 1 -> 2 -->
+    <path d="M152 80 L196 80" stroke="#334155" stroke-width="1.5" />
+    <polygon points="196,76 204,80 196,84" fill="#38BDF8" />
+
+    <!-- Node 2: Agent -->
+    <rect x="204" y="58" width="120" height="44" rx="8" fill="#111C33" stroke="#334155" />
+    <rect x="216" y="72" width="4" height="16" rx="2" fill="#818CF8" />
+    <text x="228" y="78" fill="#E2E8F0" font-family="ui-sans-serif, -apple-system, sans-serif" font-size="12" font-weight="600">AI Agent</text>
+    <text x="228" y="93" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">5-lane triage</text>
+
+    <!-- Vertical connector 2 -> 3 -->
+    <path d="M264 102 L264 134" stroke="#334155" stroke-width="1.5" />
+    <polygon points="260,134 264,142 268,134" fill="#14B8A6" />
+
+    <!-- Node 3: Sensors -->
+    <rect x="204" y="142" width="120" height="54" rx="8" fill="#0D262A" stroke="#14B8A6" stroke-opacity="0.7" />
+    <circle cx="222" cy="162" r="5" fill="#14B8A6" />
+    <path d="M219.5 162 L221.3 163.8 L224.8 160.2" stroke="#0B1120" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="234" y="166" fill="#F0FDFA" font-family="ui-sans-serif, -apple-system, sans-serif" font-size="12" font-weight="600">Sensors</text>
+    <text x="217" y="183" fill="#5EEAD4" font-family="ui-monospace, monospace" font-size="10">0-token · AST</text>
+
+    <!-- Connector 3 -> 4 (Gate) -->
+    <path d="M204 169 L160 169" stroke="#14B8A6" stroke-width="1.5" stroke-dasharray="4 3" />
+    <polygon points="160,165 152,169 160,173" fill="#14B8A6" />
+
+    <!-- Node 4: Human Gate -->
+    <rect x="24" y="142" width="128" height="54" rx="8" fill="#111C33" stroke="#334155" />
+    <rect x="36" y="158" width="4" height="22" rx="2" fill="#14B8A6" />
+    <text x="48" y="166" fill="#E2E8F0" font-family="ui-sans-serif, -apple-system, sans-serif" font-size="12" font-weight="600">Human Gate</text>
+    <text x="48" y="183" fill="#64748B" font-family="ui-monospace, monospace" font-size="10">CI · CODEOWNERS</text>
+
+    <!-- Feedback loop arc -->
+    <path d="M88 142 L88 110" stroke="#334155" stroke-width="1.2" stroke-dasharray="3 3" />
+    <polygon points="84,110 88,103 92,110" fill="#64748B" />
+  </g>
+</svg>
